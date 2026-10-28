@@ -99,6 +99,9 @@ export default function ManageTenant({
 
   const displayName = [firstName, lastName].filter(Boolean).join(" ") || t("notFound");
 
+  const endDateRequired = Boolean(tenant["end-date"]);
+  const isFormValid = Boolean(lastName.trim()) && Boolean(startDate.trim()) && (!endDateRequired || Boolean(endDate.trim()));
+
   const handleAddMember = () => {
     if (!newMemberName.trim()) return;
     setMembers([...members, { name: newMemberName.trim(), birthday: newMemberBirthday || undefined }]);
@@ -167,7 +170,7 @@ export default function ManageTenant({
           <div className="rounded-xl border p-4 space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
-                <Label htmlFor="firstName">{t("fields.firstName")}</Label>
+                <Label htmlFor="firstName">{t("fields.firstName")} <span className="text-muted-foreground text-xs">({tCommon("optional")})</span></Label>
                 <Input id="firstName" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
               </div>
               <div className="space-y-2">
@@ -180,11 +183,11 @@ export default function ManageTenant({
               <Input id="birthday" type="date" value={birthday} onChange={(e) => setBirthday(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="email">{t("fields.email")}</Label>
+              <Label htmlFor="email">{t("fields.email")} <span className="text-muted-foreground text-xs">({tCommon("optional")})</span></Label>
               <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="phone">{t("fields.phone")}</Label>
+              <Label htmlFor="phone">{t("fields.phone")} <span className="text-muted-foreground text-xs">({tCommon("optional")})</span></Label>
               <Input id="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -193,7 +196,12 @@ export default function ManageTenant({
                 <Input id="start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="end">{t("fields.endDate")}</Label>
+                <Label htmlFor="end">
+                  {t("fields.endDate")}{" "}
+                  {!tenant["end-date"] && (
+                    <span className="text-muted-foreground text-xs">({tCommon("optional")})</span>
+                  )}
+                </Label>
                 <Input id="end" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
               </div>
             </div>
@@ -391,7 +399,7 @@ export default function ManageTenant({
           </div>
 
           <div className="flex justify-end">
-            <Button onClick={handleSave} disabled={isSaving || isReadOnly || !firstName.trim()}>
+            <Button onClick={handleSave} disabled={isSaving || isReadOnly || !isFormValid}>
               {isSaving ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
