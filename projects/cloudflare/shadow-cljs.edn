@@ -6,7 +6,8 @@
           :server {:target :esm
                    :output-dir "out"
                    :modules {:main {:exports {default app.cloudflare.core/handler
-                                              PresenceDurableObject app.worker.presence/PresenceDurableObject}}}
+                                              PresenceDurableObject app.worker.presence/PresenceDurableObject
+                                              FintsDurableObject app.worker.fints/FintsDurableObject}}}
                    :js-options {:js-provider :import}
                    :devtools {:enabled false}
                    :release

@@ -143,6 +143,94 @@
                     :on-success      on-success
                     :on-failure      [::api-failure on-failure]}})))
 
+;; ── Generic promise bridge ───────────────────────────────────────────────────
+;; Lets a plain JS/React callback prop (which must return a value, not dispatch
+;; an event) drive one of the http-xhrio-backed events above and get back a
+;; real Promise instead of further re-frame dispatches.
+
+(re-frame/reg-fx ::invoke-promise-fn
+  (fn [{:keys [f value]}] (f value)))
+
+(re-frame/reg-event-fx ::promise-settled
+  (fn [_ [_ f value]]
+    {::invoke-promise-fn {:f f :value value}}))
+
+(defn request+
+  "Dispatches the http event `event-id` (e.g. ::fints-connect) with `data`,
+  returning a JS Promise that resolves/rejects with the response as a plain
+  JS object (via clj->js) — for use as a React request/response prop."
+  [event-id data]
+  (js/Promise.
+   (fn [resolve reject]
+     (re-frame/dispatch
+      [event-id data
+       [::promise-settled (fn [v] (resolve (clj->js v)))]
+       [::promise-settled (fn [v] (reject  (clj->js v)))]]))))
+
+;; ── Live bank connection (FinTS) ─────────────────────────────────────────────
+;; Credentials only ever travel in the one /fints/connect request body; they
+;; are never kept in the re-frame db or local storage.
+
+(re-frame/reg-event-fx ::fints-connect
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/fints/connect")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         90000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::fints-tan
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/fints/tan")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         90000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::fints-select-account
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/fints/select-account")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         90000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(defn fints-connect+
+  "data: JS object {blz, bankUrl, userId, pin, fromDate, toDate}."
+  [data]
+  (request+ ::fints-connect
+            {:blz       (aget data "blz")
+             :bank-url  (aget data "bankUrl")
+             :user-id   (aget data "userId")
+             :pin       (aget data "pin")
+             :from-date (aget data "fromDate")
+             :to-date   (aget data "toDate")}))
+
+(defn fints-submit-tan+
+  "data: JS object {sessionId, tan}."
+  [data]
+  (request+ ::fints-tan {:session-id (aget data "sessionId") :tan (aget data "tan")}))
+
+(defn fints-select-account+
+  "data: JS object {sessionId, iban}."
+  [data]
+  (request+ ::fints-select-account {:session-id (aget data "sessionId") :iban (aget data "iban")}))
+
 (re-frame/reg-event-fx ::query
   (fn [{:keys [db]} [_ params on-success on-failure]]
     (let [token (get-in db [:user :token] "")]

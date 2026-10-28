@@ -1,7 +1,8 @@
 (ns app.worker.handler
   (:require
    [app.worker.async :refer [js-await]]
-   [app.worker.cf :as cf]))
+   [app.worker.cf :as cf]
+   [app.worker.fints :as fints]))
 
 (defn command
   "Returns a Reitit route handler that delegates to the controller.
@@ -98,3 +99,37 @@
                             (if (:error result)
                               (cf/response-edn result {:status 400})
                               (cf/response-edn result {:status 200}))))))))
+
+;; ── Live bank connection (FinTS) ─────────────────────────────────────────────
+;; These bypass the generic `controller` command dispatch on purpose: the
+;; FinTS session lives in a Durable Object (bases/worker only — components
+;; must never depend on bases), and nothing it returns is persisted here.
+;; Saving the resulting transactions as rent-payments/costs still goes through
+;; the normal :create-rent-payment / :create-cost commands, unchanged.
+
+(defn fints-connect
+  [_core _storage _controller]
+  (fn [{:keys [request env]}]
+    (js-await [body   (cf/request->edn request)
+               result (fints/handle-connect env body)]
+              (if (:error result)
+                (cf/response-edn result {:status 400})
+                (cf/response-edn result {:status 200})))))
+
+(defn fints-tan
+  [_core _storage _controller]
+  (fn [{:keys [request env]}]
+    (js-await [body   (cf/request->edn request)
+               result (fints/handle-tan env body)]
+              (if (:error result)
+                (cf/response-edn result {:status 400})
+                (cf/response-edn result {:status 200})))))
+
+(defn fints-select-account
+  [_core _storage _controller]
+  (fn [{:keys [request env]}]
+    (js-await [body   (cf/request->edn request)
+               result (fints/handle-select-account env body)]
+              (if (:error result)
+                (cf/response-edn result {:status 400})
+                (cf/response-edn result {:status 200})))))

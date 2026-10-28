@@ -12,7 +12,8 @@
     "../../bases/worker"
   ],
   "dependencies": {
-    "jsonwebtoken": "^9.0.2"
+    "jsonwebtoken": "^9.0.2",
+    "lib-fints": "^1.2.1"
   },
   "devDependencies": {
     "shadow-cljs": "^3.2.0",

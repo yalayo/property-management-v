@@ -28,6 +28,7 @@
             [app.tax-ui.events   :as tax-events]
             [app.accounting-ui.subs   :as accounting-subs]
             [app.accounting-ui.events :as accounting-events]
+            [app.core-ui.events       :as core-events]
             ;; React page imports (thin wrappers — no separate Polylith component needed)
             ["/pages/main$default"                :as main-js]
             ["/pages/home$default"                :as home-js]
@@ -397,6 +398,9 @@
            :onDeleteBankAccount (when can-create?
                                   (fn [id]
                                     (re-frame/dispatch [::cost-events/delete-bank-account id])))
+           :onFintsConnect       (when can-create? core-events/fints-connect+)
+           :onFintsSubmitTan     (when can-create? core-events/fints-submit-tan+)
+           :onFintsSelectAccount (when can-create? core-events/fints-select-account+)
            :onAssignPayment    (when can-create?
                                  (fn [data]
                                    (let [d (js->clj data :keywordize-keys true)]

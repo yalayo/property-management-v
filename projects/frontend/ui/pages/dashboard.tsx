@@ -647,6 +647,9 @@ export default function Dashboard(props) {
               onSaveBankAccount={props.onSaveBankAccount}
               onUpdateBankAccount={props.onUpdateBankAccount}
               onDeleteBankAccount={props.onDeleteBankAccount}
+              onFintsConnect={props.onFintsConnect}
+              onFintsSubmitTan={props.onFintsSubmitTan}
+              onFintsSelectAccount={props.onFintsSelectAccount}
             />
           )}
           {activeTab === "abrechnung" && (

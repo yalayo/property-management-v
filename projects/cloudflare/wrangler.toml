@@ -16,6 +16,14 @@ database_id = "local"
 migrations_dir = "./migrations"
 migrations_table = "local_migrations"
 
+[[durable_objects.bindings]]
+name = "FINTS_SESSION"
+class_name = "FintsDurableObject"
+
+[[migrations]]
+tag = "v1-fints"
+new_classes = ["FintsDurableObject"]
+
 [env.production]
 name = "props-backend-production"
 vars = { NODE_ENV = "production", TABLE_PREFIX = "props" }
@@ -26,6 +34,10 @@ database_name = "main-db"
 database_id = "${DATABASE_ID}"
 migrations_dir = "migrations"
 migrations_table = "prod_migrations"
+
+[[env.production.durable_objects.bindings]]
+name = "FINTS_SESSION"
+class_name = "FintsDurableObject"
 
 [[env.production.routes]]
 pattern = "immo-api.busqandote.com/*"

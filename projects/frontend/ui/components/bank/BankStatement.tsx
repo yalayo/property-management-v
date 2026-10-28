@@ -334,7 +334,25 @@ type Props = {
     id: string | number; iban: string; owner: string; bankName: string;
   }) => void;
   onDeleteBankAccount?: (id: string | number) => void;
+  onFintsConnect?: (data: {
+    blz: string; bankUrl: string; userId: string; pin: string; fromDate: string; toDate: string;
+  }) => Promise<FintsStepResult>;
+  onFintsSubmitTan?: (data: { sessionId: string; tan: string }) => Promise<FintsStepResult>;
+  onFintsSelectAccount?: (data: { sessionId: string; iban: string }) => Promise<FintsStepResult>;
 };
+
+// ── FinTS (live bank connection) types ──────────────────────────────────────
+
+interface FintsStepResult {
+  "session-id"?: string;
+  error?: string;
+  "requires-tan"?: boolean;
+  "tan-challenge"?: string;
+  phase?: string;
+  "accounts-to-choose"?: { iban: string; name: string }[];
+  done?: boolean;
+  transactions?: Transaction[];
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -376,6 +394,9 @@ export default function BankStatement({
   onSaveBankAccount,
   onUpdateBankAccount,
   onDeleteBankAccount,
+  onFintsConnect,
+  onFintsSubmitTan,
+  onFintsSelectAccount,
 }: Props) {
   const { t }       = useTranslation("bank");
   const { t: tCom } = useTranslation("common");
@@ -390,6 +411,22 @@ export default function BankStatement({
   const [savedRows, setSavedRows]       = useState<Record<number, boolean>>({});
   const [aptPickerOpen, setAptPickerOpen] = useState<Record<number, boolean>>({});
   const [historyOpen, setHistoryOpen]   = useState(false);
+
+  // ── FinTS (live bank connection) ──────────────────────────────────────────
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [fintsOpen, setFintsOpen]           = useState(false);
+  const [fintsPhase, setFintsPhase]         = useState<"form" | "tan" | "accounts" | "loading">("form");
+  const [fintsSessionId, setFintsSessionId] = useState("");
+  const [fintsChallenge, setFintsChallenge] = useState("");
+  const [fintsAccounts, setFintsAccounts]   = useState<{ iban: string; name: string }[]>([]);
+  const [fintsError, setFintsError]         = useState<string | null>(null);
+  const [fintsBlz, setFintsBlz]             = useState("");
+  const [fintsBankUrl, setFintsBankUrl]     = useState("");
+  const [fintsUserId, setFintsUserId]       = useState("");
+  const [fintsPin, setFintsPin]             = useState("");
+  const [fintsTan, setFintsTan]             = useState("");
+  const [fintsFromDate, setFintsFromDate]   = useState(`${NOW_YEAR - 1}-01-01`);
+  const [fintsToDate, setFintsToDate]       = useState(todayStr);
 
   // Detected bank account from PDF
   const [detectedMeta, setDetectedMeta]     = useState<PdfMeta | null>(null);
@@ -577,6 +614,79 @@ export default function BankStatement({
     if (file) handleFile(file);
   }, [handleFile]);
 
+  // ── FinTS (live bank connection) ──────────────────────────────────────────
+
+  const resetFints = () => {
+    setFintsOpen(false); setFintsPhase("form"); setFintsSessionId("");
+    setFintsChallenge(""); setFintsAccounts([]); setFintsError(null);
+    setFintsPin(""); setFintsTan("");
+  };
+
+  const applyFintsStep = (result: FintsStepResult) => {
+    if (result["session-id"]) setFintsSessionId(result["session-id"]);
+    if (result.error) { setFintsError(result.error); setFintsPhase("form"); return; }
+    if (result["requires-tan"]) {
+      setFintsChallenge(result["tan-challenge"] ?? "");
+      setFintsPhase("tan");
+      return;
+    }
+    if (result["accounts-to-choose"]?.length) {
+      setFintsAccounts(result["accounts-to-choose"]);
+      setFintsPhase("accounts");
+      return;
+    }
+    if (result.done) {
+      const fname = `fints:${fintsBlz}:${fintsFromDate}_${fintsToDate}`;
+      setTransactions(result.transactions ?? []);
+      setRowStates({}); setSavedRows({}); setAptPickerOpen({});
+      setDetectedMeta(null); setAccSaved(false); setAccBannerOpen(false);
+      setFileName(fname);
+      if ((result.transactions ?? []).length === 0) setError(t("noTransactions"));
+      resetFints();
+    }
+  };
+
+  const handleFintsConnect = async () => {
+    if (!onFintsConnect || !fintsBlz.trim() || !fintsUserId.trim() || !fintsPin.trim()) return;
+    setFintsError(null); setFintsPhase("loading");
+    try {
+      const result = await onFintsConnect({
+        blz: fintsBlz.trim(), bankUrl: fintsBankUrl.trim(),
+        userId: fintsUserId.trim(), pin: fintsPin,
+        fromDate: fintsFromDate, toDate: fintsToDate,
+      });
+      applyFintsStep(result);
+    } catch {
+      setFintsError(t("fintsConnectError", { defaultValue: "Verbindung zur Bank fehlgeschlagen." }));
+      setFintsPhase("form");
+    }
+  };
+
+  const handleFintsTan = async () => {
+    if (!onFintsSubmitTan || !fintsSessionId) return;
+    setFintsError(null); setFintsPhase("loading");
+    try {
+      const result = await onFintsSubmitTan({ sessionId: fintsSessionId, tan: fintsTan.trim() });
+      setFintsTan("");
+      applyFintsStep(result);
+    } catch {
+      setFintsError(t("fintsConnectError", { defaultValue: "Verbindung zur Bank fehlgeschlagen." }));
+      setFintsPhase("tan");
+    }
+  };
+
+  const handleFintsSelectAccount = async (iban: string) => {
+    if (!onFintsSelectAccount || !fintsSessionId) return;
+    setFintsError(null); setFintsPhase("loading");
+    try {
+      const result = await onFintsSelectAccount({ sessionId: fintsSessionId, iban });
+      applyFintsStep(result);
+    } catch {
+      setFintsError(t("fintsConnectError", { defaultValue: "Verbindung zur Bank fehlgeschlagen." }));
+      setFintsPhase("accounts");
+    }
+  };
+
   // ── Bank account save ─────────────────────────────────────────────────────
 
   const handleSaveBankAccount = () => {
@@ -652,6 +762,109 @@ export default function BankStatement({
         <Landmark className="h-5 w-5 text-muted-foreground" />
         <h2 className="text-xl font-bold">{t("title")}</h2>
       </div>
+
+      {/* Live FinTS connection */}
+      {transactions.length === 0 && onFintsConnect && !isReadOnly && (
+        <Card className="border-blue-200">
+          <CardContent className="pt-6 space-y-3">
+            <button type="button" onClick={() => setFintsOpen(v => !v)}
+              className="flex items-center justify-between w-full text-sm font-medium">
+              <span className="flex items-center gap-2">
+                <Landmark className="h-4 w-4 text-muted-foreground" />
+                {t("fintsConnect", { defaultValue: "Live vom Bankkonto abrufen" })}
+              </span>
+              {fintsOpen ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
+            </button>
+
+            {fintsOpen && (
+              <div className="space-y-3 pt-1">
+                {fintsError && <p className="text-sm text-destructive">{fintsError}</p>}
+
+                {fintsPhase === "form" && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t("fintsBlz", { defaultValue: "Bankleitzahl (BLZ)" })}</Label>
+                        <Input value={fintsBlz} onChange={e => setFintsBlz(e.target.value)} className="h-8 text-sm" placeholder="12345678" />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t("fintsBankUrl", { defaultValue: "FinTS-Server-URL" })}</Label>
+                        <Input value={fintsBankUrl} onChange={e => setFintsBankUrl(e.target.value)} className="h-8 text-sm" placeholder="https://banking.example.de/fints30" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t("fintsUserId", { defaultValue: "Online-Banking-Login" })}</Label>
+                        <Input value={fintsUserId} onChange={e => setFintsUserId(e.target.value)} className="h-8 text-sm" />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t("fintsPin", { defaultValue: "PIN" })}</Label>
+                        <Input type="password" value={fintsPin} onChange={e => setFintsPin(e.target.value)} className="h-8 text-sm" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t("fintsFromDate", { defaultValue: "Von" })}</Label>
+                        <Input type="date" value={fintsFromDate} onChange={e => setFintsFromDate(e.target.value)} className="h-8 text-sm" />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">{t("fintsToDate", { defaultValue: "Bis" })}</Label>
+                        <Input type="date" value={fintsToDate} onChange={e => setFintsToDate(e.target.value)} className="h-8 text-sm" />
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("fintsHint", { defaultValue: "Zugangsdaten werden nur für diese eine Abfrage verwendet und nicht gespeichert." })}
+                    </p>
+                    <div className="flex justify-end">
+                      <Button size="sm" disabled={!fintsBlz.trim() || !fintsUserId.trim() || !fintsPin.trim()}
+                        onClick={handleFintsConnect}>
+                        {t("fintsConnectButton", { defaultValue: "Verbinden" })}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {fintsPhase === "loading" && (
+                  <p className="text-sm text-muted-foreground">{t("fintsLoading", { defaultValue: "Verbinde mit der Bank …" })}</p>
+                )}
+
+                {fintsPhase === "tan" && (
+                  <div className="space-y-2">
+                    <p className="text-sm">{fintsChallenge || t("fintsTanPrompt", { defaultValue: "Bitte TAN eingeben" })}</p>
+                    <div className="flex items-center gap-2">
+                      <Input value={fintsTan} onChange={e => setFintsTan(e.target.value)} className="h-8 text-sm w-40"
+                        placeholder={t("fintsTan", { defaultValue: "TAN" })}
+                        onKeyDown={e => { if (e.key === "Enter") handleFintsTan(); }} />
+                      <Button size="sm" onClick={handleFintsTan}>
+                        {t("fintsTanConfirm", { defaultValue: "Bestätigen" })}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={resetFints}>{tCom("cancel")}</Button>
+                    </div>
+                  </div>
+                )}
+
+                {fintsPhase === "accounts" && (
+                  <div className="space-y-2">
+                    <p className="text-sm text-muted-foreground">
+                      {t("fintsSelectAccount", { defaultValue: "Konto auswählen" })}
+                    </p>
+                    <div className="space-y-1">
+                      {fintsAccounts.map(acc => (
+                        <Button key={acc.iban} type="button" variant="outline" size="sm"
+                          className="w-full justify-start font-mono text-xs"
+                          onClick={() => handleFintsSelectAccount(acc.iban)}>
+                          {formatIban(acc.iban || acc.name)}
+                        </Button>
+                      ))}
+                    </div>
+                    <Button size="sm" variant="ghost" onClick={resetFints}>{tCom("cancel")}</Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Upload zone */}
       {transactions.length === 0 && (
