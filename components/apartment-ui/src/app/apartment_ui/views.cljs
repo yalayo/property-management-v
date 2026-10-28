@@ -72,6 +72,7 @@
           :isReadOnly              is-read-only?
           :createTenantError       (when assign-error (name assign-error))
           :tenants                 (clj->js (or tenants []))
+          :garages                 (clj->js (or garages []))
           :properties              (clj->js (or properties []))
           :expenseTypes            (clj->js (or expense-types []))
           :aptCosts                (clj->js (or apt-costs []))

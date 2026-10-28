@@ -70,6 +70,12 @@ type TenantUpdateData = {
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string; "distribution-method"?: string };
 
+type Garage = {
+  id: string;
+  "tenant-id"?: string | number | null;
+  "monthly-rent"?: number | string | null;
+};
+
 type TenantMiete = {
   id: string;
   "tenant-id": string;
@@ -100,6 +106,7 @@ type Props = {
   apartments?: Apartment[];
   properties?: any[];
   tenants?: Tenant[];
+  garages?: Garage[];
   expenseTypes?: CostLine[];
   aptCosts?: any[];
   aptCostsLoading?: boolean;
@@ -278,6 +285,7 @@ export default function ApartmentView({
   apartments = [],
   properties = [],
   tenants = [],
+  garages = [],
   expenseTypes = [],
   aptCosts = [],
   aptCostsLoading,
@@ -798,9 +806,10 @@ export default function ApartmentView({
       }}));
     } else if (entry != null) {
       const yearMiete = dataSelectedTenant ? mieteForTenantYear(dataSelectedTenant.id) : undefined;
-      const tenantKalt = yearMiete?.kaltmiete != null
+      const tenantKalt = (yearMiete?.kaltmiete != null
         ? Number(yearMiete.kaltmiete)
-        : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0;
+        : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0)
+        + garageRentForTenant(dataSelectedTenant?.id);
       const tenantNk   = yearMiete?.["nebenkosten-warm"] != null
         ? Number(yearMiete["nebenkosten-warm"])
         : parseFloat(String(dataSelectedTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
@@ -903,6 +912,12 @@ export default function ApartmentView({
 
   const mieteForTenantYear = (tenantId: string): TenantMiete | undefined =>
     tenantMieten.find(m => String(m["tenant-id"]) === String(tenantId) && Number(m.year) === year);
+
+  const garageRentForTenant = (tenantId: string | number | undefined | null): number => {
+    if (tenantId == null) return 0;
+    const garage = garages.find(g => g["tenant-id"] != null && String(g["tenant-id"]) === String(tenantId));
+    return garage?.["monthly-rent"] != null ? parseFloat(String(garage["monthly-rent"]).replace(",", ".")) || 0 : 0;
+  };
 
   const openMieteEdit = (tenant: Tenant) => {
     const m = mieteForTenantYear(tenant.id);
@@ -1163,9 +1178,10 @@ export default function ApartmentView({
     const fields     = rentInput[month];
     const isEditing  = fields != null;
     const yearMiete  = dataSelectedTenant ? mieteForTenantYear(dataSelectedTenant.id) : undefined;
-    const tenantKalt = yearMiete?.kaltmiete != null
+    const tenantKalt = (yearMiete?.kaltmiete != null
       ? Number(yearMiete.kaltmiete)
-      : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0;
+      : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0)
+      + garageRentForTenant(dataSelectedTenant?.id);
     const tenantNk   = yearMiete?.["nebenkosten-warm"] != null
       ? Number(yearMiete["nebenkosten-warm"])
       : parseFloat(String(dataSelectedTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
