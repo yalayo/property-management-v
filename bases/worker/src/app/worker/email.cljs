@@ -82,27 +82,40 @@
   is the already-composed dispatch fn (see app.controller.interface) — used
   only for the internal, unauthenticated `:find-org-by-mailbox-id` lookup.
   Unknown recipients are rejected so Cloudflare bounces the message; nothing
-  about them is parsed or stored."
+  about them is parsed or stored.
+
+  The EmailInboxDurableObject's `step` never throws across the RPC boundary
+  (it catches internally and returns {:error ...} instead) — any failure
+  there used to be silently swallowed, so every outcome is now logged (visible
+  via `wrangler tail`) and storage failures also reject the message."
   [controller env ^js message]
   (let [to-addr    (.-to message)
         mailbox-id (first (str/split to-addr #"@"))]
-    (js-await [lookup (controller {:command :find-org-by-mailbox-id
-                                    :data    {:mailbox-id mailbox-id}
-                                    :user    nil
-                                    :env     env})]
-              (if (:error lookup)
-                (.setReject message "Unknown recipient")
-                (js-await [^js parsed (.parse PostalMime (.-raw message))]
-                          (with-mailbox-stub+ env mailbox-id
-                            (fn [^js stub]
-                              (.step stub (clj->js {:action     "receive"
-                                                     :id         (gen-email-id)
-                                                     :from       (.-from message)
-                                                     :to         to-addr
-                                                     :subject    (.-subject parsed)
-                                                     :text       (.-text parsed)
-                                                     :html       (.-html parsed)
-                                                     :receivedAt (.now js/Date)})))))))))
+    (-> (js-await [lookup (controller {:command :find-org-by-mailbox-id
+                                        :data    {:mailbox-id mailbox-id}
+                                        :user    nil
+                                        :env     env})]
+                  (if (:error lookup)
+                    (do (js/console.warn "email: unknown recipient" to-addr)
+                        (.setReject message "Unknown recipient"))
+                    (js-await [^js parsed (.parse PostalMime (.-raw message))]
+                              (with-mailbox-stub+ env mailbox-id
+                                (fn [^js stub]
+                                  (js-await [^js result (.step stub (clj->js {:action     "receive"
+                                                                               :id         (gen-email-id)
+                                                                               :from       (.-from message)
+                                                                               :to         to-addr
+                                                                               :subject    (.-subject parsed)
+                                                                               :text       (.-text parsed)
+                                                                               :html       (.-html parsed)
+                                                                               :receivedAt (.now js/Date)}))]
+                                            (if (.-error result)
+                                              (do (js/console.error "email: store failed for" mailbox-id (.-error result))
+                                                  (.setReject message "Temporary storage failure"))
+                                              (js/console.log "email: stored for" mailbox-id))))))))
+        (.catch (fn [e]
+                  (js/console.error "email: handle-inbound! threw for" mailbox-id e)
+                  (.setReject message "Internal error"))))))
 
 (defn handle-list+
   "opts: {:limit n :offset n}"
