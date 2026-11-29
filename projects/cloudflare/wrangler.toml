@@ -30,7 +30,7 @@ new_classes = ["FintsDurableObject"]
 
 [[migrations]]
 tag = "v2-email"
-new_classes = ["EmailInboxDurableObject"]
+new_sqlite_classes = ["EmailInboxDurableObject"]
 
 [env.production]
 name = "props-backend-production"
