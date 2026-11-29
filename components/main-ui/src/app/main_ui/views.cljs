@@ -773,7 +773,7 @@
            :inboxView           (r/as-element
                                   [inbox-comp
                                    {:address         inbox-address
-                                    :emails          (clj->js inbox-emails)
+                                    :emails          (clj->js (or inbox-emails []))
                                     :isLoading       inbox-loading?
                                     :selected        (when inbox-selected (clj->js inbox-selected))
                                     :isLoadingDetail inbox-detail-loading?

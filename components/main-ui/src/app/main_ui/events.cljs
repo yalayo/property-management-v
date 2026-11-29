@@ -626,7 +626,7 @@
  ::inbox-loaded
  (fn [db [_ response]]
    (-> db
-       (assoc-in [:inbox :emails] (:emails response))
+       (assoc-in [:inbox :emails] (or (:emails response) []))
        (assoc-in [:inbox :loading?] false))))
 
 (re-frame/reg-event-db

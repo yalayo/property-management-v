@@ -46,6 +46,7 @@ export default function Inbox({
 }: Props) {
   const { t } = useTranslation("inbox");
   const [copied, setCopied] = useState(false);
+  const emailList = emails ?? [];
 
   useEffect(() => { onLoad?.(); }, []);
 
@@ -119,7 +120,7 @@ export default function Inbox({
           <div className="space-y-2">
             {[1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-lg" />)}
           </div>
-        ) : emails.length === 0 ? (
+        ) : emailList.length === 0 ? (
           <div className="text-center py-10">
             <Mail className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
             <p className="text-muted-foreground font-medium">{t("empty")}</p>
@@ -127,7 +128,7 @@ export default function Inbox({
           </div>
         ) : (
           <div className="space-y-2">
-            {emails.map((e) => (
+            {emailList.map((e) => (
               <button
                 key={e.id}
                 onClick={() => onSelect?.(e.id)}

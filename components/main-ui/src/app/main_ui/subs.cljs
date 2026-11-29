@@ -152,7 +152,7 @@
 (re-frame/reg-sub
  ::inbox-emails
  (fn [db _]
-   (get-in db [:inbox :emails] [])))
+   (or (get-in db [:inbox :emails]) [])))
 
 (re-frame/reg-sub
  ::inbox-loading?
