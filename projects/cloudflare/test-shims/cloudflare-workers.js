@@ -6,9 +6,12 @@
 // here needs real Durable Object behavior. Must be ES module syntax —
 // shadow-cljs's :target :file resolution expects named `export`s, not
 // CommonJS `module.exports`.
+//
+// Deliberately does NOT assign `this.ctx`/`this.env` — the real base class
+// doesn't either. Subclasses (via app.worker.cf/defclass) must assign their
+// own fields after `super()`; an empty constructor here is what caught that
+// this assignment was previously missing, which worked locally (against an
+// earlier, over-helpful version of this stub) but threw in production.
 export class DurableObject {
-  constructor(ctx, env) {
-    this.ctx = ctx;
-    this.env = env;
-  }
+  constructor(_ctx, _env) {}
 }
