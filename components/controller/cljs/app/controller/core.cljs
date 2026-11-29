@@ -70,6 +70,11 @@
             (when-let [eid (first eids)]
               ((:pull storage) eid '*))))
 
+(defn- generate-mailbox-id
+  "Random local-part for an org's inbound email address (<id>@busqandote.com).
+  12 hex chars of a UUID is plenty of entropy for this app's scale."
+  []
+  (.. (js/crypto.randomUUID) (replace (js/RegExp. "-" "g") "") (slice 0 12)))
 
 (declare dates-overlap?)
 
@@ -121,8 +126,9 @@
                                                           :account/verified false
                                                           :account/plan     nil}] nil)
                            {org-eids :entity-ids}     (transact
-                                                        [{:db/type           "organization"
-                                                          :organization/name (get-in result [:user-data :name])}] nil)
+                                                        [{:db/type                 "organization"
+                                                          :organization/name       (get-in result [:user-data :name])
+                                                          :organization/mailbox-id (generate-mailbox-id)}] nil)
                            _                          (transact
                                                        [{:db/type                    "membership"
                                                          :membership/account-id      (first account-eids)
@@ -1666,6 +1672,34 @@
                     {:error :trial-not-paused}))))))
 
 ;; ---------------------------------------------------------------------------
+;; Inbound email mailbox handlers
+;; ---------------------------------------------------------------------------
+;; The email content itself never touches this EAV store — it's kept in a
+;; Durable Object (bases/worker only, see app.worker.email), keyed by the
+;; org's mailbox-id. This component only owns resolving that id.
+
+(defn- handle-get-org-mailbox! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [org ((:pull storage) org-id '[*])]
+                (if-let [mailbox-id (:organization/mailbox-id org)]
+                  {:mailbox-id mailbox-id}
+                  (let [mailbox-id (generate-mailbox-id)]
+                    (js-await [_ ((:transact! storage)
+                                  [{:db/id org-id :organization/mailbox-id mailbox-id}] nil)]
+                              {:mailbox-id mailbox-id})))))))
+
+(defn- handle-find-org-by-mailbox-id!
+  "Internal lookup used only by the Worker's Email Routing entry point
+  (app.worker.email/handle-inbound!) — never reachable over HTTP, so it takes
+  no `user` and does no auth guard."
+  [storage data]
+  (js-await [org-eids ((:find-by-attr storage) :organization/mailbox-id (:mailbox-id data))]
+            (if-let [org-id (first org-eids)]
+              {:org-id org-id}
+              {:error :not-found})))
+
+;; ---------------------------------------------------------------------------
 ;; Admin handlers
 ;; ---------------------------------------------------------------------------
 
@@ -2197,6 +2231,8 @@
     :create-bank-account             (handle-create-bank-account! storage data user)
     :update-bank-account             (handle-update-bank-account! storage data user)
     :delete-bank-account             (handle-delete-bank-account! storage data user)
+    :get-org-mailbox                 (handle-get-org-mailbox! storage user)
+    :find-org-by-mailbox-id          (handle-find-org-by-mailbox-id! storage data)
     {:error :unknown-command})))
 
 (defn- trial-access-live? [storage user]

@@ -18,7 +18,7 @@ import {
 
 const ALL_SECTIONS = [
   "overview", "properties", "apartments", "tenants",
-  "bank", "abrechnung", "expenses", "documents", "analytics", "tax",
+  "bank", "abrechnung", "expenses", "documents", "inbox", "analytics", "tax",
   "finances", "accounting",
 ] as const;
 

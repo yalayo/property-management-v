@@ -2,12 +2,22 @@
  :builds {:test {:target    :node-test
                  :output-to "out/test/node-tests.js"
                  ;; picks up conventional *-test namespaces plus fugato model suites
-                 :ns-regexp "(-test|fugato)$"}
+                 :ns-regexp "(-test|fugato)$"
+                 ;; "cloudflare:workers" only exists in the real Workers runtime;
+                 ;; redirect it to a local stub so plain Node can load
+                 ;; app.worker.fints / app.worker.email for unit testing.
+                 :js-options {:resolve {"cloudflare:workers"
+                                         {:target :file
+                                          :file   "test-shims/cloudflare-workers.js"}
+                                         "lib-fints"
+                                         {:target :file
+                                          :file   "test-shims/lib-fints.js"}}}}
           :server {:target :esm
                    :output-dir "out"
                    :modules {:main {:exports {default app.cloudflare.core/handler
                                               PresenceDurableObject app.worker.presence/PresenceDurableObject
-                                              FintsDurableObject app.worker.fints/FintsDurableObject}}}
+                                              FintsDurableObject app.worker.fints/FintsDurableObject
+                                              EmailInboxDurableObject app.worker.email/EmailInboxDurableObject}}}
                    :js-options {:js-provider :import}
                    :devtools {:enabled false}
                    :release

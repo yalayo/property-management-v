@@ -143,3 +143,33 @@
  ::org-users-saving?
  (fn [db _]
    (get-in db [:team :saving?] false)))
+
+(re-frame/reg-sub
+ ::inbox-address
+ (fn [db _]
+   (get-in db [:inbox :address])))
+
+(re-frame/reg-sub
+ ::inbox-emails
+ (fn [db _]
+   (get-in db [:inbox :emails] [])))
+
+(re-frame/reg-sub
+ ::inbox-loading?
+ (fn [db _]
+   (get-in db [:inbox :loading?] false)))
+
+(re-frame/reg-sub
+ ::inbox-selected
+ (fn [db _]
+   (get-in db [:inbox :selected])))
+
+(re-frame/reg-sub
+ ::inbox-selected-id
+ (fn [db _]
+   (get-in db [:inbox :selected-id])))
+
+(re-frame/reg-sub
+ ::inbox-detail-loading?
+ (fn [db _]
+   (get-in db [:inbox :detail-loading?] false)))

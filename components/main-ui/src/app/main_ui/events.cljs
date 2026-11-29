@@ -594,3 +594,66 @@
               (fn [users]
                 (mapv (fn [u] (if (= (:email u) email) (assoc u :trial (:trial response)) u))
                       (or users []))))))
+
+;; ---------------------------------------------------------------------------
+;; Inbound email inbox
+;; ---------------------------------------------------------------------------
+
+(def ^:private mailbox-domain "busqandote.com")
+
+(re-frame/reg-event-fx
+ ::load-inbox-address
+ (fn [{:keys [_db]} _]
+   {:dispatch [::core-events/query
+               {:entity :org-mailbox}
+               [::inbox-address-loaded]
+               [::inbox-error]]}))
+
+(re-frame/reg-event-db
+ ::inbox-address-loaded
+ (fn [db [_ response]]
+   (assoc-in db [:inbox :address] (str (:mailbox-id response) "@" mailbox-domain))))
+
+(re-frame/reg-event-fx
+ ::load-inbox
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:inbox :loading?] true)
+    :dispatch [::core-events/load-inbox
+               [::inbox-loaded]
+               [::inbox-error]]}))
+
+(re-frame/reg-event-db
+ ::inbox-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:inbox :emails] (:emails response))
+       (assoc-in [:inbox :loading?] false))))
+
+(re-frame/reg-event-db
+ ::inbox-error
+ (fn [db [_ _error]]
+   (-> db
+       (assoc-in [:inbox :loading?] false)
+       (assoc-in [:inbox :detail-loading?] false))))
+
+(re-frame/reg-event-fx
+ ::select-inbox-email
+ (fn [{:keys [db]} [_ id]]
+   {:db       (-> db
+                  (assoc-in [:inbox :selected-id] id)
+                  (assoc-in [:inbox :detail-loading?] true))
+    :dispatch [::core-events/load-inbox-email id
+               [::inbox-email-loaded]
+               [::inbox-error]]}))
+
+(re-frame/reg-event-db
+ ::inbox-email-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:inbox :selected] response)
+       (assoc-in [:inbox :detail-loading?] false))))
+
+(re-frame/reg-event-db
+ ::clear-selected-inbox-email
+ (fn [db _]
+   (update db :inbox dissoc :selected :selected-id)))

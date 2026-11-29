@@ -20,9 +20,17 @@ migrations_table = "local_migrations"
 name = "FINTS_SESSION"
 class_name = "FintsDurableObject"
 
+[[durable_objects.bindings]]
+name = "EMAIL_INBOX"
+class_name = "EmailInboxDurableObject"
+
 [[migrations]]
 tag = "v1-fints"
 new_classes = ["FintsDurableObject"]
+
+[[migrations]]
+tag = "v2-email"
+new_classes = ["EmailInboxDurableObject"]
 
 [env.production]
 name = "props-backend-production"
@@ -38,6 +46,10 @@ migrations_table = "prod_migrations"
 [[env.production.durable_objects.bindings]]
 name = "FINTS_SESSION"
 class_name = "FintsDurableObject"
+
+[[env.production.durable_objects.bindings]]
+name = "EMAIL_INBOX"
+class_name = "EmailInboxDurableObject"
 
 [[env.production.routes]]
 pattern = "immo-api.busqandote.com/*"

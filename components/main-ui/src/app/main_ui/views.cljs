@@ -42,7 +42,8 @@
             ["/pages/not-found$default"           :as not-found-js]
             ["/components/settings/ExpenseTypes$default"  :as expense-types-js]
             ["/components/admin/AdminPanel$default"       :as admin-panel-js]
-            ["/components/team/OrgUserManager$default"   :as org-user-manager-js]))
+            ["/components/team/OrgUserManager$default"   :as org-user-manager-js]
+            ["/components/inbox/Inbox$default"            :as inbox-js]))
 
 (def main              (r/adapt-react-class main-js))
 (def home              (r/adapt-react-class home-js))
@@ -57,6 +58,7 @@
 (def expense-types-comp  (r/adapt-react-class expense-types-js))
 (def admin-panel         (r/adapt-react-class admin-panel-js))
 (def org-user-manager    (r/adapt-react-class org-user-manager-js))
+(def inbox-comp          (r/adapt-react-class inbox-js))
 
 (defn component [{:keys []}]
   (let [active               @(re-frame/subscribe [::subs/active-section])
@@ -125,6 +127,11 @@
         org-users-loading?   @(re-frame/subscribe [::subs/org-users-loading?])
         org-users-saving?    @(re-frame/subscribe [::subs/org-users-saving?])
         trial-info           @(re-frame/subscribe [::subs/trial-info])
+        inbox-address        @(re-frame/subscribe [::subs/inbox-address])
+        inbox-emails         @(re-frame/subscribe [::subs/inbox-emails])
+        inbox-loading?       @(re-frame/subscribe [::subs/inbox-loading?])
+        inbox-selected       @(re-frame/subscribe [::subs/inbox-selected])
+        inbox-detail-loading? @(re-frame/subscribe [::subs/inbox-detail-loading?])
         bank-accounts        @(re-frame/subscribe [::cost-subs/bank-accounts])
         bank-accounts-loading? @(re-frame/subscribe [::cost-subs/bank-accounts-loading?])
         bank-accounts-saving?  @(re-frame/subscribe [::cost-subs/bank-accounts-saving?])
@@ -763,6 +770,18 @@
                                      :onDeleteUser     (fn [account-id membership-id]
                                                          (re-frame/dispatch
                                                           [::events/delete-org-user account-id membership-id]))}]))
+           :inboxView           (r/as-element
+                                  [inbox-comp
+                                   {:address         inbox-address
+                                    :emails          (clj->js inbox-emails)
+                                    :isLoading       inbox-loading?
+                                    :selected        (when inbox-selected (clj->js inbox-selected))
+                                    :isLoadingDetail inbox-detail-loading?
+                                    :onLoad          (fn []
+                                                        (re-frame/dispatch [::events/load-inbox-address])
+                                                        (re-frame/dispatch [::events/load-inbox]))
+                                    :onSelect        (fn [id] (re-frame/dispatch [::events/select-inbox-email id]))
+                                    :onClearSelected #(re-frame/dispatch [::events/clear-selected-inbox-email])}])
            :nebenkostenSettlements nk-settlements
            :nkSettlementsSaving    nk-settlements-saving?
            :onAddNebenkostenSettlement

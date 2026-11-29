@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -75,6 +75,7 @@ function SidebarContent({
     { id: "abrechnung",  label: t("abrechnung"),  icon: Receipt },
     { id: "expenses",    label: t("expenses"),    icon: Tags },
     { id: "documents",   label: t("documents"),   icon: FileText },
+    { id: "inbox",       label: t("inbox"),       icon: Mail },
     { id: "analytics",   label: t("analytics"),   icon: BarChart2 },
     { id: "tax",         label: t("tax"),         icon: Calculator },
     { id: "finances",    label: t("finances"),    icon: Wallet },
@@ -681,6 +682,7 @@ export default function Dashboard(props) {
           )}
           {activeTab === "expenses" && props.expensesView}
           {activeTab === "documents" && <FileUpload />}
+          {activeTab === "inbox" && props.inboxView}
           {activeTab === "analytics" && (
             <UserAnalytics
               properties={props.properties}

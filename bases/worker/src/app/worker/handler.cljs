@@ -2,7 +2,8 @@
   (:require
    [app.worker.async :refer [js-await]]
    [app.worker.cf :as cf]
-   [app.worker.fints :as fints]))
+   [app.worker.fints :as fints]
+   [app.worker.email :as email]))
 
 (defn command
   "Returns a Reitit route handler that delegates to the controller.
@@ -38,6 +39,7 @@
    :garage                :get-all-garages
    :garage-payment        :get-all-garage-payments
    :bank-account          :get-bank-accounts
+   :org-mailbox           :get-org-mailbox
    :persons-change        :get-all-residents-count-changes
    :nk-settlement         :get-all-nebenkosten-settlements
    :nk-outstanding        :get-all-nk-outstandings
@@ -133,3 +135,40 @@
               (if (:error result)
                 (cf/response-edn result {:status 400})
                 (cf/response-edn result {:status 200})))))
+
+;; ── Email inbox ──────────────────────────────────────────────────────────────
+;; Same rationale as the FinTS handlers above: the email content lives in a
+;; Durable Object (bases/worker only), so these bypass the generic
+;; command/query dispatch for the content itself. The org's mailbox-id — the
+;; only EAV-backed piece — still goes through the controller.
+
+(defn- resolve-mailbox-id+ [controller env user]
+  (js-await [result (controller {:command :get-org-mailbox :data {} :user user :env env})]
+            result))
+
+(defn inbox-list
+  [_core _storage controller]
+  (fn [{:keys [route env user]}]
+    (js-await [mailbox (resolve-mailbox-id+ controller env user)]
+              (if (:error mailbox)
+                (cf/response-edn mailbox {:status 400})
+                (let [query-params (:query-params route)
+                      limit        (some-> (:limit query-params) (js/parseInt 10))
+                      offset       (some-> (:offset query-params) (js/parseInt 10))]
+                  (js-await [result (email/handle-list+ env (:mailbox-id mailbox)
+                                                         (cond-> {}
+                                                           limit  (assoc :limit limit)
+                                                           offset (assoc :offset offset)))]
+                            (cf/response-edn result {:status 200})))))))
+
+(defn inbox-get
+  [_core _storage controller]
+  (fn [{:keys [route env user]}]
+    (js-await [mailbox (resolve-mailbox-id+ controller env user)]
+              (if (:error mailbox)
+                (cf/response-edn mailbox {:status 400})
+                (let [id (-> route :path-params :id)]
+                  (js-await [result (email/handle-get+ env (:mailbox-id mailbox) id)]
+                            (if (:error result)
+                              (cf/response-edn result {:status 404})
+                              (cf/response-edn result {:status 200}))))))))

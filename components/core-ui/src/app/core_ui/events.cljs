@@ -244,6 +244,32 @@
                     :on-success      on-success
                     :on-failure      [::api-failure on-failure]}})))
 
+;; ── Email inbox ──────────────────────────────────────────────────────────────
+;; The email list/detail live in a Durable Object, not the EAV store, so they
+;; are plain GETs rather than the generic /api/query entity dispatch.
+
+(re-frame/reg-event-fx ::load-inbox
+  (fn [{:keys [db]} [_ on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :get
+                    :uri             (str (api-url) "/api/inbox")
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         10000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::load-inbox-email
+  (fn [{:keys [db]} [_ id on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :get
+                    :uri             (str (api-url) "/api/inbox/" id)
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         10000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
 (re-frame/reg-event-fx ::on-success
   [->local-store]
   (fn [{:keys [db]} [_ form-id response]]

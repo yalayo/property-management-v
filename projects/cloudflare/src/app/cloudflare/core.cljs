@@ -1,6 +1,7 @@
 (ns app.cloudflare.core
   (:require [integrant.core :as ig]
             [app.worker.core :as worker]
+            [app.worker.email :as email]
             [app.core.interface :as core]
             [app.controller.interface :as controller]
             [app.storage.interface :as storage]))
@@ -35,4 +36,7 @@
 (def handler
   #js {:fetch (fn [^js request ^js env ^js ctx]
                 (ensure-started! env)
-                ((.-fetch (::worker/handler @system)) request env ctx))})
+                ((.-fetch (::worker/handler @system)) request env ctx))
+       :email (fn [^js message ^js env ^js ctx]
+                (ensure-started! env)
+                (email/handle-inbound! (::controller/controller @system) env message))})
