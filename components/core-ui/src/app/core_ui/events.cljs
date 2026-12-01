@@ -270,6 +270,35 @@
                     :on-success      on-success
                     :on-failure      [::api-failure on-failure]}})))
 
+;; ── Super-admin: lead inbox (same rationale — content lives in a Durable
+;; Object + R2, not the EAV store) ───────────────────────────────────────────
+
+(re-frame/reg-event-fx ::load-lead-inbox
+  (fn [{:keys [db]} [_ lead-id on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :get
+                    :uri             (str (api-url) "/api/admin/leads/" lead-id "/inbox")
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         10000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::load-lead-inbox-email
+  (fn [{:keys [db]} [_ lead-id email-id on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :get
+                    :uri             (str (api-url) "/api/admin/leads/" lead-id "/inbox/" email-id)
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         10000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-sub ::attachment-download-url
+  (fn [db [_ r2-key]]
+    (str (api-url) "/api/admin/leads/attachments/" r2-key "?token=" (get-in db [:user :token] ""))))
+
 (re-frame/reg-event-fx ::on-success
   [->local-store]
   (fn [{:keys [db]} [_ form-id response]]

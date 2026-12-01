@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Shield, RefreshCw, ChevronDown, Plus, Pencil, Trash2, Check, X, UserCheck, Download, Upload, Loader2, Pause, Play, History, Clock, AlertTriangle, Flag, Settings2, Save, KeyRound } from "lucide-react";
+import { Shield, RefreshCw, ChevronDown, Plus, Pencil, Trash2, Check, X, UserCheck, Download, Upload, Loader2, Pause, Play, History, Clock, AlertTriangle, Flag, Settings2, Save, KeyRound, Mail, Inbox as InboxIcon, Paperclip, Send } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Badge } from "../ui/badge";
@@ -72,6 +72,44 @@ type OrgFeature = {
   effective?: boolean;       // resolved on/off for this org
 };
 
+// Flat shape from app.controller.core/normalize-lead.
+type Lead = {
+  id: string | number;
+  name: string;
+  email?: string;
+  phone?: string;
+  company?: string;
+  notes?: string;
+  "unique-id"?: string;
+  status?: "new" | "contacted" | "linked" | string;
+  "created-at"?: number;
+  "last-emailed-at"?: number;
+  "account-id"?: string | number;
+};
+
+type LeadEmailSummary = {
+  id: string;
+  from: string;
+  subject: string;
+  receivedAt: number;
+  hasAttachments?: boolean;
+};
+
+type LeadAttachment = {
+  filename?: string;
+  "content-type"?: string;
+  size?: number;
+  "r2-key"?: string;
+  "download-url"?: string;
+};
+
+type LeadEmailDetail = LeadEmailSummary & {
+  to?: string;
+  text?: string;
+  html?: string;
+  attachments?: LeadAttachment[];
+};
+
 type Props = {
   users?: AdminUser[];
   isLoading?: boolean;
@@ -105,6 +143,23 @@ type Props = {
   orgFeaturesLoading?: boolean;
   onLoadOrgFeatures?: (email: string) => void;
   onSetOrgFeature?: (email: string, featureKey: string, enabled: boolean | null) => void;
+  // Leads CRM
+  leads?: Lead[];
+  leadsLoading?: boolean;
+  onLoadLeads?: () => void;
+  onCreateLead?: (data: { name: string; email?: string; phone?: string; company?: string; notes?: string }) => void;
+  onUpdateLead?: (id: string | number, data: Partial<Lead>) => void;
+  onDeleteLead?: (id: string | number) => void;
+  leadEmailSending?: string | number | null;
+  onSendLeadEmail?: (id: string | number, subject: string, message: string) => void;
+  leadInboxEmails?: LeadEmailSummary[];
+  leadInboxLoading?: boolean;
+  leadInboxDetailLoading?: boolean;
+  leadInboxSelected?: LeadEmailDetail | null;
+  leadInboxSelectedId?: string | null;
+  onLoadLeadInbox?: (leadId: string | number) => void;
+  onSelectLeadInboxEmail?: (emailId: string) => void;
+  onClearLeadInbox?: () => void;
 };
 
 function planLabel(tier?: string): string {
@@ -343,6 +398,364 @@ function FeatureManagementCard({
   );
 }
 
+const LEAD_STATUS_LABEL: Record<string, string> = {
+  new: "New",
+  contacted: "Contacted",
+  linked: "Account linked",
+};
+
+function LeadStatusBadge({ status }: { status?: string }) {
+  const label = (status && LEAD_STATUS_LABEL[status]) || status || "new";
+  const cls =
+    status === "linked" ? "bg-green-100 text-green-700 border-green-300" :
+    status === "contacted" ? "bg-blue-100 text-blue-700 border-blue-300" :
+    "bg-slate-100 text-slate-600 border-slate-300";
+  return <Badge variant="outline" className={`text-[10px] ${cls}`}>{label}</Badge>;
+}
+
+function LeadsManagementCard({
+  leads,
+  loading,
+  onLoad,
+  onCreate,
+  onUpdate,
+  onDelete,
+  emailSending,
+  onSendEmail,
+  onOpenInbox,
+}: {
+  leads: Lead[];
+  loading: boolean;
+  onLoad?: () => void;
+  onCreate?: Props["onCreateLead"];
+  onUpdate?: Props["onUpdateLead"];
+  onDelete?: Props["onDeleteLead"];
+  emailSending?: string | number | null;
+  onSendEmail?: Props["onSendLeadEmail"];
+  onOpenInbox: (id: string | number) => void;
+}) {
+  const emptyForm = { name: "", email: "", phone: "", company: "", notes: "" };
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<string | number | null>(null);
+  const [editForm, setEditForm] = useState(emptyForm);
+  const [emailLead, setEmailLead] = useState<Lead | null>(null);
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailMessage, setEmailMessage] = useState("");
+
+  useEffect(() => { onLoad?.(); }, []);
+
+  const resetAdd = () => { setForm(emptyForm); setAdding(false); };
+  const submitAdd = () => {
+    const name = form.name.trim();
+    if (!name) return;
+    onCreate?.({
+      name,
+      email: form.email.trim() || undefined,
+      phone: form.phone.trim() || undefined,
+      company: form.company.trim() || undefined,
+      notes: form.notes.trim() || undefined,
+    });
+    resetAdd();
+  };
+
+  const startEdit = (l: Lead) => {
+    setEditingId(l.id);
+    setEditForm({
+      name: l.name ?? "",
+      email: l.email ?? "",
+      phone: l.phone ?? "",
+      company: l.company ?? "",
+      notes: l.notes ?? "",
+    });
+  };
+  const saveEdit = () => {
+    if (editingId == null) return;
+    onUpdate?.(editingId, {
+      name: editForm.name.trim(),
+      email: editForm.email.trim(),
+      phone: editForm.phone.trim(),
+      company: editForm.company.trim(),
+      notes: editForm.notes.trim(),
+    });
+    setEditingId(null);
+  };
+
+  const openEmailDialog = (l: Lead) => {
+    setEmailLead(l);
+    setEmailSubject("");
+    setEmailMessage("");
+  };
+  const submitEmail = () => {
+    if (!emailLead || !emailSubject.trim() || !emailMessage.trim()) return;
+    onSendEmail?.(emailLead.id, emailSubject.trim(), emailMessage.trim());
+    setEmailLead(null);
+  };
+
+  const sorted = [...leads].sort((a, b) => (b["created-at"] ?? 0) - (a["created-at"] ?? 0));
+
+  return (
+    <>
+      <Card className="border-amber-200 bg-amber-50/40">
+        <CardHeader className="flex flex-row items-center justify-between pb-3">
+          <div className="flex items-center gap-2">
+            <Mail className="h-5 w-5 text-amber-600" />
+            <CardTitle className="text-amber-800">Leads</CardTitle>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-amber-300 text-amber-700 hover:bg-amber-100"
+            onClick={() => onLoad?.()}
+            disabled={loading}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </CardHeader>
+
+        <CardContent className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            Add a prospective customer, then email them from here — replies go to a unique address
+            (<code className="text-[10px] bg-muted px-1 rounded">&lt;id&gt;@busqandote.com</code>) that routes
+            straight back into that lead's inbox below, attachments included.
+          </p>
+
+          {loading && sorted.length === 0 ? (
+            <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>
+          ) : sorted.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-4">No leads yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {sorted.map((l) => {
+                const isEditing = editingId === l.id;
+                return (
+                  <div key={l.id} className="rounded-lg border border-amber-100 bg-white px-3 py-2">
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <Input className="h-8 text-sm" placeholder="Name" value={editForm.name} onChange={(e) => setEditForm((s) => ({ ...s, name: e.target.value }))} />
+                          <Input className="h-8 text-sm" placeholder="Email" value={editForm.email} onChange={(e) => setEditForm((s) => ({ ...s, email: e.target.value }))} />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Input className="h-8 text-sm" placeholder="Phone" value={editForm.phone} onChange={(e) => setEditForm((s) => ({ ...s, phone: e.target.value }))} />
+                          <Input className="h-8 text-sm" placeholder="Company" value={editForm.company} onChange={(e) => setEditForm((s) => ({ ...s, company: e.target.value }))} />
+                        </div>
+                        <Input className="h-8 text-sm" placeholder="Notes" value={editForm.notes} onChange={(e) => setEditForm((s) => ({ ...s, notes: e.target.value }))} />
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" className="h-7 bg-amber-600 hover:bg-amber-700 text-white" onClick={saveEdit}><Save className="h-3.5 w-3.5 mr-1" />Save</Button>
+                          <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditingId(null)}><X className="h-3.5 w-3.5" /></Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="text-sm font-medium truncate">{l.name}</p>
+                            <LeadStatusBadge status={l.status} />
+                            {l["unique-id"] && (
+                              <code className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                                {l["unique-id"]}@busqandote.com
+                              </code>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate mt-0.5">
+                            {[l.email, l.phone, l.company].filter(Boolean).join(" · ") || "—"}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs border-amber-300 text-amber-700 hover:bg-amber-100"
+                            onClick={() => openEmailDialog(l)}
+                            disabled={!l.email || emailSending === l.id}
+                          >
+                            {emailSending === l.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1" />}
+                            Email
+                          </Button>
+                          <Button variant="outline" size="sm" className="h-7 text-xs border-amber-300 text-amber-700 hover:bg-amber-100" onClick={() => onOpenInbox(l.id)}>
+                            <InboxIcon className="h-3.5 w-3.5 mr-1" />Inbox
+                          </Button>
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => startEdit(l)}><Pencil className="h-3.5 w-3.5 text-amber-600" /></Button>
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onDelete?.(l.id)}><Trash2 className="h-3.5 w-3.5 text-destructive" /></Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Add lead */}
+          {adding ? (
+            <div className="rounded-lg border border-amber-200 bg-white p-3 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <Input className="h-8 text-sm" placeholder="Name" value={form.name} onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))} autoFocus />
+                <Input className="h-8 text-sm" placeholder="Email" value={form.email} onChange={(e) => setForm((s) => ({ ...s, email: e.target.value }))} />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Input className="h-8 text-sm" placeholder="Phone" value={form.phone} onChange={(e) => setForm((s) => ({ ...s, phone: e.target.value }))} />
+                <Input className="h-8 text-sm" placeholder="Company" value={form.company} onChange={(e) => setForm((s) => ({ ...s, company: e.target.value }))} />
+              </div>
+              <Input className="h-8 text-sm" placeholder="Notes" value={form.notes} onChange={(e) => setForm((s) => ({ ...s, notes: e.target.value }))} />
+              <div className="flex justify-end gap-1">
+                <Button size="sm" className="h-8 bg-amber-600 hover:bg-amber-700 text-white" onClick={submitAdd} disabled={!form.name.trim()}>Create</Button>
+                <Button size="sm" variant="ghost" className="h-8" onClick={resetAdd}>Cancel</Button>
+              </div>
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" className="border-amber-300 text-amber-700 hover:bg-amber-100" onClick={() => setAdding(true)}>
+              <Plus className="h-3.5 w-3.5 mr-1" />Add lead
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={!!emailLead} onOpenChange={(v) => { if (!v) setEmailLead(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold flex items-center gap-2">
+              <Send className="h-4 w-4 text-amber-600" />
+              Email {emailLead?.name}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Sent to {emailLead?.email}. Replies will come back to{" "}
+              <code className="text-[10px] bg-muted px-1 rounded">{emailLead?.["unique-id"]}@busqandote.com</code>{" "}
+              — tell them to reply only to that address.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-1">
+            <Input placeholder="Subject" value={emailSubject} onChange={(e) => setEmailSubject(e.target.value)} className="h-9 text-sm" />
+            <textarea
+              placeholder="Message…"
+              value={emailMessage}
+              onChange={(e) => setEmailMessage(e.target.value)}
+              className="w-full min-h-[140px] rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setEmailLead(null)}>Cancel</Button>
+            <Button
+              size="sm"
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+              onClick={submitEmail}
+              disabled={!emailSubject.trim() || !emailMessage.trim()}
+            >
+              <Send className="h-3.5 w-3.5 mr-1" />Send
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function LeadInboxDialog({
+  open,
+  onClose,
+  emails,
+  loading,
+  detailLoading,
+  selected,
+  selectedId,
+  onSelect,
+}: {
+  open: boolean;
+  onClose: () => void;
+  emails: LeadEmailSummary[];
+  loading: boolean;
+  detailLoading: boolean;
+  selected?: LeadEmailDetail | null;
+  selectedId?: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const sorted = [...emails].sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0));
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-sm font-semibold flex items-center gap-2">
+            <InboxIcon className="h-4 w-4 text-amber-600" />
+            Lead inbox
+          </DialogTitle>
+          <DialogDescription className="text-xs">Replies received at this lead's unique address.</DialogDescription>
+        </DialogHeader>
+
+        {loading && sorted.length === 0 ? (
+          <div className="space-y-2 py-2">{[1, 2].map((i) => <Skeleton key={i} className="h-10 rounded-lg" />)}</div>
+        ) : sorted.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-6">No emails yet.</p>
+        ) : (
+          <div className="grid grid-cols-5 gap-3">
+            <div className="col-span-2 space-y-1 border-r pr-2 max-h-96 overflow-y-auto">
+              {sorted.map((e) => (
+                <button
+                  key={e.id}
+                  onClick={() => onSelect(e.id)}
+                  className={`w-full text-left rounded-md px-2 py-1.5 text-xs ${selectedId === e.id ? "bg-amber-100" : "hover:bg-amber-50"}`}
+                >
+                  <div className="flex items-center gap-1">
+                    <p className="font-medium truncate flex-1">{e.subject || "(no subject)"}</p>
+                    {e.hasAttachments && <Paperclip className="h-3 w-3 text-muted-foreground shrink-0" />}
+                  </div>
+                  <p className="text-muted-foreground truncate">{e.from}</p>
+                  <p className="text-muted-foreground">{e.receivedAt ? new Date(e.receivedAt).toLocaleString() : ""}</p>
+                </button>
+              ))}
+            </div>
+            <div className="col-span-3 max-h-96 overflow-y-auto">
+              {detailLoading ? (
+                <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-6 rounded" />)}</div>
+              ) : !selected ? (
+                <p className="text-sm text-muted-foreground text-center py-6">Select an email.</p>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-sm font-medium">{selected.subject || "(no subject)"}</p>
+                    <p className="text-xs text-muted-foreground">From {selected.from}</p>
+                  </div>
+                  {selected.html ? (
+                    <iframe
+                      title={selected.subject || "(no subject)"}
+                      sandbox=""
+                      srcDoc={selected.html}
+                      className="w-full border rounded-md"
+                      style={{ minHeight: "300px" }}
+                    />
+                  ) : (
+                    <p className="text-sm whitespace-pre-wrap">{selected.text}</p>
+                  )}
+                  {selected.attachments && selected.attachments.length > 0 && (
+                    <div className="space-y-1 border-t pt-2">
+                      <p className="text-xs font-medium text-muted-foreground">Attachments</p>
+                      {selected.attachments.map((a, i) => (
+                        <a
+                          key={i}
+                          href={a["download-url"]}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center gap-1.5 text-xs text-amber-700 hover:underline"
+                        >
+                          <Paperclip className="h-3 w-3" />
+                          {a.filename || "attachment"}
+                          {a.size != null && <span className="text-muted-foreground">({Math.round(a.size / 1024)} KB)</span>}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function FeatureOverridesDialog({
   email,
   features,
@@ -545,6 +958,22 @@ export default function AdminPanel({
   orgFeaturesLoading = false,
   onLoadOrgFeatures,
   onSetOrgFeature,
+  leads = [],
+  leadsLoading = false,
+  onLoadLeads,
+  onCreateLead,
+  onUpdateLead,
+  onDeleteLead,
+  leadEmailSending,
+  onSendLeadEmail,
+  leadInboxEmails = [],
+  leadInboxLoading = false,
+  leadInboxDetailLoading = false,
+  leadInboxSelected,
+  leadInboxSelectedId,
+  onLoadLeadInbox,
+  onSelectLeadInboxEmail,
+  onClearLeadInbox,
 }: Props) {
   const [setting, setSetting] = useState<string | null>(null);
   const [featuresEmail, setFeaturesEmail] = useState<string | null>(null);
@@ -557,6 +986,7 @@ export default function AdminPanel({
   const [historyEmail, setHistoryEmail] = useState<string | null>(null);
   const [exportEmail, setExportEmail] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [inboxLeadId, setInboxLeadId] = useState<string | number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -1019,6 +1449,32 @@ export default function AdminPanel({
           </div>
         </CardContent>
       </Card>
+      )}
+
+      {/* Leads CRM section */}
+      <LeadsManagementCard
+        leads={leads}
+        loading={leadsLoading}
+        onLoad={onLoadLeads}
+        onCreate={onCreateLead}
+        onUpdate={onUpdateLead}
+        onDelete={onDeleteLead}
+        emailSending={leadEmailSending}
+        onSendEmail={onSendLeadEmail}
+        onOpenInbox={(id) => { setInboxLeadId(id); onLoadLeadInbox?.(id); }}
+      />
+
+      {inboxLeadId != null && (
+        <LeadInboxDialog
+          open={inboxLeadId != null}
+          onClose={() => { setInboxLeadId(null); onClearLeadInbox?.(); }}
+          emails={leadInboxEmails}
+          loading={leadInboxLoading}
+          detailLoading={leadInboxDetailLoading}
+          selected={leadInboxSelected}
+          selectedId={leadInboxSelectedId}
+          onSelect={(emailId) => onSelectLeadInboxEmail?.(emailId)}
+        />
       )}
 
       {/* Feature flags section */}

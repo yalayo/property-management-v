@@ -1,6 +1,7 @@
 (ns app.worker.handler
   (:require
    [app.worker.async :refer [js-await]]
+   [app.worker.auth :as auth]
    [app.worker.cf :as cf]
    [app.worker.fints :as fints]
    [app.worker.email :as email]))
@@ -31,6 +32,7 @@
    :org-features          :get-org-features
    :admin-features        :admin-list-features
    :admin-org-features    :admin-list-org-features
+   :admin-leads           :admin-list-leads
    :survey-questions      :get-survey-questions
    :property-tax-config   :get-property-tax-configs
    :property-loan         :get-property-loans
@@ -172,3 +174,70 @@
                             (if (:error result)
                               (cf/response-edn result {:status 404})
                               (cf/response-edn result {:status 200}))))))))
+
+;; ── Lead inbox / attachments (super-admin only) ─────────────────────────────
+;; Same rationale as the org inbox handlers above: a lead's email content
+;; lives in a Durable Object (keyed "lead-<unique-id>", see app.worker.email)
+;; and attachments in R2, so these bypass the generic command/query dispatch
+;; for the content itself. The lead record (incl. its unique-id) still goes
+;; through the controller, and every one of these routes requires superadmin.
+
+(defn- lead-mailbox-id+ [controller env user id]
+  (js-await [result (controller {:command :admin-get-lead :data {:id id} :user user :env env})]
+            (if (:error result)
+              result
+              {:mailbox-id (str "lead-" (get-in result [:lead :unique-id]))})))
+
+(defn admin-lead-inbox-list
+  [_core _storage controller]
+  (fn [{:keys [route env user]}]
+    (let [id (-> route :path-params :id)]
+      (js-await [mailbox (lead-mailbox-id+ controller env user id)]
+                (if (:error mailbox)
+                  (cf/response-edn mailbox {:status 400})
+                  (let [query-params (:query-params route)
+                        limit        (some-> (:limit query-params) (js/parseInt 10))
+                        offset       (some-> (:offset query-params) (js/parseInt 10))]
+                    (js-await [result (email/handle-list+ env (:mailbox-id mailbox)
+                                                           (cond-> {}
+                                                             limit  (assoc :limit limit)
+                                                             offset (assoc :offset offset)))]
+                              (cf/response-edn result {:status 200}))))))))
+
+(defn admin-lead-inbox-get
+  [_core _storage controller]
+  (fn [{:keys [route env user]}]
+    (let [id       (-> route :path-params :id)
+          email-id (-> route :path-params :email-id)]
+      (js-await [mailbox (lead-mailbox-id+ controller env user id)]
+                (if (:error mailbox)
+                  (cf/response-edn mailbox {:status 400})
+                  (js-await [result (email/handle-get+ env (:mailbox-id mailbox) email-id)]
+                            (if (:error result)
+                              (cf/response-edn result {:status 404})
+                              (cf/response-edn result {:status 200}))))))))
+
+(defn admin-lead-attachment
+  "Streams one stored attachment back from R2. `:key` is the full R2 object
+  key (a reitit wildcard path-param, since keys are `leads/<unique-id>/...`).
+  Accepts the JWT via the usual Authorization header (already resolved into
+  `user` by app.worker.core/handle-route) OR a `?token=` query param, since a
+  plain browser download link can't set a custom header — this is the only
+  route that allows the query-param form, and superadmin is still required
+  either way."
+  [_core _storage _controller]
+  (fn [{:keys [route env user]}]
+    (js-await [resolved-user (if user
+                                user
+                                (js-await [raw (when-let [t (get-in route [:query-params :token])]
+                                                  (auth/verify-jwt t (aget env "JWT_SECRET")))]
+                                          (when raw (js->clj raw :keywordize-keys true))))]
+              (if-not (:superadmin resolved-user)
+                (cf/response-edn {:error :forbidden} {:status 403})
+                (let [key        (-> route :path-params :key)
+                      ^js bucket (aget env "LEAD_ATTACHMENTS")]
+                  (js-await [^js obj (.get bucket key)]
+                            (if-not obj
+                              (cf/response-edn {:error :not-found} {:status 404})
+                              (js/Response. (.-body obj)
+                                            #js {:headers #js {"Content-Type" (or (.. obj -httpMetadata -contentType) "application/octet-stream")}}))))))))

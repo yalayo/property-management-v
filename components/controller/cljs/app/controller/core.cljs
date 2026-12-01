@@ -1700,6 +1700,148 @@
               {:error :not-found})))
 
 ;; ---------------------------------------------------------------------------
+;; Lead handlers (super-admin CRM + Cloudflare Email Routing for lead replies)
+;; ---------------------------------------------------------------------------
+;; Each lead gets a random :lead/unique-id, the same shape as an org's
+;; mailbox-id, used as the local part of the Reply-To address on the outbound
+;; outreach email (<unique-id>@busqandote.com). A reply routes through
+;; app.worker.email/handle-inbound!, which tries an org mailbox-id first and
+;; falls back to handle-find-lead-by-unique-id! below — the email content and
+;; any attachments stay off this EAV store (Durable Object + R2), same as org
+;; inbound mail; this component only owns the lead record and resolving its id.
+
+(declare admin-guard)
+
+(defn- normalize-lead [lead]
+  (when lead
+    {:id              (:db/id lead)
+     :name            (:lead/name lead)
+     :email           (:lead/email lead)
+     :phone           (:lead/phone lead)
+     :company         (:lead/company lead)
+     :notes           (:lead/notes lead)
+     :unique-id       (:lead/unique-id lead)
+     :status          (or (:lead/status lead) "new")
+     :created-at      (:lead/created-at lead)
+     :last-emailed-at (:lead/last-emailed-at lead)
+     :account-id      (:lead/account-id lead)}))
+
+(defn- handle-admin-list-leads! [storage user]
+  (admin-guard user
+    (fn []
+      (js-await [eids  ((:find-by-type storage) "lead")
+                 leads (pull-many+ storage eids '[*])]
+                {:leads (->> leads
+                             (remove #(= "deleted" (:lead/status %)))
+                             (mapv normalize-lead))}))))
+
+(defn- handle-admin-get-lead! [storage data user]
+  (admin-guard user
+    (fn []
+      (js-await [lead ((:pull storage) (:id data) '[*])]
+                (if lead
+                  {:lead (normalize-lead lead)}
+                  {:error :not-found})))))
+
+(defn- handle-admin-create-lead! [storage data user]
+  (admin-guard user
+    (fn []
+      (let [{:keys [name email phone company notes]} data]
+        (if (str/blank? (some-> name str/trim))
+          {:error :invalid-name}
+          (js-await [{:keys [entity-ids]}
+                     ((:transact! storage)
+                      [{:db/type         "lead"
+                        :lead/name       (str/trim name)
+                        :lead/email      (some-> email str/trim)
+                        :lead/phone      phone
+                        :lead/company    company
+                        :lead/notes      notes
+                        :lead/unique-id  (generate-mailbox-id)
+                        :lead/status     "new"
+                        :lead/created-at (.now js/Date)}] nil)]
+                    (js-await [lead ((:pull storage) (first entity-ids) '[*])]
+                              {:lead (normalize-lead lead)})))))))
+
+(defn- handle-admin-update-lead! [storage data user]
+  (admin-guard user
+    (fn []
+      (js-await [_ ((:transact! storage)
+                    [(cond-> {:db/id (:id data)}
+                       (some? (:name data))    (assoc :lead/name    (:name data))
+                       (some? (:email data))   (assoc :lead/email   (:email data))
+                       (some? (:phone data))   (assoc :lead/phone   (:phone data))
+                       (some? (:company data)) (assoc :lead/company (:company data))
+                       (some? (:notes data))   (assoc :lead/notes   (:notes data))
+                       (some? (:status data))  (assoc :lead/status  (:status data)))] nil)]
+                {:ok true}))))
+
+(defn- handle-admin-delete-lead! [storage data user]
+  ;; Soft delete, consistent with the EAV store's append-only history model —
+  ;; see handle-admin-list-leads! filtering these out.
+  (admin-guard user
+    (fn []
+      (js-await [_ ((:transact! storage) [{:db/id (:id data) :lead/status "deleted"}] nil)]
+                {:ok true}))))
+
+(defn- resend-send+ [env {:keys [to subject html text reply-to from]}]
+  (-> (js/fetch "https://api.resend.com/emails"
+                (clj->js {:method  "POST"
+                          :headers {"Authorization" (str "Bearer " (aget env "RESEND_API_KEY"))
+                                    "Content-Type"  "application/json"}
+                          :body    (js/JSON.stringify
+                                    (clj->js (cond-> {:from    from
+                                                      :to      [to]
+                                                      :subject subject}
+                                               html     (assoc :html html)
+                                               text     (assoc :text text)
+                                               reply-to (assoc :reply_to reply-to))))}))
+      (.then (fn [^js resp]
+               (if (.-ok resp)
+                 {:ok true}
+                 (-> (.json resp)
+                     (.then (fn [^js body] {:error (or (.-message body) "Resend error")}))))))))
+
+(defn- handle-admin-send-lead-email! [storage data user env]
+  (admin-guard user
+    (fn []
+      (let [{:keys [id subject message]} data]
+        (js-await [lead ((:pull storage) id '[*])]
+                  (if-not lead
+                    {:error :not-found}
+                    (js-await [result (resend-send+ env {:to       (:lead/email lead)
+                                                          :subject  subject
+                                                          :text     message
+                                                          :reply-to (str (:lead/unique-id lead) "@busqandote.com")
+                                                          :from     "Busqandote <leads@busqandote.com>"})]
+                              (if (:error result)
+                                result
+                                (js-await [_ ((:transact! storage)
+                                              [{:db/id id :lead/status "contacted" :lead/last-emailed-at (.now js/Date)}] nil)]
+                                          {:ok true})))))))))
+
+(defn- handle-find-lead-by-unique-id!
+  "Internal lookup used only by the Worker's Email Routing entry point
+  (app.worker.email/handle-inbound!) when a reply's recipient isn't a known
+  org mailbox-id — never reachable over HTTP, so it takes no `user` and does
+  no auth guard."
+  [storage data]
+  (js-await [lead-eids ((:find-by-attr storage) :lead/unique-id (:unique-id data))]
+            (if-let [lead-id (first lead-eids)]
+              {:lead-id lead-id}
+              {:error :not-found})))
+
+(defn- handle-link-lead-to-account! [storage data user]
+  (if-let [account-id (:account-id user)]
+    (js-await [lead-eids ((:find-by-attr storage) :lead/unique-id (:unique-id data))]
+              (if-let [lead-id (first lead-eids)]
+                (js-await [_ ((:transact! storage)
+                              [{:db/id lead-id :lead/account-id account-id :lead/status "linked"}] nil)]
+                          {:ok true})
+                {:error :not-found}))
+    {:error :unauthorized}))
+
+;; ---------------------------------------------------------------------------
 ;; Admin handlers
 ;; ---------------------------------------------------------------------------
 
@@ -2233,6 +2375,14 @@
     :delete-bank-account             (handle-delete-bank-account! storage data user)
     :get-org-mailbox                 (handle-get-org-mailbox! storage user)
     :find-org-by-mailbox-id          (handle-find-org-by-mailbox-id! storage data)
+    :admin-list-leads                (handle-admin-list-leads! storage user)
+    :admin-get-lead                  (handle-admin-get-lead! storage data user)
+    :admin-create-lead               (handle-admin-create-lead! storage data user)
+    :admin-update-lead               (handle-admin-update-lead! storage data user)
+    :admin-delete-lead               (handle-admin-delete-lead! storage data user)
+    :admin-send-lead-email           (handle-admin-send-lead-email! storage data user env)
+    :find-lead-by-unique-id          (handle-find-lead-by-unique-id! storage data)
+    :link-lead-to-account            (handle-link-lead-to-account! storage data user)
     {:error :unknown-command})))
 
 (defn- trial-access-live? [storage user]

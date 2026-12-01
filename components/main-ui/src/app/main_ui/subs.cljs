@@ -173,3 +173,57 @@
  ::inbox-detail-loading?
  (fn [db _]
    (get-in db [:inbox :detail-loading?] false)))
+
+;; ---------------------------------------------------------------------------
+;; Super-admin: leads CRM
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-sub
+ ::admin-leads
+ (fn [db _]
+   (get-in db [:admin :leads] [])))
+
+(re-frame/reg-sub
+ ::admin-leads-loading?
+ (fn [db _]
+   (get-in db [:admin :leads-loading?] false)))
+
+(re-frame/reg-sub
+ ::admin-lead-email-sending?
+ (fn [db _]
+   (get-in db [:admin :lead-email-sending?])))
+
+(re-frame/reg-sub
+ ::admin-lead-inbox-emails
+ (fn [db _]
+   (or (get-in db [:admin :lead-inbox :emails]) [])))
+
+(re-frame/reg-sub
+ ::admin-lead-inbox-loading?
+ (fn [db _]
+   (get-in db [:admin :lead-inbox :loading?] false)))
+
+(re-frame/reg-sub
+ ::admin-lead-inbox-detail-loading?
+ (fn [db _]
+   (get-in db [:admin :lead-inbox :detail-loading?] false)))
+
+(re-frame/reg-sub
+ ::admin-lead-inbox-selected
+ (fn [db _]
+   (get-in db [:admin :lead-inbox :selected])))
+
+(re-frame/reg-sub
+ ::admin-lead-inbox-selected-id
+ (fn [db _]
+   (get-in db [:admin :lead-inbox :selected-id])))
+
+(re-frame/reg-sub
+ ::lead-link-status
+ (fn [db _]
+   (get-in db [:lead-link :status])))
+
+(re-frame/reg-sub
+ ::lead-link-error
+ (fn [db _]
+   (get-in db [:lead-link :error])))

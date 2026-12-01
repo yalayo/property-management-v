@@ -657,3 +657,152 @@
  ::clear-selected-inbox-email
  (fn [db _]
    (update db :inbox dissoc :selected :selected-id)))
+
+;; ---------------------------------------------------------------------------
+;; Super-admin: leads CRM
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-event-fx
+ ::load-admin-leads
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:admin :leads-loading?] true)
+    :dispatch [::core-events/query
+               {:entity :admin-leads}
+               [::admin-leads-loaded]
+               [::admin-leads-error]]}))
+
+(re-frame/reg-event-db
+ ::admin-leads-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:admin :leads] (:leads response))
+       (assoc-in [:admin :leads-loading?] false))))
+
+(re-frame/reg-event-db
+ ::admin-leads-error
+ (fn [db [_ _error]]
+   (assoc-in db [:admin :leads-loading?] false)))
+
+(re-frame/reg-event-fx
+ ::admin-leads-mutated
+ (fn [{:keys [_db]} _]
+   {:dispatch [::load-admin-leads]}))
+
+(re-frame/reg-event-fx
+ ::admin-create-lead
+ (fn [{:keys [_db]} [_ data]]
+   {:dispatch [::core-events/command
+               :admin-create-lead
+               data
+               [::admin-leads-mutated]
+               [::admin-leads-error]]}))
+
+(re-frame/reg-event-fx
+ ::admin-update-lead
+ (fn [{:keys [_db]} [_ id data]]
+   {:dispatch [::core-events/command
+               :admin-update-lead
+               (assoc data :id id)
+               [::admin-leads-mutated]
+               [::admin-leads-error]]}))
+
+(re-frame/reg-event-fx
+ ::admin-delete-lead
+ (fn [{:keys [_db]} [_ id]]
+   {:dispatch [::core-events/command
+               :admin-delete-lead
+               {:id id}
+               [::admin-leads-mutated]
+               [::admin-leads-error]]}))
+
+(re-frame/reg-event-fx
+ ::admin-send-lead-email
+ (fn [{:keys [db]} [_ id subject message]]
+   {:db       (assoc-in db [:admin :lead-email-sending?] id)
+    :dispatch [::core-events/command
+               :admin-send-lead-email
+               {:id id :subject subject :message message}
+               [::admin-send-lead-email-done]
+               [::admin-send-lead-email-done]]}))
+
+(re-frame/reg-event-fx
+ ::admin-send-lead-email-done
+ (fn [{:keys [db]} [_ response]]
+   {:db       (assoc-in db [:admin :lead-email-sending?] nil)
+    :dispatch [::load-admin-leads]}))
+
+(re-frame/reg-event-fx
+ ::admin-load-lead-inbox
+ (fn [{:keys [db]} [_ lead-id]]
+   {:db       (-> db
+                  (assoc-in [:admin :lead-inbox :lead-id] lead-id)
+                  (assoc-in [:admin :lead-inbox :loading?] true))
+    :dispatch [::core-events/load-lead-inbox lead-id
+               [::admin-lead-inbox-loaded]
+               [::admin-lead-inbox-error]]}))
+
+(re-frame/reg-event-db
+ ::admin-lead-inbox-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:admin :lead-inbox :emails] (or (:emails response) []))
+       (assoc-in [:admin :lead-inbox :loading?] false))))
+
+(re-frame/reg-event-db
+ ::admin-lead-inbox-error
+ (fn [db [_ _error]]
+   (-> db
+       (assoc-in [:admin :lead-inbox :loading?] false)
+       (assoc-in [:admin :lead-inbox :detail-loading?] false))))
+
+(re-frame/reg-event-fx
+ ::admin-select-lead-inbox-email
+ (fn [{:keys [db]} [_ email-id]]
+   {:db       (-> db
+                  (assoc-in [:admin :lead-inbox :selected-id] email-id)
+                  (assoc-in [:admin :lead-inbox :detail-loading?] true))
+    :dispatch [::core-events/load-lead-inbox-email
+               (get-in db [:admin :lead-inbox :lead-id]) email-id
+               [::admin-lead-inbox-email-loaded]
+               [::admin-lead-inbox-error]]}))
+
+(re-frame/reg-event-db
+ ::admin-lead-inbox-email-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:admin :lead-inbox :selected] response)
+       (assoc-in [:admin :lead-inbox :detail-loading?] false))))
+
+(re-frame/reg-event-db
+ ::admin-clear-lead-inbox
+ (fn [db _]
+   (update db :admin dissoc :lead-inbox)))
+
+;; ---------------------------------------------------------------------------
+;; Self-service: link a lead's prior email thread to the account the
+;; person just signed up with (see components/controller/.../handle-link-
+;; lead-to-account!) — entered manually, or carried in an invite link's
+;; ?lead= query param.
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-event-fx
+ ::link-lead-to-account
+ (fn [{:keys [db]} [_ unique-id]]
+   {:db       (assoc-in db [:lead-link :status] "saving")
+    :dispatch [::core-events/command
+               :link-lead-to-account
+               {:unique-id unique-id}
+               [::lead-link-done]
+               [::lead-link-error]]}))
+
+(re-frame/reg-event-db
+ ::lead-link-done
+ (fn [db _]
+   (assoc-in db [:lead-link :status] "success")))
+
+(re-frame/reg-event-db
+ ::lead-link-error
+ (fn [db [_ error]]
+   (-> db
+       (assoc-in [:lead-link :status] "error")
+       (assoc-in [:lead-link :error] (:error error)))))

@@ -24,6 +24,10 @@ class_name = "FintsDurableObject"
 name = "EMAIL_INBOX"
 class_name = "EmailInboxDurableObject"
 
+[[r2_buckets]]
+binding = "LEAD_ATTACHMENTS"
+bucket_name = "props-lead-attachments-dev"
+
 [[migrations]]
 tag = "v1-fints"
 new_sqlite_classes = ["FintsDurableObject"]
@@ -50,6 +54,10 @@ class_name = "FintsDurableObject"
 [[env.production.durable_objects.bindings]]
 name = "EMAIL_INBOX"
 class_name = "EmailInboxDurableObject"
+
+[[env.production.r2_buckets]]
+binding = "LEAD_ATTACHMENTS"
+bucket_name = "props-lead-attachments"
 
 [[env.production.routes]]
 pattern = "immo-api.busqandote.com/*"

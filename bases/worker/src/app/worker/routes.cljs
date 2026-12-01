@@ -12,4 +12,11 @@
    ["/fints/tan"            {:post {:handler (handler/fints-tan            core storage controller) :auth-required? true}}]
    ["/fints/select-account" {:post {:handler (handler/fints-select-account core storage controller) :auth-required? true}}]
    ["/inbox"                {:get  {:handler (handler/inbox-list           core storage controller) :auth-required? true}}]
-   ["/inbox/:id"            {:get  {:handler (handler/inbox-get            core storage controller) :auth-required? true}}]])
+   ["/inbox/:id"            {:get  {:handler (handler/inbox-get            core storage controller) :auth-required? true}}]
+   ["/admin/leads/:id/inbox"           {:get {:handler (handler/admin-lead-inbox-list core storage controller) :auth-required? true}}]
+   ["/admin/leads/:id/inbox/:email-id" {:get {:handler (handler/admin-lead-inbox-get  core storage controller) :auth-required? true}}]
+   ;; No :auth-required? — a plain browser download link can't set an
+   ;; Authorization header, so this route accepts the JWT via ?token= too
+   ;; (see handler/admin-lead-attachment); it still rejects anyone who isn't
+   ;; superadmin either way.
+   ["/admin/leads/attachments/*key"    {:get {:handler (handler/admin-lead-attachment core storage controller)}}]])

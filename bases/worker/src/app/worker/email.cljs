@@ -32,20 +32,22 @@
         (try
           (case (.-action payload)
             "receive"
-            (let [record (clj->js {:id         (.-id payload)
-                                    :from       (.-from payload)
-                                    :to         (.-to payload)
-                                    :subject    (.-subject payload)
-                                    :text       (.-text payload)
-                                    :html       (.-html payload)
-                                    :receivedAt (.-receivedAt payload)})]
+            (let [record (clj->js (cond-> {:id         (.-id payload)
+                                            :from       (.-from payload)
+                                            :to         (.-to payload)
+                                            :subject    (.-subject payload)
+                                            :text       (.-text payload)
+                                            :html       (.-html payload)
+                                            :receivedAt (.-receivedAt payload)}
+                                     (.-attachments payload) (assoc :attachments (.-attachments payload))))]
               (js-await [index (do/storage-get+ ctx "index")
                          _     (do/storage-put+ ctx (str "email:" (.-id payload)) record)]
                         (let [idx   (or (cf/js->clj index :keywordize-keys true) [])
-                              entry {:id         (.-id payload)
-                                     :from       (.-from payload)
-                                     :subject    (.-subject payload)
-                                     :receivedAt (.-receivedAt payload)}
+                              entry {:id              (.-id payload)
+                                     :from            (.-from payload)
+                                     :subject         (.-subject payload)
+                                     :receivedAt      (.-receivedAt payload)
+                                     :hasAttachments  (some? (.-attachments payload))}
                               idx'  (into [entry] (take (dec max-index) idx))]
                           (js-await [_ (do/storage-put+ ctx "index" (clj->js idx'))]
                                     (clj->js {:ok true})))))
@@ -77,12 +79,53 @@
 (defn- gen-email-id []
   (str (.now js/Date) "-" (.slice (.toString (js/Math.random) 36) 2 10)))
 
+(defn- resolve-recipient+
+  "An inbound local-part can name either an org mailbox-id or a lead's
+  unique-id (leads/busqandote.com outreach) — both share the <id>@domain
+  shape and route here, so org is tried first (the common case in
+  production) and lead is the fallback."
+  [controller env mailbox-id]
+  (js-await [org-lookup (controller {:command :find-org-by-mailbox-id
+                                      :data    {:mailbox-id mailbox-id}
+                                      :user    nil
+                                      :env     env})]
+            (if-not (:error org-lookup)
+              {:kind :org :do-id mailbox-id}
+              (js-await [lead-lookup (controller {:command :find-lead-by-unique-id
+                                                   :data    {:unique-id mailbox-id}
+                                                   :user    nil
+                                                   :env     env})]
+                        (if-not (:error lead-lookup)
+                          {:kind :lead :do-id (str "lead-" mailbox-id)}
+                          {:error :unknown-recipient})))))
+
+(defn- store-attachments+
+  "Uploads each parsed attachment to R2 under leads/<unique-id>/<email-id>/
+  and returns a Promise of metadata only (filename/content-type/size/r2-key)
+  — the raw bytes never touch the EAV store or the Durable Object, so this
+  is the only copy."
+  [env mailbox-id email-id ^js attachments]
+  (let [^js bucket (aget env "LEAD_ATTACHMENTS")
+        puts       (into-array
+                    (map (fn [^js att]
+                           (let [key (str "leads/" mailbox-id "/" email-id "/" (or (.-filename att) "attachment"))]
+                             (-> (.put bucket key (.-content att)
+                                       (clj->js {:httpMetadata {:contentType (or (.-mimeType att) "application/octet-stream")}}))
+                                 (.then (fn [_] {:filename     (.-filename att)
+                                                 :content-type (.-mimeType att)
+                                                 :size         (.-length (.-content att))
+                                                 :r2-key       key})))))
+                         (array-seq attachments)))]
+    (-> (js/Promise.all puts)
+        (.then (fn [results] (vec results))))))
+
 (defn handle-inbound!
   "Cloudflare Email Routing entry point (Worker `email` export). `controller`
   is the already-composed dispatch fn (see app.controller.interface) — used
-  only for the internal, unauthenticated `:find-org-by-mailbox-id` lookup.
-  Unknown recipients are rejected so Cloudflare bounces the message; nothing
-  about them is parsed or stored.
+  only for internal, unauthenticated recipient lookups (an org mailbox-id or
+  a lead's unique-id, see resolve-recipient+). Unknown recipients are
+  rejected so Cloudflare bounces the message; nothing about them is parsed
+  or stored.
 
   The EmailInboxDurableObject's `step` never throws across the RPC boundary
   (it catches internally and returns {:error ...} instead) — any failure
@@ -90,29 +133,31 @@
   via `wrangler tail`) and storage failures also reject the message."
   [controller env ^js message]
   (let [to-addr    (.-to message)
-        mailbox-id (first (str/split to-addr #"@"))]
-    (-> (js-await [lookup (controller {:command :find-org-by-mailbox-id
-                                        :data    {:mailbox-id mailbox-id}
-                                        :user    nil
-                                        :env     env})]
-                  (if (:error lookup)
+        mailbox-id (first (str/split to-addr #"@"))
+        email-id   (gen-email-id)]
+    (-> (js-await [recipient (resolve-recipient+ controller env mailbox-id)]
+                  (if (:error recipient)
                     (do (js/console.warn "email: unknown recipient" to-addr)
                         (.setReject message "Unknown recipient"))
                     (js-await [^js parsed (.parse PostalMime (.-raw message))]
-                              (with-mailbox-stub+ env mailbox-id
-                                (fn [^js stub]
-                                  (js-await [^js result (.step stub (clj->js {:action     "receive"
-                                                                               :id         (gen-email-id)
-                                                                               :from       (.-from message)
-                                                                               :to         to-addr
-                                                                               :subject    (.-subject parsed)
-                                                                               :text       (.-text parsed)
-                                                                               :html       (.-html parsed)
-                                                                               :receivedAt (.now js/Date)}))]
-                                            (if (.-error result)
-                                              (do (js/console.error "email: store failed for" mailbox-id (.-error result))
-                                                  (.setReject message "Temporary storage failure"))
-                                              (js/console.log "email: stored for" mailbox-id))))))))
+                              (js-await [attachments (if (= :lead (:kind recipient))
+                                                        (store-attachments+ env mailbox-id email-id (.-attachments parsed))
+                                                        (js/Promise.resolve []))]
+                                        (with-mailbox-stub+ env (:do-id recipient)
+                                          (fn [^js stub]
+                                            (js-await [^js result (.step stub (clj->js (cond-> {:action     "receive"
+                                                                                                 :id         email-id
+                                                                                                 :from       (.-from message)
+                                                                                                 :to         to-addr
+                                                                                                 :subject    (.-subject parsed)
+                                                                                                 :text       (.-text parsed)
+                                                                                                 :html       (.-html parsed)
+                                                                                                 :receivedAt (.now js/Date)}
+                                                                                          (seq attachments) (assoc :attachments attachments))))]
+                                                      (if (.-error result)
+                                                        (do (js/console.error "email: store failed for" mailbox-id (.-error result))
+                                                            (.setReject message "Temporary storage failure"))
+                                                        (js/console.log "email: stored for" mailbox-id)))))))))
         (.catch (fn [e]
                   (js/console.error "email: handle-inbound! threw for" mailbox-id e)
                   (.setReject message "Internal error"))))))

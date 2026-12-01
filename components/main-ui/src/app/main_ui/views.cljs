@@ -118,6 +118,24 @@
         admin-org-features   @(re-frame/subscribe [::subs/admin-org-features])
         admin-org-features-loading? @(re-frame/subscribe [::subs/admin-org-features-loading?])
         admin-password-status @(re-frame/subscribe [::subs/admin-password-status])
+        admin-leads           @(re-frame/subscribe [::subs/admin-leads])
+        admin-leads-loading?  @(re-frame/subscribe [::subs/admin-leads-loading?])
+        admin-lead-email-sending? @(re-frame/subscribe [::subs/admin-lead-email-sending?])
+        admin-lead-inbox-emails  @(re-frame/subscribe [::subs/admin-lead-inbox-emails])
+        admin-lead-inbox-loading? @(re-frame/subscribe [::subs/admin-lead-inbox-loading?])
+        admin-lead-inbox-detail-loading? @(re-frame/subscribe [::subs/admin-lead-inbox-detail-loading?])
+        admin-lead-inbox-selected-raw @(re-frame/subscribe [::subs/admin-lead-inbox-selected])
+        ;; Enrich attachment metadata with an authenticated download URL —
+        ;; the backend only ever returns the R2 key (see
+        ;; app.worker.email/store-attachments+), never a browsable link.
+        admin-lead-inbox-selected    (when admin-lead-inbox-selected-raw
+                                       (update admin-lead-inbox-selected-raw :attachments
+                                               (fn [atts]
+                                                 (mapv (fn [a]
+                                                         (assoc a :download-url
+                                                                @(re-frame/subscribe [::core-events/attachment-download-url (:r2-key a)])))
+                                                       (or atts [])))))
+        admin-lead-inbox-selected-id @(re-frame/subscribe [::subs/admin-lead-inbox-selected-id])
         impersonated-email   @(re-frame/subscribe [::subs/impersonated-user-email])
         tax-configs          @(re-frame/subscribe [::tax-subs/tax-configs])
         tax-loans            @(re-frame/subscribe [::tax-subs/loans])
@@ -956,4 +974,29 @@
                                     :onLoadOrgFeatures   (fn [email]
                                                            (re-frame/dispatch [::events/load-org-feature-overrides email]))
                                     :onSetOrgFeature     (fn [email feature-key enabled]
-                                                           (re-frame/dispatch [::events/admin-set-org-feature email feature-key enabled]))}]))}]))}]]))
+                                                           (re-frame/dispatch [::events/admin-set-org-feature email feature-key enabled]))
+                                    ;; lead maps/emails already come back flat from the
+                                    ;; backend (see app.controller.core/normalize-lead) —
+                                    ;; no namespaced keys to strip here.
+                                    :leads               (clj->js admin-leads)
+                                    :leadsLoading        admin-leads-loading?
+                                    :onLoadLeads         #(re-frame/dispatch [::events/load-admin-leads])
+                                    :onCreateLead        (fn [data]
+                                                           (re-frame/dispatch [::events/admin-create-lead (js->clj data :keywordize-keys true)]))
+                                    :onUpdateLead        (fn [id data]
+                                                           (re-frame/dispatch [::events/admin-update-lead id (js->clj data :keywordize-keys true)]))
+                                    :onDeleteLead        (fn [id]
+                                                           (re-frame/dispatch [::events/admin-delete-lead id]))
+                                    :leadEmailSending    admin-lead-email-sending?
+                                    :onSendLeadEmail     (fn [id subject message]
+                                                           (re-frame/dispatch [::events/admin-send-lead-email id subject message]))
+                                    :leadInboxEmails         (clj->js admin-lead-inbox-emails)
+                                    :leadInboxLoading        admin-lead-inbox-loading?
+                                    :leadInboxDetailLoading  admin-lead-inbox-detail-loading?
+                                    :leadInboxSelected       (clj->js admin-lead-inbox-selected)
+                                    :leadInboxSelectedId     admin-lead-inbox-selected-id
+                                    :onLoadLeadInbox         (fn [lead-id]
+                                                               (re-frame/dispatch [::events/admin-load-lead-inbox lead-id]))
+                                    :onSelectLeadInboxEmail  (fn [email-id]
+                                                               (re-frame/dispatch [::events/admin-select-lead-inbox-email email-id]))
+                                    :onClearLeadInbox        #(re-frame/dispatch [::events/admin-clear-lead-inbox])}]))}]))}]]))
