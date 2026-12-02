@@ -48,7 +48,11 @@ export interface BillingData {
   prepayment: number;
   closingName?: string;
   billingDays?: number;
-  personCount?: number;
+  /** Actual person-days apportioned to this apartment/tenant for the period —
+   * i.e. the same figure used as "Anteil" for the "Anzahl Personen" cost lines,
+   * not a generic days×headcount product (which breaks whenever the resident
+   * count changed mid-year). */
+  personDays?: number;
   billingPeriodStart?: string;
   billingPeriodEnd?: string;
 }
@@ -104,8 +108,10 @@ export async function generateBillingPdf(data: BillingData): Promise<Uint8Array>
     thickness: 0.3, color: lightGray,
   });
 
-  // ── Envelope window position (DIN 5008: 45–85mm from top) ────────────────
-  const windowTop = height - 127;
+  // ── Envelope window position (DIN 5008 Anschriftzone: 45–90mm from top) ───
+  // Start a bit further into that zone (not right at its 45mm edge) so the
+  // address reliably clears the top of the cut-out on a real window envelope.
+  const windowTop = height - 150;
 
   // ── Recipient address (DIN 5008 envelope window: 45–85mm from top) ───────
   let ry = windowTop - 16;
@@ -128,14 +134,14 @@ export async function generateBillingPdf(data: BillingData): Promise<Uint8Array>
   const rH = 15;                // row height
 
   const billingDays = data.billingDays ?? (isLeapYear(data.year) ? 366 : 365);
-  const personCount = data.personCount ?? 1;
+  const personDays  = data.personDays ?? billingDays;
 
   const infoRows: Array<{ label: string; value: string; header?: boolean }> = [
     { label: "Objekt",                  value: data.propertyName ?? "",      header: true },
     { label: "Wohnung",                  value: data.apartmentCode },
     { label: "Zeitraum",                 value: `${data.billingPeriodStart ?? `01.01.${data.year}`} – ${data.billingPeriodEnd ?? `31.12.${data.year}`}` },
     { label: "Abrechnungstage",          value: String(billingDays) },
-    { label: "Abrechnungstage×Pers.", value: String(billingDays * personCount) },
+    { label: "Abrechnungstage×Pers.", value: String(personDays) },
   ];
 
   const tableH  = infoRows.length * rH + 2;

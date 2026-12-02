@@ -282,11 +282,13 @@ export default function ApartmentBillingPanel({
         };
       });
 
-      let personCount = 1;
-      try {
-        const members = JSON.parse(tenant["household-members"] ?? "[]");
-        if (Array.isArray(members)) personCount += members.length;
-      } catch { /* ignore */ }
+      // Use the same person-days figure already computed for the "Anzahl Personen"
+      // cost lines (correctly accounts for mid-year resident-count changes) rather
+      // than a separate, often-stale guess from the household-members list.
+      const personLine = costLines.find(c => c.schluessel === "Anzahl Personen");
+      const personDays = personLine?.anteil != null
+        ? Number(personLine.anteil)
+        : Number(tenant["residents-count"] ?? 1) * days;
 
       const street             = property.address ?? "";
       const postalCity         = [property["postal-code"], property.city].filter(Boolean).join(" ");
@@ -321,7 +323,7 @@ export default function ApartmentBillingPanel({
         billingDays:         days,
         billingPeriodStart:  fmtGermanDate(effStart),
         billingPeriodEnd:    fmtGermanDate(effEnd),
-        personCount,
+        personDays,
       });
 
       const fname = tenantDisplayName(tenant).replace(/\s+/g, "_");
