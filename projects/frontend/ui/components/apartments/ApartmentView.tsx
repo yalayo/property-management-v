@@ -227,10 +227,17 @@ function dateStrDays(a: string, b: string): number {
   return Math.round((new Date(b + "T00:00:00").getTime() - new Date(a + "T00:00:00").getTime()) / 86400000) + 1;
 }
 
+// Local-calendar formatter — NOT toISOString(), which renders in UTC and silently
+// shifts a local midnight back by one day in any timezone ahead of UTC (e.g. Europe).
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function previousDateStr(dateStr: string): string {
   const d = new Date(dateStr + "T00:00:00");
   d.setDate(d.getDate() - 1);
-  return d.toISOString().split("T")[0];
+  return toLocalDateStr(d);
 }
 
 function tenantPersonDaysWithChanges(tenant: Tenant, year: number, changes: PersonsChange[]): number {
@@ -242,8 +249,8 @@ function tenantPersonDaysWithChanges(tenant: Tenant, year: number, changes: Pers
   const effEnd    = rawEnd   < yearEnd   ? rawEnd   : yearEnd;
   if (effStart > effEnd) return 0;
 
-  const effStartStr = effStart.toISOString().split("T")[0];
-  const effEndStr   = effEnd.toISOString().split("T")[0];
+  const effStartStr = toLocalDateStr(effStart);
+  const effEndStr   = toLocalDateStr(effEnd);
   const baseCount   = tenant["residents-count"] != null && !isNaN(Number(tenant["residents-count"]))
     ? Number(tenant["residents-count"]) : 0;
 
@@ -483,9 +490,12 @@ export default function ApartmentView({
       const verteiler  = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
       const anteil     = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
       const inheritedValue = inherited ? String(inherited.value) : "";
-      const calcValue      = inheritedValue ? "" : calculateShare(lineKey, verteiler, anteil);
+      // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
+      // euro amount was computed against *last* year's total and goes stale as soon as
+      // this year's property cost differs, even though Verteiler/Anteil are unchanged.
+      const calcValue      = calculateShare(lineKey, verteiler, anteil);
       toOpen[lineKey] = {
-        value:      inheritedValue || calcValue,
+        value:      calcValue || inheritedValue,
         verteiler,
         schluessel,
         anteil,
@@ -719,7 +729,9 @@ export default function ApartmentView({
     const auto          = defaultsForSchluessel(schluessel);
     const defaultVert   = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
     const defaultAnteil = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
-    const defaultValue  = inherited ? String(inherited.value) : calculateShare(key, defaultVert, defaultAnteil);
+    // Same staleness issue as the auto-populate effect above: prefer a fresh
+    // calculation against this year's Gesamtkosten over last year's saved euro amount.
+    const defaultValue  = calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
     openCostEdit(line.key, {
       value:      defaultValue,
       verteiler:  defaultVert,

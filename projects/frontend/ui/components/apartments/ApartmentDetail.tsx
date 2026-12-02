@@ -310,9 +310,10 @@ export default function ApartmentDetail({
     const auto           = autoFillForSchluessel(schluessel);
     const defaultVert    = auto.verteiler ?? (inherited?.verteiler != null ? String(inherited.verteiler) : "100");
     const defaultAnteil  = auto.anteil    ?? (inherited?.anteil    != null ? String(inherited.anteil)    : "");
-    const defaultValue   = inherited
-      ? String(inherited.value)
-      : calculateShare(key, defaultVert, defaultAnteil);
+    // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
+    // euro amount was computed against last year's total and goes stale as soon as
+    // this year's property cost differs, even though Verteiler/Anteil are unchanged.
+    const defaultValue   = calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
     openCostEdit(line.key, {
       value:      defaultValue,
       verteiler:  defaultVert,

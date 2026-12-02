@@ -92,10 +92,17 @@ function dateStrDays(a: string, b: string): number {
   return Math.round((new Date(b + "T00:00:00").getTime() - new Date(a + "T00:00:00").getTime()) / 86400000) + 1;
 }
 
+// Local-calendar formatter — NOT toISOString(), which renders in UTC and silently
+// shifts a local midnight back by one day in any timezone ahead of UTC (e.g. Europe).
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function previousDateStr(dateStr: string): string {
   const d = new Date(dateStr + "T00:00:00");
   d.setDate(d.getDate() - 1);
-  return d.toISOString().split("T")[0];
+  return toLocalDateStr(d);
 }
 
 function tenantPersonDaysWithChanges(tenant: Tenant, year: number, changes: PersonsChange[]): number {
@@ -107,8 +114,8 @@ function tenantPersonDaysWithChanges(tenant: Tenant, year: number, changes: Pers
   const effEnd    = rawEnd   < yearEnd   ? rawEnd   : yearEnd;
   if (effStart > effEnd) return 0;
 
-  const effStartStr = effStart.toISOString().split("T")[0];
-  const effEndStr   = effEnd.toISOString().split("T")[0];
+  const effStartStr = toLocalDateStr(effStart);
+  const effEndStr   = toLocalDateStr(effEnd);
   const baseCount   = tenant["residents-count"] != null && !isNaN(Number(tenant["residents-count"]))
     ? Number(tenant["residents-count"]) : 0;
 
