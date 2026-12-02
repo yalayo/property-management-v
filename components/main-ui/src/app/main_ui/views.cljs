@@ -407,7 +407,33 @@
                                                :on-delete-nk-settlement     (when can-create?
                                                                               (fn [id]
                                                                                 (re-frame/dispatch
-                                                                                 [::cost-events/delete-nebenkosten-settlement id])))}])
+                                                                                 [::cost-events/delete-nebenkosten-settlement id])))
+                                               :on-add-nk-settlement        (when can-create?
+                                                                              (fn [data]
+                                                                                (let [d (js->clj data :keywordize-keys true)]
+                                                                                  (re-frame/dispatch
+                                                                                   [::cost-events/create-nebenkosten-settlement
+                                                                                    {:apartment-id (:apartmentId d)
+                                                                                     :tenant-id    (:tenantId d)
+                                                                                     :year         (:year d)
+                                                                                     :amount       (:amount d)
+                                                                                     :date         (:date d)
+                                                                                     :notes        (:notes d)}]))))
+                                               :nk-outstandings             nk-outstandings
+                                               :on-mark-nk-outstanding      (when can-create?
+                                                                              (fn [data]
+                                                                                (let [d (js->clj data :keywordize-keys true)]
+                                                                                  (re-frame/dispatch
+                                                                                   [::cost-events/upsert-nk-outstanding
+                                                                                    {:apartment-id (:apartmentId d)
+                                                                                     :tenant-id    (:tenantId d)
+                                                                                     :year         (:year d)
+                                                                                     :amount       (:amount d)
+                                                                                     :date         (:date d)}]))))
+                                               :on-unmark-nk-outstanding    (when can-create?
+                                                                              (fn [id]
+                                                                                (re-frame/dispatch
+                                                                                 [::cost-events/delete-nk-outstanding id])))}])
            :rentSaving         rent-saving?
            :bankAccounts       (clj->js bank-accounts)
            :onSaveBankAccount  (when can-create?

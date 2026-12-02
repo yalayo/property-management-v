@@ -497,6 +497,9 @@ export default function NebenkostenAbrechnung({
         ? Number(personLine.anteil)
         : Number(tenant["residents-count"] ?? 1) * days;
 
+      const priorYearOutstanding = (pendingPriorByTenant.get(tenantIdForPdf) ?? [])
+        .map(p => ({ year: p.year, amount: p.pending }));
+
       const street     = selectedProperty.address ?? "";
       const postalCity = [selectedProperty["postal-code"], selectedProperty.city].filter(Boolean).join(" ");
       const landlordName       = selectedProperty["landlord-name"] ?? "";
@@ -533,6 +536,7 @@ export default function NebenkostenAbrechnung({
         billingPeriodStart:  fmtGermanDate(effStart),
         billingPeriodEnd:    fmtGermanDate(effEnd),
         personDays,
+        priorYearOutstanding,
       });
 
       const fname = tenantDisplayName(tenant).replace(/\s+/g, "_");
@@ -1216,6 +1220,24 @@ export default function NebenkostenAbrechnung({
                           </div>
                         );
                       })}
+
+                      {/* Combined total this year + any unpaid prior-year balance */}
+                      {(() => {
+                        const pendings = pendingPriorByTenant.get(tenantId) ?? [];
+                        const totalPendingPrior = pendings.reduce((sum, p) => sum + p.pending, 0);
+                        if (totalPendingPrior <= 0.005) return null;
+                        const combined = info.net + totalPendingPrior;
+                        return (
+                          <div className="px-4 pb-3">
+                            <div className="flex items-center justify-between rounded border border-amber-300 bg-amber-100/60 px-2 py-1.5 text-xs">
+                              <span className="font-medium text-amber-900">{t("settlement.combinedTotal")}</span>
+                              <span className={`font-semibold tabular-nums ${combined >= 0 ? "text-destructive" : "text-green-600"}`}>
+                                € {formatEur(Math.abs(combined))}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}

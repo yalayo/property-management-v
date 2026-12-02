@@ -55,6 +55,11 @@ export interface BillingData {
   personDays?: number;
   billingPeriodStart?: string;
   billingPeriodEnd?: string;
+  /** Unpaid balances carried forward from prior years' statements (per year,
+   * after any partial payments already recorded) — shown as their own lines
+   * and folded into the final total, never silently merged into this year's
+   * Nachzahlung/Gutschrift figure. */
+  priorYearOutstanding?: Array<{ year: number; amount: number }>;
 }
 
 function formatEur(v: number): string {
@@ -277,13 +282,26 @@ export async function generateBillingPdf(data: BillingData): Promise<Uint8Array>
   page.drawLine({ start: { x: L, y }, end: { x: R, y }, thickness: 0.7, color: gray });
   y -= 14;
 
-  const net    = totalShare - data.prepayment;
-  const refund = net < 0;
+  const net = totalShare - data.prepayment;
+  const priorOutstanding = data.priorYearOutstanding ?? [];
+  const totalPriorOutstanding = priorOutstanding.reduce((sum, o) => sum + o.amount, 0);
+  const hasPriorOutstanding = totalPriorOutstanding > 0.005;
+  const combinedNet = net + totalPriorOutstanding;
+  const refund = combinedNet < 0;
 
   const summaryRows: Array<{ label: string; value: string; bold?: boolean; highlight?: boolean }> = [
     { label: "Summe Nebenkosten",       value: `€ ${formatEur(totalShare)}` },
     { label: "Abzüglich Vorauszahlungen", value: `- € ${formatEur(data.prepayment)}` },
-    { label: refund ? "Gutschrift" : "Nachzahlung", value: `€ ${formatEur(Math.abs(net))}`, bold: true, highlight: true },
+    hasPriorOutstanding
+      ? { label: `${net < 0 ? "Gutschrift" : "Nachzahlung"} ${data.year}`, value: `€ ${formatEur(Math.abs(net))}` }
+      : { label: refund ? "Gutschrift" : "Nachzahlung", value: `€ ${formatEur(Math.abs(net))}`, bold: true, highlight: true },
+    ...priorOutstanding.map(o => ({
+      label: `Offene Nachzahlung ${o.year}`,
+      value: `€ ${formatEur(o.amount)}`,
+    })),
+    ...(hasPriorOutstanding
+      ? [{ label: refund ? "Gesamt-Gutschrift" : "Gesamt-Nachzahlung", value: `€ ${formatEur(Math.abs(combinedNet))}`, bold: true, highlight: true }]
+      : []),
   ];
 
   for (const row of summaryRows) {
@@ -303,12 +321,12 @@ export async function generateBillingPdf(data: BillingData): Promise<Uint8Array>
   // ── Payment instructions ──────────────────────────────────────────────────
   if (!refund) {
     page.drawText(
-      `Wir bitten Sie, den Betrag von € ${formatEur(net)} auf das folgende Konto zu überweisen:`,
+      `Wir bitten Sie, den Betrag von € ${formatEur(combinedNet)} auf das folgende Konto zu überweisen:`,
       { x: L, y, font: fontR, size: 9.5, color: black },
     );
   } else {
     page.drawText(
-      `Die Abrechnung schließt mit einer Gutschrift von € ${formatEur(Math.abs(net))} zu Ihren Gunsten.`,
+      `Die Abrechnung schließt mit einer Gutschrift von € ${formatEur(Math.abs(combinedNet))} zu Ihren Gunsten.`,
       { x: L, y, font: fontR, size: 9.5, color: black },
     );
   }

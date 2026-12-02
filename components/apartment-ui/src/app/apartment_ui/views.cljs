@@ -29,7 +29,8 @@
                tenant-mieten miete-saving? on-upsert-tenant-miete on-delete-tenant-miete
                on-update-apartment on-load-costs on-edit-property prop-saving?
                persons-changes on-add-persons-change on-delete-persons-change
-               nk-settlements on-delete-nk-settlement
+               nk-settlements on-delete-nk-settlement on-add-nk-settlement
+               nk-outstandings on-mark-nk-outstanding on-unmark-nk-outstanding
                is-read-only? _on-go-back]}]
     (let [apartments           @(re-frame/subscribe [::subs/apartments])
           loading?             @(re-frame/subscribe [::subs/loading?])
@@ -106,6 +107,10 @@
           :onDeletePersonsChange   on-delete-persons-change
           :nkSettlements           (clj->js (or nk-settlements []))
           :onDeleteNkSettlement    on-delete-nk-settlement
+          :onAddNkSettlement       on-add-nk-settlement
+          :nkOutstandings          (clj->js (or nk-outstandings []))
+          :onMarkNkOutstanding     on-mark-nk-outstanding
+          :onUnmarkNkOutstanding   on-unmark-nk-outstanding
           :isOnboarding            onboarding?
           :onboardingStatus        (clj->js onboarding-status)
           :onBack                  #(re-frame/dispatch [::events/clear-selected-apartment])

@@ -748,6 +748,7 @@ const resources = {
         markUnpaid: "Mark as unpaid (carry into next year)",
         markedUnpaid: "Marked as unpaid — € {{amount}} will appear as outstanding in following years",
         unmark: "Undo",
+        combinedTotal: "Total incl. prior-year balance",
       },
     },
     finances: {
@@ -2063,6 +2064,7 @@ const resources = {
         markUnpaid: "Als offen vormerken (ins Folgejahr übernehmen)",
         markedUnpaid: "Als offen vorgemerkt — € {{amount}} wird in Folgejahren als offener Posten angezeigt",
         unmark: "Rückgängig",
+        combinedTotal: "Gesamtbetrag inkl. Vorjahressaldo",
       },
     },
     finances: {

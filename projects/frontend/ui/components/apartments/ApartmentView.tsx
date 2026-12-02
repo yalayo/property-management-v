@@ -156,6 +156,10 @@ type Props = {
   onDeletePersonsChange?: (id: string) => void;
   nkSettlements?: any[];
   onDeleteNkSettlement?: (id: string) => void;
+  onAddNkSettlement?: (data: any) => void;
+  nkOutstandings?: any[];
+  onMarkNkOutstanding?: (data: any) => void;
+  onUnmarkNkOutstanding?: (id: string) => void;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -342,6 +346,10 @@ export default function ApartmentView({
   onDeletePersonsChange,
   nkSettlements = [],
   onDeleteNkSettlement,
+  onAddNkSettlement,
+  nkOutstandings = [],
+  onMarkNkOutstanding,
+  onUnmarkNkOutstanding,
 }: Props) {
   const { t }         = useTranslation("apartments");
   const { t: tCosts } = useTranslation("costs");
@@ -2271,6 +2279,12 @@ export default function ApartmentView({
           isLoading={aptCostsLoading || rentLoading}
           propertySaving={propertySaving}
           onEditProperty={onEditProperty}
+          nebenkostenSettlements={nkSettlements}
+          onAddNebenkostenSettlement={onAddNkSettlement}
+          onDeleteNebenkostenSettlement={onDeleteNkSettlement}
+          nkOutstandings={nkOutstandings}
+          onMarkNkOutstanding={onMarkNkOutstanding}
+          onUnmarkNkOutstanding={onUnmarkNkOutstanding}
         />
       )}
 
