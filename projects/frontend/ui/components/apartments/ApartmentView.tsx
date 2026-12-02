@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, CalendarClock, ChevronLeft, ChevronRight, Trash2, Loader2,
   DoorOpen, DoorClosed, UserPlus, Clock, CheckCircle2,
-  Search, Pencil, Check, X, AlertCircle, Copy, Plus, UserCheck, Euro, Landmark,
+  Search, Pencil, Check, X, AlertCircle, Copy, Plus, UserCheck, Euro, Landmark, Ban,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../../hooks/use-toast";
@@ -122,8 +122,8 @@ type Props = {
   rentLoading?: boolean;
   rentSaving?: boolean;
   onLoadRentPayments?: (apartmentId: string) => void;
-  onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; value: number; kaltmiete?: number; nebenkostenWarm?: number }) => void;
-  onUpdateRentPayment?: (data: { id: string; value: number; kaltmiete?: number; nebenkostenWarm?: number }) => void;
+  onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; value: number; kaltmiete?: number; nebenkostenWarm?: number; notPaid?: boolean }) => void;
+  onUpdateRentPayment?: (data: { id: string; value: number; kaltmiete?: number; nebenkostenWarm?: number; notPaid?: boolean }) => void;
   onDeleteRentPayment?: (id: string) => void;
   isSaving?: boolean;
   tenantsSaving?: boolean;
@@ -1258,24 +1258,38 @@ export default function ApartmentView({
       <div className="flex items-center gap-3 px-4 py-3 text-sm border-b last:border-b-0">
         <span className="flex-1 font-medium capitalize">{monthName(month)}</span>
         {entry ? (
-          <>
-            <span className={`tabular-nums text-right w-28 ${reconciled && !amountsMatch ? "text-red-600 font-semibold" : ""}`}>
-              €{formatEur(Number(entry.value))}
-            </span>
-            {reconciled && (
-              <span title={reconTooltip} className={`shrink-0 cursor-help ${amountsMatch ? "text-green-600" : "text-red-500"}`}>
-                <Landmark className="h-3.5 w-3.5" />
+          entry["not-paid"] ? (
+            <>
+              <span className="flex-1 min-w-0 flex items-center justify-end gap-1 text-right text-amber-700 text-xs font-medium">
+                <Ban className="h-3.5 w-3.5 shrink-0" />
+                {tCosts("notPaid")}
               </span>
-            )}
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground"
-              disabled={rentSaving} onClick={() => openRentEdit(month, entry)}>
-              <Pencil className="h-3.5 w-3.5" />
-            </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive"
-              disabled={rentSaving} onClick={() => { onDeleteRentPayment?.(entry.id); toast({ title: tCommon("deleted"), duration: 2000 }); }}>
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          </>
+              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                title={tCosts("unmarkNotPaid")}
+                disabled={rentSaving} onClick={() => { onDeleteRentPayment?.(entry.id); toast({ title: tCommon("deleted"), duration: 2000 }); }}>
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <span className={`tabular-nums text-right w-28 ${reconciled && !amountsMatch ? "text-red-600 font-semibold" : ""}`}>
+                €{formatEur(Number(entry.value))}
+              </span>
+              {reconciled && (
+                <span title={reconTooltip} className={`shrink-0 cursor-help ${amountsMatch ? "text-green-600" : "text-red-500"}`}>
+                  <Landmark className="h-3.5 w-3.5" />
+                </span>
+              )}
+              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                disabled={rentSaving} onClick={() => openRentEdit(month, entry)}>
+                <Pencil className="h-3.5 w-3.5" />
+              </Button>
+              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                disabled={rentSaving} onClick={() => { onDeleteRentPayment?.(entry.id); toast({ title: tCommon("deleted"), duration: 2000 }); }}>
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          )
         ) : (
           <>
             <span className="text-muted-foreground w-28 text-right">—</span>
@@ -1291,6 +1305,14 @@ export default function ApartmentView({
             ) : (
               <div className="w-7" />
             )}
+            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-amber-700"
+              title={tCosts("markNotPaid")} disabled={rentSaving}
+              onClick={() => {
+                onAddRentPayment?.({ apartmentId: String(apartment.id), year, month, value: 0, kaltmiete: 0, nebenkostenWarm: 0, notPaid: true });
+                toast({ title: tCommon("saved"), duration: 2000 });
+              }}>
+              <Ban className="h-3.5 w-3.5" />
+            </Button>
             <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground"
               onClick={() => openRentEdit(month)}>
               <Plus className="h-3.5 w-3.5" />

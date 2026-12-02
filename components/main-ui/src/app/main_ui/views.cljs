@@ -337,7 +337,8 @@
                                                                                            :month        (:month d)
                                                                                            :value        (:value d)}
                                                                                     (some? (:kaltmiete d))        (assoc :kaltmiete (:kaltmiete d))
-                                                                                    (some? (:nebenkostenWarm d))  (assoc :nebenkosten-warm (:nebenkostenWarm d)))])))
+                                                                                    (some? (:nebenkostenWarm d))  (assoc :nebenkosten-warm (:nebenkostenWarm d))
+                                                                                    (some? (:notPaid d))          (assoc :not-paid (:notPaid d)))])))
                                                :on-update-rent-payment      (fn [data]
                                                                               (let [d (js->clj data :keywordize-keys true)]
                                                                                 (re-frame/dispatch
@@ -345,7 +346,8 @@
                                                                                   (cond-> {:id    (:id d)
                                                                                            :value (:value d)}
                                                                                     (some? (:kaltmiete d))        (assoc :kaltmiete (:kaltmiete d))
-                                                                                    (some? (:nebenkostenWarm d))  (assoc :nebenkosten-warm (:nebenkostenWarm d)))])))
+                                                                                    (some? (:nebenkostenWarm d))  (assoc :nebenkosten-warm (:nebenkostenWarm d))
+                                                                                    (some? (:notPaid d))          (assoc :not-paid (:notPaid d)))])))
                                                :on-delete-rent-payment      (fn [id]
                                                                               (re-frame/dispatch [::rent-events/delete-rent-payment id]))
                                                :tenant-mieten               (clj->js tenant-mieten)
@@ -593,12 +595,13 @@
                                          nk   (or (:nebenkostenWarm d) 0)]
                                      (re-frame/dispatch
                                       [::rent-events/create-rent-payment
-                                       {:apartment-id     (:apartmentId d)
-                                        :year             (:year d)
-                                        :month            (:month d)
-                                        :kaltmiete        kalt
-                                        :nebenkosten-warm nk
-                                        :value            (+ kalt nk)}]))))
+                                       (cond-> {:apartment-id     (:apartmentId d)
+                                                :year             (:year d)
+                                                :month            (:month d)
+                                                :kaltmiete        kalt
+                                                :nebenkosten-warm nk
+                                                :value            (+ kalt nk)}
+                                         (some? (:notPaid d)) (assoc :not-paid (:notPaid d)))]))))
            :onAddRentPayments  (when can-create?
                                  (fn [data]
                                    (let [d      (js->clj data :keywordize-keys true)

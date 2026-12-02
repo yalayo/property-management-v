@@ -699,7 +699,7 @@
   (with-org user
     (fn [org-id]
       (let [{:keys [apartment-id year month value kaltmiete nebenkosten-warm date description
-                    payment-type source-file recorded-at bank-account-id]} data]
+                    payment-type source-file recorded-at bank-account-id not-paid]} data]
         (js-await [{:keys [tx-id entity-ids]}
                    ((:transact! storage)
                     [(cond-> {:db/type                      "rent-payment"
@@ -715,7 +715,8 @@
                        (some? payment-type)     (assoc :rent-payment/payment-type payment-type)
                        (some? source-file)      (assoc :rent-payment/source-file source-file)
                        (some? recorded-at)      (assoc :rent-payment/recorded-at recorded-at)
-                       (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id))] nil)]
+                       (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id)
+                       (some? not-paid)         (assoc :rent-payment/not-paid not-paid))] nil)]
                   {:tx-id tx-id :rent-payment-id (first entity-ids)})))))
 
 (defn- handle-update-rent-payment! [storage data user]
@@ -730,7 +731,8 @@
                                 [(cond-> {:db/id              eid
                                           :rent-payment/value (:value data)}
                                    (some? (:kaltmiete data))        (assoc :rent-payment/kaltmiete (:kaltmiete data))
-                                   (some? (:nebenkosten-warm data)) (assoc :rent-payment/nebenkosten-warm (:nebenkosten-warm data)))] nil)]
+                                   (some? (:nebenkosten-warm data)) (assoc :rent-payment/nebenkosten-warm (:nebenkosten-warm data))
+                                   (some? (:not-paid data))         (assoc :rent-payment/not-paid (:not-paid data)))] nil)]
                               {:tx-id tx-id})))))))
 
 (defn- handle-delete-rent-payment! [storage data user]

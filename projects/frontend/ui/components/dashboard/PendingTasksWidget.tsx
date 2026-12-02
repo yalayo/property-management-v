@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, ChevronRight, ChevronDown, ClipboardList, Pencil } from "lucide-react";
+import { CheckCircle2, ChevronRight, ChevronDown, ClipboardList, Pencil, Ban } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Progress } from "../ui/progress";
@@ -71,7 +71,7 @@ type Props = {
   onAddGaragePayments?: (data: { garageId: string; year: number; payments: { month: number; value: number }[] }) => void;
   onEditProperty?: (id: string, data: Record<string, any>) => void;
   onUpdateApartment?: (aptId: string, data: Record<string, any>) => void;
-  onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; kaltmiete: number; nebenkostenWarm: number }) => void;
+  onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; kaltmiete: number; nebenkostenWarm: number; notPaid?: boolean }) => void;
   onAddRentPayments?: (data: { apartmentId: string; year: number; payments: { month: number; kaltmiete: number; nebenkostenWarm: number }[] }) => void;
   onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number }) => void;
   onAddAptCost?: (data: { apartmentId: string; line: string; name: string; year: number; value: number; verteiler?: number; anteil?: number; schluessel?: string }) => void;
@@ -950,7 +950,7 @@ function TenantModal({ task, onClose, onNavigate, onDeclareVacant }: {
 
 const MONTH_FULL = ["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
 
-function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSave, onSaveAll }: {
+function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSave, onSaveAll, onMarkNotPaid }: {
   task: Task;
   year: number;
   tenants: any[];
@@ -958,6 +958,7 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
   onClose: () => void;
   onSave: (month: number, kalt: number, nk: number) => void;
   onSaveAll?: (payments: { month: number; kalt: number; nk: number }[]) => void;
+  onMarkNotPaid?: (month: number) => void;
 }) {
   const paidMonths = useMemo(() => new Set(
     allRentPayments
@@ -1028,6 +1029,7 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
               <th className="text-right text-xs font-medium text-muted-foreground pb-2 px-2">NK warm</th>
               <th className="text-right text-xs font-medium text-muted-foreground pb-2 pl-3">Gesamt</th>
               {hasTenantValues && <th className="w-8 pb-2" />}
+              <th className="w-8 pb-2" />
               <th className="w-4 pb-2" />
             </tr>
           </thead>
@@ -1071,6 +1073,13 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
                       </Button>
                     </td>
                   )}
+                  <td className="py-2.5 pl-1">
+                    <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-amber-700"
+                      title="Nicht bezahlt"
+                      onClick={() => onMarkNotPaid?.(m)}>
+                      <Ban className="h-3.5 w-3.5" />
+                    </Button>
+                  </td>
                   <td className="py-2.5 pl-1 text-xs text-muted-foreground/40">{total > 0 ? "✓" : ""}</td>
                 </tr>
               );
@@ -1374,6 +1383,11 @@ export default function PendingTasksWidget({
     onAddRentPayment?.({ apartmentId: activeTask.aptId, year: targetYear, month, kaltmiete: kalt, nebenkostenWarm: nk });
   };
 
+  const handleMarkRentNotPaid = (month: number) => {
+    if (!activeTask?.aptId) return;
+    onAddRentPayment?.({ apartmentId: activeTask.aptId, year: targetYear, month, kaltmiete: 0, nebenkostenWarm: 0, notPaid: true });
+  };
+
   const handleAddAllRentPaymentsSave = (payments: { month: number; kalt: number; nk: number }[]) => {
     if (!activeTask?.aptId) return;
     onAddRentPayments?.({
@@ -1584,7 +1598,7 @@ export default function PendingTasksWidget({
           />
         )}
         {activeTask?.type === "missing-rent-payments" && (
-          <RentPaymentsModal task={activeTask} year={targetYear} tenants={tenants} allRentPayments={allRentPayments} onClose={() => setActiveTask(null)} onSave={handleAddRentPaymentSave} onSaveAll={handleAddAllRentPaymentsSave} />
+          <RentPaymentsModal task={activeTask} year={targetYear} tenants={tenants} allRentPayments={allRentPayments} onClose={() => setActiveTask(null)} onSave={handleAddRentPaymentSave} onSaveAll={handleAddAllRentPaymentsSave} onMarkNotPaid={handleMarkRentNotPaid} />
         )}
         {activeTask?.type === "missing-garage-payments" && (
           <GaragePaymentsModal task={activeTask} year={targetYear} garagePayments={garagePayments} onClose={() => setActiveTask(null)} onSaveAll={handleGaragePaymentsSave} />

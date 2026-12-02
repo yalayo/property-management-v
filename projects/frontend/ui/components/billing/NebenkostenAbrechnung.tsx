@@ -346,6 +346,7 @@ export default function NebenkostenAbrechnung({
         .filter(m => paidMonths.has(m))
         .reduce((sum, m) => {
           const pmt = rentPayments.find((r: any) => Number(r.year) === year && Number(r.month) === m);
+          if (pmt?.["not-paid"]) return sum;
           return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
         }, 0);
       const net = proratedTotal - prepayment;
@@ -395,6 +396,7 @@ export default function NebenkostenAbrechnung({
       .filter(m => paidInY.has(m))
       .reduce((sum, m) => {
         const pmt = rentPayments.find((r: any) => Number(r.year) === y && Number(r.month) === m);
+        if (pmt?.["not-paid"]) return sum;
         return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
       }, 0);
     return prorated - prepayment;
