@@ -29,9 +29,13 @@ type Props = {
   costsSaving?: boolean;
   isReadOnly?: boolean;
   onLoadCosts?: (propertyId: string) => void;
-  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number }) => void;
+  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; sourceFile?: string }) => void;
   onUpdateCost?: (data: { id: string; value: number }) => void;
   onDeleteCost?: (id: string) => void;
+  mandatoryExpenseKeys?: string[];
+  mandatorySaving?: boolean;
+  onLoadMandatoryExpenseKeys?: (propertyId: string) => void;
+  onSetMandatoryExpenseKeys?: (propertyId: string, keys: string[]) => void;
   onBack: () => void;
   onViewApartment?: (aptId: any) => void;
   onViewTenant?: (tenantId: any) => void;
@@ -506,6 +510,10 @@ export default function PropertyDetail({
   onAddCost,
   onUpdateCost,
   onDeleteCost,
+  mandatoryExpenseKeys,
+  mandatorySaving,
+  onLoadMandatoryExpenseKeys,
+  onSetMandatoryExpenseKeys,
   onBack,
   onViewApartment,
   onViewTenant,
@@ -638,6 +646,10 @@ export default function PropertyDetail({
             onAddCost={onAddCost}
             onUpdateCost={onUpdateCost}
             onDeleteCost={onDeleteCost}
+            mandatoryKeys={mandatoryExpenseKeys}
+            mandatorySaving={mandatorySaving}
+            onLoadMandatoryKeys={onLoadMandatoryExpenseKeys}
+            onSetMandatoryKeys={onSetMandatoryExpenseKeys}
           />
         </TabsContent>
       </Tabs>

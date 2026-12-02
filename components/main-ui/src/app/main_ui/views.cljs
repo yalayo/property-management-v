@@ -43,6 +43,7 @@
             ["/components/settings/ExpenseTypes$default"  :as expense-types-js]
             ["/components/admin/AdminPanel$default"       :as admin-panel-js]
             ["/components/team/OrgUserManager$default"   :as org-user-manager-js]
+            ["/components/team/AuditLog$default"          :as audit-log-js]
             ["/components/inbox/Inbox$default"            :as inbox-js]))
 
 (def main              (r/adapt-react-class main-js))
@@ -58,6 +59,7 @@
 (def expense-types-comp  (r/adapt-react-class expense-types-js))
 (def admin-panel         (r/adapt-react-class admin-panel-js))
 (def org-user-manager    (r/adapt-react-class org-user-manager-js))
+(def audit-log-comp      (r/adapt-react-class audit-log-js))
 (def inbox-comp          (r/adapt-react-class inbox-js))
 
 (defn component [{:keys []}]
@@ -88,6 +90,9 @@
         apt-costs-loading?   @(re-frame/subscribe [::cost-subs/apt-costs-loading?])
         apt-costs-saving?    @(re-frame/subscribe [::cost-subs/apt-costs-saving?])
         apt-cost-save-error? @(re-frame/subscribe [::cost-subs/apt-cost-save-error?])
+        mandatory-expense-configs    @(re-frame/subscribe [::cost-subs/mandatory-expense-configs])
+        mandatory-expense-saving?    @(re-frame/subscribe [::cost-subs/mandatory-expense-configs-saving?])
+        all-mandatory-expense-configs @(re-frame/subscribe [::cost-subs/all-mandatory-expense-configs])
         rent-payments        @(re-frame/subscribe [::rent-subs/rent-payments])
         rent-loading?        @(re-frame/subscribe [::rent-subs/loading?])
         rent-saving?         @(re-frame/subscribe [::rent-subs/saving?])
@@ -144,6 +149,8 @@
         org-users            @(re-frame/subscribe [::subs/org-users])
         org-users-loading?   @(re-frame/subscribe [::subs/org-users-loading?])
         org-users-saving?    @(re-frame/subscribe [::subs/org-users-saving?])
+        audit-log-txns       @(re-frame/subscribe [::subs/audit-log-transactions])
+        audit-log-loading?   @(re-frame/subscribe [::subs/audit-log-loading?])
         trial-info           @(re-frame/subscribe [::subs/trial-info])
         inbox-address        @(re-frame/subscribe [::subs/inbox-address])
         inbox-emails         @(re-frame/subscribe [::subs/inbox-emails])
@@ -230,6 +237,7 @@
                                  (re-frame/dispatch [::cost-events/load-expense-types])
                                  (re-frame/dispatch [::cost-events/load-all-costs])
                                  (re-frame/dispatch [::cost-events/load-all-apt-costs])
+                                 (re-frame/dispatch [::cost-events/load-all-mandatory-expense-configs])
                                  (re-frame/dispatch [::cost-events/load-all-rent-payments])
                                  (re-frame/dispatch [::rent-events/load-all-garage-payments])
                                  (re-frame/dispatch [::rent-events/load-all-tenant-mieten])
@@ -741,11 +749,12 @@
                                  (let [d (js->clj data :keywordize-keys true)]
                                    (re-frame/dispatch
                                     [::cost-events/create-cost
-                                     {:property-id (:propertyId d)
-                                      :line        (:line d)
-                                      :name        (:name d)
-                                      :year        (:year d)
-                                      :value       (:value d)}])))
+                                     (cond-> {:property-id (:propertyId d)
+                                              :line        (:line d)
+                                              :name        (:name d)
+                                              :year        (:year d)
+                                              :value       (:value d)}
+                                       (:sourceFile d) (assoc :source-file (:sourceFile d)))])))
            :onUpdateCost       (fn [data]
                                  (let [d (js->clj data :keywordize-keys true)]
                                    (re-frame/dispatch
@@ -754,6 +763,15 @@
                                       :value (:value d)}])))
            :onDeleteCost       (fn [id]
                                  (re-frame/dispatch [::cost-events/delete-cost id]))
+           :mandatoryExpenseKeys (clj->js (mapv :mandatory-expense-config/expense-type-key mandatory-expense-configs))
+           :mandatorySaving       mandatory-expense-saving?
+           :onLoadMandatoryExpenseKeys (fn [property-id]
+                                          (re-frame/dispatch [::cost-events/load-mandatory-expense-configs property-id]))
+           :onSetMandatoryExpenseKeys  (fn [property-id keys]
+                                          (re-frame/dispatch
+                                           [::cost-events/set-mandatory-expense-configs
+                                            property-id (js->clj keys)]))
+           :allMandatoryExpenseConfigs (clj->js all-mandatory-expense-configs)
            :allCosts           (clj->js all-costs)
            :allAptCosts        (clj->js all-apt-costs)
            :allRentPayments    (clj->js all-rent-payments)
@@ -788,6 +806,12 @@
                                      :onDeleteUser     (fn [account-id membership-id]
                                                          (re-frame/dispatch
                                                           [::events/delete-org-user account-id membership-id]))}]))
+           :auditLogView        (when (= "admin" user-role)
+                                  (r/as-element
+                                   [audit-log-comp
+                                    {:transactions (clj->js audit-log-txns)
+                                     :isLoading    audit-log-loading?
+                                     :onLoad       #(re-frame/dispatch [::events/load-audit-log])}]))
            :inboxView           (r/as-element
                                   [inbox-comp
                                    {:address         inbox-address

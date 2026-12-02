@@ -217,6 +217,74 @@
  (fn [db _]
    (assoc-in db [:all-rent-payments :loading?] false)))
 
+;; ── Mandatory expense config (per property) ──────────────────────────────
+
+(re-frame/reg-event-fx
+ ::load-mandatory-expense-configs
+ (fn [{:keys [db]} [_ property-id]]
+   {:db       (-> db
+                  (assoc-in [:mandatory-expense-configs :loading?] true)
+                  (assoc-in [:mandatory-expense-configs :property-id] property-id))
+    :dispatch [:app.core-ui.events/query
+               {:entity :mandatory-expense-config :property-id property-id}
+               [::mandatory-expense-configs-loaded]
+               [::mandatory-expense-configs-error]]}))
+
+(re-frame/reg-event-db
+ ::mandatory-expense-configs-loaded
+ (fn [db [_ {:keys [mandatory-expense-configs]}]]
+   (-> db
+       (assoc-in [:mandatory-expense-configs :list] mandatory-expense-configs)
+       (assoc-in [:mandatory-expense-configs :loading?] false))))
+
+(re-frame/reg-event-db
+ ::mandatory-expense-configs-error
+ (fn [db _]
+   (assoc-in db [:mandatory-expense-configs :loading?] false)))
+
+(re-frame/reg-event-fx
+ ::load-all-mandatory-expense-configs
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:all-mandatory-expense-configs :loading?] true)
+    :dispatch [:app.core-ui.events/query
+               {:entity :mandatory-expense-config}
+               [::all-mandatory-expense-configs-loaded]
+               [::all-mandatory-expense-configs-error]]}))
+
+(re-frame/reg-event-db
+ ::all-mandatory-expense-configs-loaded
+ (fn [db [_ {:keys [mandatory-expense-configs]}]]
+   (-> db
+       (assoc-in [:all-mandatory-expense-configs :list] mandatory-expense-configs)
+       (assoc-in [:all-mandatory-expense-configs :loading?] false))))
+
+(re-frame/reg-event-db
+ ::all-mandatory-expense-configs-error
+ (fn [db _]
+   (assoc-in db [:all-mandatory-expense-configs :loading?] false)))
+
+(re-frame/reg-event-fx
+ ::set-mandatory-expense-configs
+ (fn [{:keys [db]} [_ property-id expense-type-keys]]
+   {:db       (assoc-in db [:mandatory-expense-configs :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :set-mandatory-expense-configs
+               {:property-id property-id :expense-type-keys expense-type-keys}
+               [::mandatory-expense-configs-mutated property-id]
+               [::mandatory-expense-configs-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::mandatory-expense-configs-mutated
+ (fn [{:keys [db]} [_ property-id _result]]
+   {:db         (assoc-in db [:mandatory-expense-configs :saving?] false)
+    :dispatch-n [[::load-mandatory-expense-configs property-id]
+                 [::load-all-mandatory-expense-configs]]}))
+
+(re-frame/reg-event-db
+ ::mandatory-expense-configs-save-error
+ (fn [db _]
+   (assoc-in db [:mandatory-expense-configs :saving?] false)))
+
 ;; ── Expense types ─────────────────────────────────────────────────────────
 
 (re-frame/reg-event-fx

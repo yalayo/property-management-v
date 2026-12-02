@@ -150,6 +150,31 @@
                      :tx-time   (:tx-time tx)
                      :tx-meta   (:tx-meta tx)})))))))
 
+(defn recent-transactions+ [state {:keys [org-id limit before-tx-id]}]
+  (let [limit       (or limit 50)
+        txns        (->> (vals (:transactions @state))
+                         (filter (fn [tx]
+                                   (and (or (nil? org-id) (= org-id (:org-id (:tx-meta tx))))
+                                        (or (nil? before-tx-id) (< (:tx-id tx) before-tx-id)))))
+                         (sort-by :tx-id >)
+                         (take limit))
+        tx-ids      (set (map :tx-id txns))
+        entities    (:entities @state)
+        facts-by-tx (->> (:facts @state)
+                         (filter #(contains? tx-ids (:tx-id %)))
+                         (group-by :tx-id))]
+    (js/Promise.resolve
+     (mapv (fn [tx]
+             (assoc tx :facts
+                    (mapv (fn [f]
+                            {:tx-id       (:tx-id f)
+                             :entity-id   (:entity-id f)
+                             :attribute   (keyword (:attribute f))
+                             :added       (= 1 (:added f))
+                             :entity-type (:entity-type (get entities (:entity-id f)))})
+                          (get facts-by-tx (:tx-id tx) []))))
+           txns))))
+
 (defn excise!+ [state entity-id tx-id]
   (swap! state
          (fn [s]

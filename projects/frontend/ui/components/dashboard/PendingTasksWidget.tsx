@@ -36,6 +36,7 @@ type Task = {
   navigateTo: "properties" | "abrechnung" | "apartments" | "tax";
   priority: number;
   missingMonths?: number[];
+  costLineName?: string;
 };
 
 type TasksResult = {
@@ -61,6 +62,7 @@ type Props = {
   garagePayments?: any[];
   taxConfigs?: any[];
   expenseTypes?: any[];
+  allMandatoryExpenseConfigs?: any[];
   loans?: any[];
   year?: number;
   isLoading?: boolean;
@@ -85,6 +87,7 @@ const MODAL_TYPES = new Set([
   "missing-wohnflaeche",
   "missing-tenant",
   "missing-property-costs",
+  "missing-mandatory-expense",
   "missing-apt-allocation",
   "missing-acquisition-date",
   "missing-land-value",
@@ -122,11 +125,14 @@ function etName(et: any, lang = "de"): string {
 // ── Task computation ──────────────────────────────────────────────────────────
 
 function computeTasks(
-  { properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs }: Required<
+  { properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs }: Required<
     Pick<Props, "properties" | "apartments" | "tenants" | "allCosts" | "allAptCosts" | "allRentPayments" | "garages" | "garagePayments" | "taxConfigs">
-  >,
+  > & Pick<Props, "expenseTypes" | "allMandatoryExpenseConfigs">,
   year: number
 ): TasksResult {
+  const expenseTypesList = expenseTypes ?? [];
+  const mandatoryConfigs = allMandatoryExpenseConfigs ?? [];
+  const expenseTypeByKey = new Map(expenseTypesList.map((et: any) => [et.key, et]));
   const tasks: Task[] = [];
   let totalChecks = 0, passedChecks = 0;
 
@@ -184,6 +190,23 @@ function computeTasks(
     if (propertyRented) {
       check(!!property.iban, { id: `nk-${propId}-iban`, category: "nebenkosten", type: "missing-iban", propertyId: propId, propertyName: propName, navigateTo: "properties", priority: 10 });
       check(hasPropertyCosts, { id: `nk-${propId}-costs-${year}`, category: "nebenkosten", type: "missing-property-costs", propertyId: propId, propertyName: propName, navigateTo: "properties", priority: 13 });
+    }
+
+    // Mandatory-expense completeness — applies regardless of occupancy (e.g.
+    // property tax/insurance are owed whether or not a unit is let).
+    const mandatoryKeysForProperty = mandatoryConfigs
+      .filter((c: any) => String(c["property-id"]) === propId)
+      .map((c: any) => c["expense-type-key"]);
+    for (const key of mandatoryKeysForProperty) {
+      const hasValue = allCosts.some(c => String(c["property-id"]) === propId && Number(c.year) === year && c.line === key);
+      const et = expenseTypeByKey.get(key);
+      check(hasValue, {
+        id: `nk-${propId}-mandatory-${key}-${year}`,
+        category: "nebenkosten", type: "missing-mandatory-expense",
+        propertyId: propId, propertyName: propName,
+        costLineName: et ? etName(et) : key,
+        navigateTo: "properties", priority: 12,
+      });
     }
 
     // Per-apartment checks
@@ -1252,6 +1275,7 @@ export default function PendingTasksWidget({
   garagePayments = [],
   taxConfigs = [],
   expenseTypes = [],
+  allMandatoryExpenseConfigs = [],
   loans = [],
   year,
   isLoading = false,
@@ -1276,8 +1300,8 @@ export default function PendingTasksWidget({
   const targetYear = year ?? new Date().getFullYear() - 1;
 
   const { tasks, totalChecks, passedChecks } = useMemo(
-    () => computeTasks({ properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs }, targetYear),
-    [properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, targetYear]
+    () => computeTasks({ properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs }, targetYear),
+    [properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs, targetYear]
   );
 
   // Steuer tasks (Anlage V prep) are noisier and less urgent than Abrechnung
@@ -1483,7 +1507,7 @@ export default function PendingTasksWidget({
                         </span>
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate leading-tight">
-                            {t(`types.${task.type}`, { property: task.propertyName, apt: task.aptCode ?? "", tenant: task.tenantName ?? "", garage: task.garageCode ?? "", year: targetYear })}
+                            {t(`types.${task.type}`, { property: task.propertyName, apt: task.aptCode ?? "", tenant: task.tenantName ?? "", garage: task.garageCode ?? "", year: targetYear, costLine: task.costLineName ?? "" })}
                           </p>
                           {(task.aptCode || task.garageCode) && (
                             <p className="text-xs text-muted-foreground truncate">{task.propertyName} · {task.aptCode ?? task.garageCode}</p>
@@ -1521,7 +1545,7 @@ export default function PendingTasksWidget({
         {activeTask?.type === "missing-iban" && (
           <IbanModal task={activeTask} onClose={() => setActiveTask(null)} onSave={handleEditPropertySave} />
         )}
-        {activeTask?.type === "missing-property-costs" && (
+        {(activeTask?.type === "missing-property-costs" || activeTask?.type === "missing-mandatory-expense") && (
           <PropertyCostsModal
             task={activeTask}
             targetYear={targetYear}

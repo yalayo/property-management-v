@@ -145,6 +145,16 @@
    (get-in db [:team :saving?] false)))
 
 (re-frame/reg-sub
+ ::audit-log-transactions
+ (fn [db _]
+   (get-in db [:audit-log :transactions] [])))
+
+(re-frame/reg-sub
+ ::audit-log-loading?
+ (fn [db _]
+   (get-in db [:audit-log :loading?] false)))
+
+(re-frame/reg-sub
  ::inbox-address
  (fn [db _]
    (get-in db [:inbox :address])))

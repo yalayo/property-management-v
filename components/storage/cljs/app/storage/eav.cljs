@@ -196,6 +196,55 @@
                      (array-seq (.-results r)))))))
 
 ;; ---------------------------------------------------------------------------
+;; Audit log — recent transactions (optionally org-scoped), each annotated
+;; with the entities/attributes it touched. tx-meta already carries
+;; actor-email/actor-id (see controller's with-audit-meta), so no join to
+;; the accounts table is needed to show "who".
+;; ---------------------------------------------------------------------------
+
+(defn- facts-for-tx-ids+ [^js db prefix tx-ids]
+  (if (empty? tx-ids)
+    (js/Promise.resolve [])
+    (let [placeholders (str/join "," (repeat (count tx-ids) "?"))
+          stmt         (.prepare db (str "SELECT f.tx_id, f.entity_id, f.attribute, f.added, e.entity_type
+                                     FROM " (tbl prefix "facts") " f
+                                     JOIN " (tbl prefix "entities") " e ON e.entity_id = f.entity_id
+                                     WHERE f.tx_id IN (" placeholders ")"))]
+      (-> (.apply (.-bind stmt) stmt (into-array tx-ids))
+          .all
+          (.then (fn [^js r]
+                   (mapv (fn [^js row]
+                           {:tx-id       (.-tx_id row)
+                            :entity-id   (.-entity_id row)
+                            :attribute   (keyword (.-attribute row))
+                            :added       (= 1 (.-added row))
+                            :entity-type (.-entity_type row)})
+                         (array-seq (.-results r)))))))))
+
+(defn recent-transactions+ [^js db prefix {:keys [org-id limit before-tx-id]}]
+  (let [limit (or limit 50)]
+    (-> (.prepare db (str "SELECT tx_id, tx_time, tx_meta FROM " (tbl prefix "transactions") "
+                      WHERE (? IS NULL OR json_extract(tx_meta, '$.org-id') = ?)
+                        AND (? IS NULL OR tx_id < ?)
+                      ORDER BY tx_id DESC
+                      LIMIT ?"))
+        (.bind org-id org-id before-tx-id before-tx-id limit)
+        .all
+        (.then (fn [^js r]
+                 (mapv (fn [^js row]
+                         {:tx-id   (.-tx_id row)
+                          :tx-time (.-tx_time row)
+                          :tx-meta (when (.-tx_meta row)
+                                     (js->clj (.parse js/JSON (.-tx_meta row)) :keywordize-keys true))})
+                       (array-seq (.-results r)))))
+        (.then (fn [txns]
+                 (-> (facts-for-tx-ids+ db prefix (mapv :tx-id txns))
+                     (.then (fn [facts]
+                              (let [facts-by-tx (group-by :tx-id facts)]
+                                (mapv (fn [tx] (assoc tx :facts (get facts-by-tx (:tx-id tx) [])))
+                                      txns))))))))))
+
+;; ---------------------------------------------------------------------------
 ;; PATTERN H — GDPR excision (right to forget)
 ;; ---------------------------------------------------------------------------
 

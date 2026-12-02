@@ -47,7 +47,9 @@
    :nk-outstanding        :get-all-nk-outstandings
    :tax-income            :get-all-tax-incomes
    :tax-expense           :get-all-tax-expenses
-   :journal-entry         :get-all-journal-entries})
+   :journal-entry         :get-all-journal-entries
+   :mandatory-expense-config :get-all-mandatory-expense-configs
+   :audit-log             :get-audit-log})
 
 (defn survey-questions
   "Public GET handler — returns all survey questions, no auth required."
@@ -93,6 +95,8 @@
                               (= entity :apartment-cost)                             :get-all-apartment-costs
                               (and (= entity :rent-payment)   (:apartment-id body)) :get-rent-payments
                               (= entity :rent-payment)                               :get-all-rent-payments
+                              (and (= entity :mandatory-expense-config) (:property-id body)) :get-mandatory-expense-configs
+                              (= entity :mandatory-expense-config)                    :get-all-mandatory-expense-configs
                               :else (get entity->command entity))]
                 (if-not command
                   (cf/response-edn {:error :unknown-entity} {:status 400})

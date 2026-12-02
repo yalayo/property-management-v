@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, CalendarClock, Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CalendarClock, Copy, Pencil, Plus, Trash2, Settings2, AlertTriangle, Paperclip } from "lucide-react";
 import { useToast } from "../../hooks/use-toast";
 import { Button } from "../ui/button";
 import { Card, CardContent } from "../ui/card";
 import { Input } from "../ui/input";
+import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
 
@@ -27,8 +28,12 @@ type Props = {
   isReadOnly?: boolean;
   initialYear?: number;
   lockYear?: boolean;
+  mandatoryKeys?: string[];
+  mandatorySaving?: boolean;
   onLoadCosts?: (propertyId: string) => void;
-  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number }) => void;
+  onLoadMandatoryKeys?: (propertyId: string) => void;
+  onSetMandatoryKeys?: (propertyId: string, keys: string[]) => void;
+  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; sourceFile?: string }) => void;
   onUpdateCost?: (data: { id: string; value: number }) => void;
   onDeleteCost?: (id: string) => void;
 };
@@ -42,7 +47,11 @@ export default function PropertyNebenkostenPanel({
   isReadOnly = false,
   initialYear,
   lockYear = false,
+  mandatoryKeys = [],
+  mandatorySaving,
   onLoadCosts,
+  onLoadMandatoryKeys,
+  onSetMandatoryKeys,
   onAddCost,
   onUpdateCost,
   onDeleteCost,
@@ -55,11 +64,14 @@ export default function PropertyNebenkostenPanel({
   const defaultYear = currentYear - 1;
   const [year, setYear] = useState(initialYear ?? defaultYear);
   const [inputState, setInputState] = useState<Record<string, string | null>>({});
+  const [evidenceState, setEvidenceState] = useState<Record<string, string>>({});
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const [addLineOpen, setAddLineOpen] = useState(false);
+  const [mandatoryOpen, setMandatoryOpen] = useState(false);
 
   React.useEffect(() => {
     if (property?.id && onLoadCosts) onLoadCosts(property.id);
+    if (property?.id && onLoadMandatoryKeys) onLoadMandatoryKeys(property.id);
   }, [property?.id]);
 
   React.useEffect(() => { setInputState({}); setSavingKeys(new Set()); }, [year]);
@@ -86,8 +98,10 @@ export default function PropertyNebenkostenPanel({
   const openEdit = (key: string, initial: string) =>
     setInputState(prev => ({ ...prev, [key]: initial }));
 
-  const closeEdit = (key: string) =>
+  const closeEdit = (key: string) => {
     setInputState(prev => { const n = { ...prev }; delete n[key]; return n; });
+    setEvidenceState(prev => { const n = { ...prev }; delete n[key]; return n; });
+  };
 
   const commit = (line: CostLine) => {
     const raw = inputState[line.key];
@@ -99,11 +113,25 @@ export default function PropertyNebenkostenPanel({
       onUpdateCost?.({ id: existing.id, value });
       closeEdit(line.key);
     } else {
-      onAddCost?.({ propertyId: property.id, line: line.key, name: costLineName(line, i18n.language), year, value });
+      const sourceFile = evidenceState[line.key]?.trim();
+      onAddCost?.({
+        propertyId: property.id, line: line.key, name: costLineName(line, i18n.language), year, value,
+        ...(sourceFile ? { sourceFile } : {}),
+      });
       setSavingKeys(prev => new Set([...prev, line.key]));
+      setEvidenceState(prev => { const n = { ...prev }; delete n[line.key]; return n; });
     }
     toast({ title: tCommon("saved") });
   };
+
+  const toggleMandatory = (key: string) => {
+    const next = mandatoryKeys.includes(key) ? mandatoryKeys.filter(k => k !== key) : [...mandatoryKeys, key];
+    onSetMandatoryKeys?.(property.id, next);
+  };
+
+  const missingMandatoryLines = year === defaultYear
+    ? costLines.filter(l => mandatoryKeys.includes(l.key) && !savedKeys.includes(l.key) && inputState[l.key] == null)
+    : [];
 
   const handleSelectLine = (key: string) => {
     const line = costLines.find(l => l.key === key);
@@ -138,7 +166,34 @@ export default function PropertyNebenkostenPanel({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-base font-semibold">{t("nebenkosten")}</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-base font-semibold">{t("nebenkosten")}</h3>
+          {onSetMandatoryKeys && (
+            <Popover open={mandatoryOpen} onOpenChange={setMandatoryOpen}>
+              <PopoverTrigger asChild>
+                <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" disabled={isReadOnly}>
+                  <Settings2 className="h-3.5 w-3.5 mr-1.5" />
+                  {t("configureMandatory")}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-72 p-2" align="start">
+                <p className="px-2 py-1 text-xs text-muted-foreground">{t("configureMandatoryHint")}</p>
+                <div className="max-h-64 overflow-y-auto space-y-0.5">
+                  {costLines.map(line => (
+                    <label key={line.id} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted text-sm cursor-pointer">
+                      <Checkbox
+                        checked={mandatoryKeys.includes(line.key)}
+                        disabled={mandatorySaving}
+                        onCheckedChange={() => toggleMandatory(line.key)}
+                      />
+                      {costLineName(line, i18n.language)}
+                    </label>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
         {!lockYear && (
           <div className="flex items-center gap-2">
             {prevYearLinesToCopy.length > 0 && (
@@ -174,6 +229,20 @@ export default function PropertyNebenkostenPanel({
           >
             {t("yearBanner.returnTo", { year: defaultYear })}
           </button>
+        </div>
+      )}
+
+      {missingMandatoryLines.length > 0 && (
+        <div className="space-y-1.5">
+          {missingMandatoryLines.map(line => (
+            <div key={line.id} className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+              <span className="flex-1">{t("missingMandatory", { name: costLineName(line, i18n.language), year })}</span>
+              <Button size="sm" variant="outline" className="h-7 text-xs" disabled={isReadOnly} onClick={() => openEdit(line.key, "")}>
+                {t("addValue")}
+              </Button>
+            </div>
+          ))}
         </div>
       )}
 
@@ -245,11 +314,24 @@ export default function PropertyNebenkostenPanel({
                               onKeyDown={e => { if (e.key === "Enter") commit(line); if (e.key === "Escape") closeEdit(line.key); }}
                               className="w-36 h-7 text-sm text-right"
                             />
+                            {!entry && (
+                              <Input
+                                type="text"
+                                placeholder={t("invoiceFileName")}
+                                value={evidenceState[line.key] ?? ""}
+                                onChange={e => setEvidenceState(prev => ({ ...prev, [line.key]: e.target.value }))}
+                                onKeyDown={e => { if (e.key === "Enter") commit(line); if (e.key === "Escape") closeEdit(line.key); }}
+                                className="w-32 h-7 text-xs"
+                              />
+                            )}
                             <Button size="sm" className="h-7 px-3" disabled={costsSaving || isReadOnly} onClick={() => commit(line)}>{t("save")}</Button>
                             <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => closeEdit(line.key)}>{t("cancel")}</Button>
                           </>
                         ) : entry ? (
                           <>
+                            {entry["source-file"] && (
+                              <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" title={entry["source-file"]} />
+                            )}
                             <span className="tabular-nums text-right w-28">€{formatEur(Number(entry.value))}</span>
                             <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground"
                               disabled={costsSaving || isReadOnly} onClick={() => openEdit(line.key, String(entry.value))}>

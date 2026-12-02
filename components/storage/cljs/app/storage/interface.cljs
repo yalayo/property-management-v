@@ -68,6 +68,7 @@
            :find-by-type  (fn [etype]      (eav/find-by-type+  db prefix etype))
            :find-by-attr  (fn [attr val]   (eav/find-by-attr+  db prefix attr val))
            :q             (fn [query]      (q-impl (partial eav/find-by-attr+ db prefix) query))
+           :recent-transactions (fn [opts] (eav/recent-transactions+ db prefix opts))
            :excise!       (fn [eid tx-meta]
                             (open-tx tx-meta
                                      (fn [tx-id] (eav/excise!+ db prefix eid tx-id))))
@@ -110,6 +111,7 @@
              :find-by-type  (fn [etype]      (mem/find-by-type+  state etype))
              :find-by-attr  (fn [attr val]   (mem/find-by-attr+  state attr val))
              :q             (fn [query]      (q-impl (partial mem/find-by-attr+ state) query))
+             :recent-transactions (fn [opts] (mem/recent-transactions+ state opts))
              :excise!       (fn [eid tx-meta]
                               (open-tx tx-meta
                                        (fn [tx-id] (mem/excise!+ state eid tx-id))))
@@ -164,6 +166,7 @@
 (defn find-by-type [etype]      ((:find-by-type   @impl) etype))
 (defn find-by-attr [attr val]   ((:find-by-attr   @impl) attr val))
 (defn q          [query]        ((:q              @impl) query))
+(defn recent-transactions [opts] ((:recent-transactions @impl) opts))
 
 (defn excise!
   ([eid]           ((:excise! @impl) eid nil))

@@ -52,6 +52,26 @@
    (get-in db [:all-rent-payments :list] [])))
 
 (re-frame/reg-sub
+ ::mandatory-expense-configs
+ (fn [db _]
+   (get-in db [:mandatory-expense-configs :list] [])))
+
+(re-frame/reg-sub
+ ::mandatory-expense-configs-loading?
+ (fn [db _]
+   (get-in db [:mandatory-expense-configs :loading?] false)))
+
+(re-frame/reg-sub
+ ::mandatory-expense-configs-saving?
+ (fn [db _]
+   (get-in db [:mandatory-expense-configs :saving?] false)))
+
+(re-frame/reg-sub
+ ::all-mandatory-expense-configs
+ (fn [db _]
+   (get-in db [:all-mandatory-expense-configs :list] [])))
+
+(re-frame/reg-sub
  ::expense-types
  (fn [db _]
    (get-in db [:expense-types :list] [])))

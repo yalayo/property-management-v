@@ -527,6 +527,32 @@
  ::org-user-save-error
  (fn [db [_ _error]]
    (assoc-in db [:team :saving?] false)))
+
+;; ---------------------------------------------------------------------------
+;; Audit log
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-event-fx
+ ::load-audit-log
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:audit-log :loading?] true)
+    :dispatch [::core-events/query
+               {:entity :audit-log}
+               [::audit-log-loaded]
+               [::audit-log-error]]}))
+
+(re-frame/reg-event-db
+ ::audit-log-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:audit-log :transactions] (:transactions response))
+       (assoc-in [:audit-log :loading?] false))))
+
+(re-frame/reg-event-db
+ ::audit-log-error
+ (fn [db _]
+   (assoc-in db [:audit-log :loading?] false)))
+
 ;; ---------------------------------------------------------------------------
 ;; Trial
 ;; ---------------------------------------------------------------------------

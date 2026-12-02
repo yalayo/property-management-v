@@ -31,16 +31,38 @@
   (-> (js/Promise.all (into-array (map #((:pull storage) % pattern) eids)))
       (.then (fn [results] (vec (array-seq results))))))
 
-(defn- impersonation-meta [user]
-  (when-let [admin (:impersonated-by user)]
-    (str "{\"impersonated-by\":\"" admin "\"}")))
+(defn- audit-base-meta
+  "Actor info stamped onto every write's tx-meta: who (account email/id) in
+  which org performed it, for the audit log. Anonymous commands (sign-up,
+  sign-in) simply stamp nils — actor is unknown until an account exists."
+  [user]
+  (cond-> {:actor-email (:email user)
+           :actor-id    (:user-id user)
+           :org-id      (:org-id user)}
+    (:impersonated-by user) (assoc :impersonated-by (:impersonated-by user))))
 
-(defn- with-impersonation-meta [storage user]
-  (if-let [meta (impersonation-meta user)]
+(defn- as-meta-map
+  "Normalizes a caller-supplied tx-meta into a map so it can be merged with
+  audit-base-meta. Some call sites still pass a hand-rolled JSON string
+  (e.g. desktop sync's \"{\\\"source\\\":\\\"desktop-sync\\\"}\") — recover
+  that as a map rather than letting it be clobbered."
+  [m]
+  (cond
+    (map? m)    m
+    (string? m) (try (js->clj (.parse js/JSON m) :keywordize-keys true)
+                      (catch :default _ {}))
+    :else       {}))
+
+(defn- with-audit-meta
+  "Wraps storage's :transact!/:excise! so every write — across every entity
+  in the app — carries who performed it, merged with any tx-meta the handler
+  itself supplies. tx-meta is passed through as a plain Clojure map; the
+  storage layer's own `encode-value` is what JSON-stringifies it exactly once."
+  [storage user]
+  (let [base (audit-base-meta user)]
     (-> storage
-        (update :transact! (fn [t!] (fn [entities _] (t! entities meta))))
-        (update :excise!   (fn [e!] (fn [eid _]       (e! eid meta)))))
-    storage))
+        (update :transact! (fn [t!] (fn [entities caller-meta] (t! entities (merge (as-meta-map caller-meta) base)))))
+        (update :excise!   (fn [e!] (fn [eid caller-meta]      (e! eid      (merge (as-meta-map caller-meta) base))))))))
 
 (defn- trial-access? [user]
   (or (:superadmin user)
@@ -830,6 +852,50 @@
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
 
+;; ---------------------------------------------------------------------------
+;; Mandatory-expense-config handlers
+;; Existence of a row = "this expense type is mandatory for this property."
+;; Un-marking retracts the row rather than flipping a boolean.
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-mandatory-expense-configs! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [property-id (:property-id data)]
+        (js-await [eids    ((:q storage) {:where [['?e :mandatory-expense-config/property-id    property-id]
+                                                     ['?e :mandatory-expense-config/organization-id org-id]]})
+                   configs (pull-many+ storage (vec eids) '[*])]
+                  {:mandatory-expense-configs configs})))))
+
+(defn- handle-get-all-mandatory-expense-configs! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids    ((:find-by-attr storage) :mandatory-expense-config/organization-id org-id)
+                 configs (pull-many+ storage eids '[*])]
+                {:mandatory-expense-configs configs}))))
+
+(defn- handle-set-mandatory-expense-configs! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id expense-type-keys]} data
+            wanted (set expense-type-keys)]
+        (js-await [eids     ((:q storage) {:where [['?e :mandatory-expense-config/property-id    property-id]
+                                                      ['?e :mandatory-expense-config/organization-id org-id]]})
+                   existing (pull-many+ storage (vec eids) '[*])]
+                  (let [existing-by-key (into {} (map (fn [c] [(:mandatory-expense-config/expense-type-key c) c]) existing))
+                        to-create       (remove existing-by-key wanted)
+                        to-remove       (remove (fn [[k _]] (contains? wanted k)) existing-by-key)
+                        creates         (mapv (fn [k]
+                                                 {:db/type                                      "mandatory-expense-config"
+                                                  :mandatory-expense-config/organization-id      org-id
+                                                  :mandatory-expense-config/property-id          property-id
+                                                  :mandatory-expense-config/expense-type-key     k})
+                                               to-create)]
+                    (js-await [_ (if (seq creates) ((:transact! storage) creates nil) (js/Promise.resolve nil))
+                               _ (js/Promise.all
+                                  (into-array (map (fn [[_ c]] ((:excise! storage) (:db/id c) nil)) to-remove)))]
+                              {:ok true})))))))
+
 (defn- handle-get-all-costs! [storage user]
   (with-org user
     (fn [org-id]
@@ -1607,6 +1673,15 @@
                                     :membership/sections (str/join "," sections)}] nil)]
                               {:ok true})))))))
 
+(defn- handle-get-audit-log! [storage data user]
+  (org-admin-guard user
+    (fn [org-id]
+      (js-await [transactions ((:recent-transactions storage)
+                                {:org-id       org-id
+                                 :limit        (or (:limit data) 50)
+                                 :before-tx-id (:before-tx-id data)})]
+                {:transactions transactions}))))
+
 (defn- handle-delete-org-user! [storage data user]
   (org-admin-guard user
     (fn [org-id]
@@ -2255,7 +2330,7 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- run-command! [core storage command data env user]
-  (let [storage (with-impersonation-meta storage user)]
+  (let [storage (with-audit-meta storage user)]
     (case command
       :user-sign-up                    (handle-sign-up! core storage data env)
       :user-sign-in                    (handle-sign-in! core storage data env)
@@ -2295,6 +2370,9 @@
     :create-expense-type             (handle-create-expense-type! storage data user)
     :update-expense-type             (handle-update-expense-type! storage data user)
     :delete-expense-type             (handle-delete-expense-type! storage data user)
+    :get-mandatory-expense-configs    (handle-get-mandatory-expense-configs! storage data user)
+    :get-all-mandatory-expense-configs (handle-get-all-mandatory-expense-configs! storage user)
+    :set-mandatory-expense-configs    (handle-set-mandatory-expense-configs! storage data user)
     :get-all-costs                   (handle-get-all-costs! storage user)
     :get-all-apartment-costs         (handle-get-all-apartment-costs! storage user)
     :get-all-rent-payments           (handle-get-all-rent-payments! storage user)
@@ -2335,6 +2413,7 @@
     :create-org-user                 (handle-create-org-user! storage data user env)
     :update-org-user-sections        (handle-update-org-user-sections! storage data user)
     :delete-org-user                 (handle-delete-org-user! storage data user)
+    :get-audit-log                   (handle-get-audit-log! storage data user)
     :admin-list-users                (handle-admin-list-users! storage user)
     :admin-set-plan                  (handle-admin-set-plan! storage data user)
     :admin-set-password              (handle-admin-set-password! storage data user env)

@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -62,7 +62,7 @@ function SidebarContent({
   const featureEnabled = (navId: string): boolean => {
     if (isSuperAdmin || !featureSet) return true;
     if (navId === "admin") return true;
-    if (navId === "team") return featureSet.has("team-management");
+    if (navId === "team" || navId === "audit") return featureSet.has("team-management");
     return featureSet.has(`section-${navId}`);
   };
 
@@ -81,12 +81,13 @@ function SidebarContent({
     { id: "finances",    label: t("finances"),    icon: Wallet },
     { id: "accounting",  label: t("accounting"),  icon: BookOpen },
     ...(userRole === "admin" ? [{ id: "team", label: t("team"), icon: UserCog }] : []),
+    ...(userRole === "admin" ? [{ id: "audit", label: t("auditLog"), icon: History }] : []),
     ...(isSuperAdmin ? [{ id: "admin", label: "Admin", icon: Shield }] : []),
   ];
 
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item =>
     featureEnabled(item.id) &&
-    (!allowedSections || allowedSections.has(item.id) || item.id === "team" || item.id === "admin"));
+    (!allowedSections || allowedSections.has(item.id) || item.id === "team" || item.id === "audit" || item.id === "admin"));
 
   return (
     <div className="flex flex-col h-full bg-white">
@@ -529,6 +530,7 @@ export default function Dashboard(props) {
                 taxConfigs={props.taxConfigs}
                 loans={props.taxLoans}
                 expenseTypes={props.expenseTypes}
+                allMandatoryExpenseConfigs={props.allMandatoryExpenseConfigs}
                 trialPaused={props.trialInfo?.status === "paused"}
                 onNavigate={(tab, ctx) => handleSelect(tab, ctx)}
                 onEditProperty={props.onEditProperty}
@@ -578,6 +580,10 @@ export default function Dashboard(props) {
                 onAddCost={props.onAddCost}
                 onUpdateCost={props.onUpdateCost}
                 onDeleteCost={props.onDeleteCost}
+                mandatoryKeys={props.mandatoryExpenseKeys}
+                mandatorySaving={props.mandatorySaving}
+                onLoadMandatoryKeys={props.onLoadMandatoryExpenseKeys}
+                onSetMandatoryKeys={props.onSetMandatoryExpenseKeys}
               />
             </div>
           )}
@@ -599,6 +605,10 @@ export default function Dashboard(props) {
                 onAddCost={props.onAddCost}
                 onUpdateCost={props.onUpdateCost}
                 onDeleteCost={props.onDeleteCost}
+                mandatoryExpenseKeys={props.mandatoryExpenseKeys}
+                mandatorySaving={props.mandatorySaving}
+                onLoadMandatoryExpenseKeys={props.onLoadMandatoryExpenseKeys}
+                onSetMandatoryExpenseKeys={props.onSetMandatoryExpenseKeys}
                 onBack={() => { setSelectedProperty(null); props.onClearSelectedApartment?.(); }}
                 onViewApartment={(aptId) => { setReturnToProperty(selectedProperty); props.onSelectApartmentInline?.(aptId, "tenants"); }}
                 onViewTenant={(tenantId) => { setReturnToProperty(selectedProperty); handleSelect("tenants", { tenantId }); }}
@@ -732,6 +742,7 @@ export default function Dashboard(props) {
             />
           )}
           {activeTab === "team" && props.userRole === "admin" && props.teamView}
+          {activeTab === "audit" && props.userRole === "admin" && props.auditLogView}
           {activeTab === "admin" && props.isSuperAdmin && props.adminPanel}
         </main>
       </div>
