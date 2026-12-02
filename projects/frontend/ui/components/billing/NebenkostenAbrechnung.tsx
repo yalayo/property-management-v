@@ -1012,6 +1012,7 @@ export default function NebenkostenAbrechnung({
                   );
                   const totalSettled = tenantSettlements.reduce((sum, s) => sum + Number(s.amount ?? 0), 0);
                   const remaining    = info.net > 0 ? Math.max(0, info.net - totalSettled) : 0;
+                  const defaultAmount = remaining > 0 ? remaining : (info.net > 0 ? info.net : 0);
                   const settlementForm = settlementForms[rowKey] ?? null;
                   const outstandingMarker = nkOutstandings.find(o =>
                     String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === year) ?? null;
@@ -1048,9 +1049,8 @@ export default function NebenkostenAbrechnung({
                         </Button>
                       </div>
 
-                      {/* Settlement tracking — only shown when there's a Nachzahlung */}
-                      {info.net > 0 && (
-                        <div className="px-4 pb-3 space-y-1.5">
+                      {/* Settlement tracking — always available so a payment can be recorded for any year */}
+                      <div className="px-4 pb-3 space-y-1.5">
                           {tenantSettlements.map(s => (
                             <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
                               <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
@@ -1076,7 +1076,7 @@ export default function NebenkostenAbrechnung({
                             {!settlementForm && onAddNebenkostenSettlement && (
                               <button
                                 className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                                onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: formatEur(remaining || info.net).replace(".", "").replace(",", "."), notes: "" } }))}
+                                onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}
                               >
                                 <CalendarClock className="h-3.5 w-3.5" />
                                 {t("settlement.add")}
@@ -1153,7 +1153,6 @@ export default function NebenkostenAbrechnung({
                             </div>
                           )}
                         </div>
-                      )}
 
                       {/* Pending Nachzahlungen from previous years */}
                       {(pendingPriorByTenant.get(tenantId) ?? []).map(p => {

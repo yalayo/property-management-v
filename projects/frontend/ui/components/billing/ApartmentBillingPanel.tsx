@@ -669,8 +669,8 @@ export default function ApartmentBillingPanel({
               </span>
             </div>
 
-            {/* Settlement tracking — only shown when there's a Nachzahlung */}
-            {selectedInfo.net > 0 && (() => {
+            {/* Settlement tracking — always available so a payment can be recorded for any year */}
+            {(() => {
               const tenantId = String(selectedInfo.tenant.id ?? "");
               const aptId    = String(apartment?.id ?? "");
               const rowKey   = `${tenantId}-${year}`;
@@ -678,7 +678,8 @@ export default function ApartmentBillingPanel({
                 (s: any) => String(s["apartment-id"]) === aptId && String(s["tenant-id"]) === tenantId && Number(s.year) === year
               );
               const totalSettled = tenantSettlements.reduce((sum: number, s: any) => sum + Number(s.amount ?? 0), 0);
-              const remaining    = Math.max(0, selectedInfo.net - totalSettled);
+              const remaining    = selectedInfo.net > 0 ? Math.max(0, selectedInfo.net - totalSettled) : 0;
+              const defaultAmount = remaining > 0 ? remaining : (selectedInfo.net > 0 ? selectedInfo.net : 0);
               const settlementForm = settlementForms[rowKey] ?? null;
               const outstandingMarker = nkOutstandings.find((o: any) =>
                 String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === year) ?? null;
@@ -710,7 +711,7 @@ export default function ApartmentBillingPanel({
                     {!settlementForm && onAddNebenkostenSettlement && (
                       <button
                         className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: formatEur(remaining || selectedInfo.net).replace(".", "").replace(",", "."), notes: "" } }))}
+                        onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}
                       >
                         <CalendarClock className="h-3.5 w-3.5" />
                         {t("settlement.add")}
