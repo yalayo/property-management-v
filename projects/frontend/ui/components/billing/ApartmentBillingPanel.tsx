@@ -824,7 +824,8 @@ export default function ApartmentBillingPanel({
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-3 min-w-0 py-1">
-                      {!settlementForm && onAddNebenkostenSettlement && (
+                      {/* Nothing to collect when the tenant is owed a Gutschrift */}
+                      {!settlementForm && onAddNebenkostenSettlement && selectedCombinedNet >= 0 && (
                         <button
                           className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground shrink-0"
                           onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}

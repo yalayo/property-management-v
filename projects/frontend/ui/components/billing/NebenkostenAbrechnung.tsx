@@ -1179,7 +1179,8 @@ export default function NebenkostenAbrechnung({
                             </div>
                           )}
                           <div className="flex flex-wrap items-center gap-3 mt-1">
-                            {!settlementForm && onAddNebenkostenSettlement && (
+                            {/* Nothing to collect when the tenant is owed a Gutschrift */}
+                            {!settlementForm && onAddNebenkostenSettlement && combinedNet >= 0 && (
                               <button
                                 className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                                 onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}
