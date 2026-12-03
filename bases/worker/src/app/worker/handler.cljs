@@ -58,13 +58,16 @@
    :audit-log             :get-audit-log})
 
 (defn survey-questions
-  "Public GET handler — returns all survey questions, no auth required."
+  "Public GET handler — returns survey questions for the visitor's chosen
+  market (?market=DE|UK), no auth required. A question with no market is
+  shown regardless; omitting the param returns every question."
   [_core _storage controller]
-  (fn [{:keys [env]}]
-    (js-await [result (controller {:command :get-survey-questions :data {} :user nil :env env})]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+  (fn [{:keys [route env]}]
+    (let [market (get-in route [:query-params :market])]
+      (js-await [result (controller {:command :get-survey-questions :data {:market market} :user nil :env env})]
+                (if (:error result)
+                  (cf/response-edn result {:status 400})
+                  (cf/response-edn result {:status 200}))))))
 
 (defn public-features
   "Public GET handler — feature keys effective for unauthenticated visitors

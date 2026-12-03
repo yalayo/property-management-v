@@ -1014,6 +1014,13 @@ const resources = {
         headline1: "Property Management",
         headline2: "Made Simple",
         subtitle: "Streamline your rental property management with our comprehensive system — full Hausverwaltung incl. WEG administration for German landlords, and Making Tax Digital-ready tools for UK landlords.",
+        subtitleDe: "Volle Hausverwaltung für deutsche Vermieter — Nebenkostenabrechnung, WEG-Verwaltung, Mieterkommunikation und Finanzen, alles an einem Ort.",
+        subtitleUk: "Built for UK landlords — rent tracking, tenant communication, and tools ready for HMRC's Making Tax Digital for Income Tax.",
+        marketToggle: {
+          label: "I manage properties in",
+          de: "Germany",
+          uk: "United Kingdom",
+        },
         features: {
           financialTracking: "Financial Tracking",
           propertyManagement: "Property Management",
@@ -2395,6 +2402,13 @@ const resources = {
         headline1: "Immobilienverwaltung",
         headline2: "Leicht gemacht",
         subtitle: "Optimieren Sie Ihre Mietobjektverwaltung mit unserem umfassenden System — vollständige Hausverwaltung inkl. WEG-Verwaltung für deutsche Vermieter, und Making-Tax-Digital-fähige Tools für britische Vermieter.",
+        subtitleDe: "Volle Hausverwaltung für deutsche Vermieter — Nebenkostenabrechnung, WEG-Verwaltung, Mieterkommunikation und Finanzen, alles an einem Ort.",
+        subtitleUk: "Built for UK landlords — rent tracking, tenant communication, and tools ready for HMRC's Making Tax Digital for Income Tax.",
+        marketToggle: {
+          label: "Ich verwalte Immobilien in",
+          de: "Deutschland",
+          uk: "Vereinigtes Königreich",
+        },
         features: {
           financialTracking: "Finanzverfolgung",
           propertyManagement: "Immobilienverwaltung",

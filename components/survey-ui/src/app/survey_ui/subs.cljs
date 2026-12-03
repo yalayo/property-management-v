@@ -7,6 +7,11 @@
    (get-in db [:survey :questions])))
 
 (re-frame/reg-sub
+ ::market
+ (fn [db _]
+   (get-in db [:survey :market] "DE")))
+
+(re-frame/reg-sub
  ::loading?
  (fn [db _]
    (get-in db [:survey :loading?] true)))
@@ -26,7 +31,7 @@
  (fn [db _]
    (let [idx       (get-in db [:survey :current-question-index] 0)
          questions (get-in db [:survey :questions] [])
-         q-id      (:id (nth questions idx nil))]
+         q-id      (:db/id (nth questions idx nil))]
      (get-in db [:survey :answers q-id] false))))
 
 (re-frame/reg-sub

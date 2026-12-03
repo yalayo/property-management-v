@@ -45,6 +45,8 @@ type SurveyQuestion = {
   id: string | number;
   text: string;
   order: number;
+  /** "DE" | "UK" restricts which market's visitors see it; absent/"" = all markets. */
+  market?: string;
 };
 
 // Flat shape supplied by views.cljs (clj->js drops keyword namespaces, so the
@@ -981,8 +983,10 @@ export default function AdminPanel({
   const [extendEmail, setExtendEmail] = useState<string | null>(null);
   const [extendDays, setExtendDays] = useState("7");
   const [newQuestionText, setNewQuestionText] = useState("");
+  const [newQuestionMarket, setNewQuestionMarket] = useState("");
   const [editingId, setEditingId] = useState<string | number | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [editingMarket, setEditingMarket] = useState("");
   const [historyEmail, setHistoryEmail] = useState<string | null>(null);
   const [exportEmail, setExportEmail] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -1003,26 +1007,30 @@ export default function AdminPanel({
   const handleAddQuestion = () => {
     const text = newQuestionText.trim();
     if (!text) return;
-    onAddQuestion?.(text, questions.length);
+    onAddQuestion?.(text, questions.length, newQuestionMarket);
     setNewQuestionText("");
+    setNewQuestionMarket("");
   };
 
   const handleStartEdit = (q: SurveyQuestion) => {
     setEditingId(q.id);
     setEditingText(q.text);
+    setEditingMarket(q.market ?? "");
   };
 
   const handleSaveEdit = () => {
     if (editingId != null) {
-      onUpdateQuestion?.(editingId, editingText.trim());
+      onUpdateQuestion?.(editingId, editingText.trim(), editingMarket);
       setEditingId(null);
       setEditingText("");
+      setEditingMarket("");
     }
   };
 
   const handleCancelEdit = () => {
     setEditingId(null);
     setEditingText("");
+    setEditingMarket("");
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1318,6 +1326,14 @@ export default function AdminPanel({
                         }}
                         autoFocus
                       />
+                      <Select value={editingMarket || "all"} onValueChange={(v) => setEditingMarket(v === "all" ? "" : v)}>
+                        <SelectTrigger className="h-7 text-xs w-28 shrink-0"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">All markets</SelectItem>
+                          <SelectItem value="DE">DE only</SelectItem>
+                          <SelectItem value="UK">UK only</SelectItem>
+                        </SelectContent>
+                      </Select>
                       <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={handleSaveEdit}>
                         <Check className="h-3.5 w-3.5 text-green-600" />
                       </Button>
@@ -1328,6 +1344,9 @@ export default function AdminPanel({
                   ) : (
                     <>
                       <p className="text-sm flex-1 min-w-0 truncate">{q.text}</p>
+                      <span className="text-[10px] font-medium uppercase tracking-wide text-amber-700 bg-amber-100 rounded px-1.5 py-0.5 shrink-0">
+                        {q.market || "all"}
+                      </span>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -1360,6 +1379,14 @@ export default function AdminPanel({
               onChange={(e) => setNewQuestionText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleAddQuestion(); }}
             />
+            <Select value={newQuestionMarket || "all"} onValueChange={(v) => setNewQuestionMarket(v === "all" ? "" : v)}>
+              <SelectTrigger className="h-8 text-xs w-28 shrink-0"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All markets</SelectItem>
+                <SelectItem value="DE">DE only</SelectItem>
+                <SelectItem value="UK">UK only</SelectItem>
+              </SelectContent>
+            </Select>
             <Button
               size="sm"
               className="h-8 shrink-0 bg-amber-600 hover:bg-amber-700 text-white"

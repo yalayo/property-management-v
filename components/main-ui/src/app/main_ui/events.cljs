@@ -204,19 +204,21 @@
 
 (re-frame/reg-event-fx
  ::admin-create-question
- (fn [{:keys [_db]} [_ text order]]
+ (fn [{:keys [_db]} [_ text order market]]
    {:dispatch [::core-events/command
                :admin-create-question
-               {:text text :order order}
+               {:text text :order order :market market}
                [::survey-questions-mutated]
                [::survey-questions-error]]}))
 
 (re-frame/reg-event-fx
  ::admin-update-question
- (fn [{:keys [_db]} [_ id text]]
+ (fn [{:keys [_db]} [_ id text market]]
    {:dispatch [::core-events/command
                :admin-update-question
-               {:id id :text text}
+               ;; market: "DE"/"UK" to restrict, "" (or nil) to clear back to
+               ;; "shown to every market" — see handle-admin-update-question!.
+               {:id id :text text :market (or market "")}
                [::survey-questions-mutated]
                [::survey-questions-error]]}))
 

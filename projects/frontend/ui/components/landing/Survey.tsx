@@ -34,7 +34,7 @@ export default function Survey(props) {
 
   if (isLoading) {
     return (
-      <div id="survey" className="py-16 px-4 sm:px-6 lg:px-8">
+      <div id="survey">
         <Card className="w-full max-w-3xl mx-auto shadow-lg">
           <CardHeader className="text-center">
             <CardTitle className="text-2xl font-bold">{t("survey.title")}</CardTitle>
@@ -50,7 +50,7 @@ export default function Survey(props) {
 
   if (error) {
     return (
-      <div id="survey" className="py-16 px-4 sm:px-6 lg:px-8">
+      <div id="survey">
         <Card className="w-full max-w-3xl mx-auto shadow-lg">
           <CardHeader className="text-center">
             <CardTitle className="text-2xl font-bold text-destructive">{t("survey.errorTitle")}</CardTitle>
@@ -66,7 +66,7 @@ export default function Survey(props) {
     : 0;
 
   return (
-    <div id="survey" className="py-16 px-4 sm:px-6 lg:px-8 bg-gradient-to-b from-slate-50 to-white">
+    <div id="survey">
       <div className="max-w-4xl mx-auto space-y-8">
         <div className="text-center space-y-4">
           <div className="inline-flex items-center justify-center p-3 bg-primary-50 rounded-full">

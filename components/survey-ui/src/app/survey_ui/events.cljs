@@ -7,22 +7,50 @@
 
 (def local-storage-interceptor (after db/db->local-store))
 
+(defn- pending-country []
+  (try
+    (let [v (.getItem js/localStorage "pm-pending-country")]
+      (if (= v "UK") "UK" "DE"))
+    (catch :default _ "DE")))
+
+(re-frame/reg-event-fx
+ ::init
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:survey :market] (pending-country))
+    :dispatch [::load-questions]}))
+
 (re-frame/reg-event-fx
  ::load-questions
  (fn [{:keys [db]} _]
-   {:db         (assoc-in db [:survey :loading?] true)
-    :http-xhrio {:method          :get
-                 :uri             (str (config/get-api-url) "/api/questions")
-                 :response-format (ajax-edn/edn-response-format)
-                 :timeout         8000
-                 :on-success      [::questions-loaded]
-                 :on-failure      [::questions-error]}}))
+   (let [market (get-in db [:survey :market] "DE")]
+     {:db         (assoc-in db [:survey :loading?] true)
+      :http-xhrio {:method          :get
+                   :uri             (str (config/get-api-url) "/api/questions?market=" market)
+                   :response-format (ajax-edn/edn-response-format)
+                   :timeout         8000
+                   :on-success      [::questions-loaded]
+                   :on-failure      [::questions-error]}})))
+
+(re-frame/reg-event-fx
+ ::set-market
+ (fn [{:keys [db]} [_ market]]
+   (try (.setItem js/localStorage "pm-pending-country" market) (catch :default _))
+   {:db       (-> db
+                  (assoc-in [:survey :market] market)
+                  (assoc-in [:survey :current-question-index] 0)
+                  (assoc-in [:survey :answers] {})
+                  (assoc-in [:survey :show-email-form?] false))
+    :dispatch [::load-questions]}))
 
 (re-frame/reg-event-db
  ::questions-loaded
- (fn [db [_ questions]]
+ (fn [db [_ response]]
+   ;; `response` is already CLJS data (ajax-edn parses the EDN body via
+   ;; cljs.reader) and is the whole {:questions [...]} map the backend
+   ;; returns — not a JS value, so js->clj on it was a no-op that silently
+   ;; stored the wrapper map instead of the question vector. Unwrap it here.
    (-> db
-       (assoc-in [:survey :questions] (js->clj questions :keywordize-keys true))
+       (assoc-in [:survey :questions] (:questions response))
        (assoc-in [:survey :loading?] false)
        (assoc-in [:survey :error] nil))))
 
@@ -40,7 +68,7 @@
  (fn [db [_ answer]]
    (let [idx      (get-in db [:survey :current-question-index] 0)
          questions (get-in db [:survey :questions] [])
-         q-id     (:id (nth questions idx nil))]
+         q-id     (:db/id (nth questions idx nil))]
      (assoc-in db [:survey :answers q-id] answer))))
 
 (re-frame/reg-event-db
@@ -76,8 +104,8 @@
          answers   (get-in db [:survey :answers] {})
          email     (get-in db [:survey :email] "")
          responses (mapv (fn [q]
-                           {:questionId (:id q)
-                            :answer     (get answers (:id q) false)})
+                           {:questionId (:db/id q)
+                            :answer     (get answers (:db/id q) false)})
                          questions)]
      {:db         (assoc-in db [:survey :email-pending?] true)
       :http-xhrio {:method          :post

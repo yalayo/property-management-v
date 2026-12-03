@@ -1037,10 +1037,10 @@
                                     :questions        (clj->js survey-questions)
                                     :questionsLoading survey-q-loading?
                                     :onLoadQuestions  #(re-frame/dispatch [::events/load-survey-questions])
-                                    :onAddQuestion    (fn [text order]
-                                                        (re-frame/dispatch [::events/admin-create-question text order]))
-                                    :onUpdateQuestion (fn [id text]
-                                                        (re-frame/dispatch [::events/admin-update-question id text]))
+                                    :onAddQuestion    (fn [text order market]
+                                                        (re-frame/dispatch [::events/admin-create-question text order market]))
+                                    :onUpdateQuestion (fn [id text market]
+                                                        (re-frame/dispatch [::events/admin-update-question id text market]))
                                     :onDeleteQuestion (fn [id]
                                                         (re-frame/dispatch [::events/admin-delete-question id]))
                                     :onExportData     (fn [email]

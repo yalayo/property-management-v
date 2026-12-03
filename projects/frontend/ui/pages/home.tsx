@@ -16,6 +16,7 @@ import { Label } from "../components/ui/label";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "../components/ui/select";
+import MarketToggle from "../components/landing/MarketToggle";
 import WhatWeHandle from "../components/landing/WhatWeHandle";
 import HowItWorks from "../components/landing/HowItWorks";
 import ServiceOptions from "../components/landing/ServiceOptions";
@@ -67,6 +68,9 @@ export default function Home(props) {
   const onSignUp     = props.onSignUp;
   const onSelectPlan = props.onSelectPlan;
   const tracker      = props.tracker;
+  const market: "DE" | "UK" = props.market === "UK" ? "UK" : "DE";
+  const onMarketChange = props.onMarketChange;
+  const heroSubtitle = market === "UK" ? t("hero.subtitleUk") : t("hero.subtitleDe");
 
   const { trackCTA } = usePageTracking(tracker);
 
@@ -495,6 +499,8 @@ export default function Home(props) {
 
           <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-20 pb-24 sm:pt-28 sm:pb-32 lg:pt-36 lg:pb-40">
             <div className="max-w-2xl lg:max-w-3xl">
+              <MarketToggle market={market} onChange={onMarketChange} className="mb-6" />
+
               <h1 className="text-[2.75rem] sm:text-6xl lg:text-7xl font-bold leading-[1.05] tracking-tight mb-6 text-white">
                 {t("hero.headline1")}
                 <br />
@@ -504,7 +510,7 @@ export default function Home(props) {
               </h1>
 
               <p className="text-base sm:text-lg leading-relaxed max-w-xl mb-10" style={{ color: "rgba(148,163,184,1)" }}>
-                {t("hero.subtitle")}
+                {heroSubtitle}
               </p>
 
               <div className="flex mb-14">
@@ -611,24 +617,20 @@ export default function Home(props) {
         </div>
 
         {/* ── Survey ──────────────────────────────────────────────────────── */}
+        {/* Survey.tsx (rendered via props.surveyView) owns its own id="survey",
+            heading, and subtitle — this wrapper only adds the section
+            background/eyebrow badge, so the two don't duplicate a heading. */}
         <section
-          id="survey"
           data-section="survey"
           className="py-20 sm:py-24 bg-slate-50 border-y border-slate-100"
         >
           <div className="max-w-3xl mx-auto px-4 sm:px-6">
-            <div className="text-center mb-10">
-              <span className="inline-block text-[11px] font-semibold uppercase tracking-[0.12em] text-primary bg-primary/8 rounded-full px-3 py-1 mb-4">
+            <div className="text-center mb-4">
+              <span className="inline-block text-[11px] font-semibold uppercase tracking-[0.12em] text-primary bg-primary/8 rounded-full px-3 py-1">
                 {t("surveyIntro.sectionLabel")}
               </span>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mb-3">
-                {t("surveyIntro.title")}
-              </h2>
-              <p className="text-slate-500 text-base max-w-md mx-auto leading-relaxed">
-                {t("surveyIntro.subtitle")}
-              </p>
             </div>
-            {props.children}
+            {props.surveyView}
           </div>
         </section>
 

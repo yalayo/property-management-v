@@ -1599,10 +1599,18 @@
 ;; Survey handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-survey-questions! [storage]
-  (js-await [eids      ((:find-by-type storage) "survey-question")
-             questions (pull-many+ storage eids '[*])]
-            {:questions (sort-by :question/order questions)}))
+(defn- handle-get-survey-questions! [storage data]
+  (let [market (:market data)]
+    (js-await [eids      ((:find-by-type storage) "survey-question")
+               questions (pull-many+ storage eids '[*])]
+              ;; A question with no :question/market is shown to every market;
+              ;; omitting the param (market = nil) returns everything, which is
+              ;; also what the super-admin panel wants when listing all of them.
+              {:questions (->> questions
+                                (filter (fn [q] (or (nil? market)
+                                                     (nil? (:question/market q))
+                                                     (= market (:question/market q)))))
+                                (sort-by :question/order))})))
 
 (defn- handle-submit-survey! [storage data]
   (let [{:keys [email responses]} data]
@@ -2194,12 +2202,15 @@
 (defn- handle-admin-create-question! [storage data user]
   (admin-guard user
     (fn []
-      (let [{:keys [text order]} data]
+      (let [{:keys [text order market]} data]
         (js-await [{:keys [tx-id entity-ids]}
                    ((:transact! storage)
-                    [{:db/type          "survey-question"
-                      :question/text   text
-                      :question/order  (or order 0)}] nil)]
+                    [(cond-> {:db/type         "survey-question"
+                              :question/text   text
+                              :question/order  (or order 0)}
+                       ;; Absent/nil market = shown to every market (see
+                       ;; handle-get-survey-questions!'s filter).
+                       (seq market) (assoc :question/market market))] nil)]
                   {:tx-id tx-id :question-id (first entity-ids)})))))
 
 (defn- handle-admin-update-question! [storage data user]
@@ -2209,7 +2220,9 @@
         (js-await [_ ((:transact! storage)
                       [(cond-> {:db/id eid}
                          (:text data)  (assoc :question/text  (:text data))
-                         (:order data) (assoc :question/order (:order data)))] nil)]
+                         (:order data) (assoc :question/order (:order data))
+                         ;; "" clears it back to "shown to every market".
+                         (contains? data :market) (assoc :question/market (not-empty (:market data))))] nil)]
                   {:ok true})))))
 
 (defn- handle-admin-delete-question! [storage data user]
@@ -2601,7 +2614,7 @@
     :admin-pause-trial               (handle-admin-pause-trial! storage data user)
     :admin-resume-trial              (handle-admin-resume-trial! storage data user)
     :admin-extend-trial              (handle-admin-extend-trial! storage data user)
-    :get-survey-questions            (handle-get-survey-questions! storage)
+    :get-survey-questions            (handle-get-survey-questions! storage data)
     :submit-survey                   (handle-submit-survey! storage data)
     :get-property-tax-configs        (handle-get-property-tax-configs! storage user)
     :upsert-property-tax-config      (handle-upsert-property-tax-config! storage data user)

@@ -10,7 +10,7 @@
 (defn component [id]
   (r/create-class
    {:component-did-mount
-    (fn [_] (re-frame/dispatch [::events/load-questions]))
+    (fn [_] (re-frame/dispatch [::events/init]))
     :reagent-render
     (fn [_id]
       [survey
