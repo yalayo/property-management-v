@@ -35,3 +35,35 @@
  ::tax-expenses
  (fn [db _]
    (get-in db [:tax :expenses] [])))
+
+;; ── UK Making Tax Digital ────────────────────────────────────────────────
+
+(re-frame/reg-sub
+ ::uk-rental-incomes
+ (fn [db _]
+   (get-in db [:mtd :incomes] [])))
+
+(re-frame/reg-sub
+ ::uk-rental-expenses
+ (fn [db _]
+   (get-in db [:mtd :expenses] [])))
+
+(re-frame/reg-sub
+ ::hmrc-connection
+ (fn [db _]
+   (get-in db [:mtd :hmrc-connection] {:connected false})))
+
+(re-frame/reg-sub
+ ::uk-obligations
+ (fn [db _]
+   (get-in db [:mtd :obligations] [])))
+
+(re-frame/reg-sub
+ ::uk-mtd-submissions
+ (fn [db _]
+   (get-in db [:mtd :submissions] [])))
+
+(re-frame/reg-sub
+ ::mtd-saving?
+ (fn [db _]
+   (get-in db [:mtd :saving?] false)))

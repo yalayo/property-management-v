@@ -3,9 +3,46 @@
             [re-frame.core :as re-frame]
             [app.tax-ui.subs :as subs]
             [app.tax-ui.events :as events]
-            ["/components/tax/AnlageV$default" :as anlage-v-js]))
+            ["/components/tax/AnlageV$default" :as anlage-v-js]
+            ["/components/tax-uk/MtdDashboard$default" :as mtd-dashboard-js]))
 
 (def anlage-v (r/adapt-react-class anlage-v-js))
+(def mtd-dashboard (r/adapt-react-class mtd-dashboard-js))
+
+;; UK Making Tax Digital — groundwork. `on-connect-hmrc`/`on-disconnect-hmrc`/
+;; `on-submit-mtd-quarterly`/`on-submit-mtd-final`/`on-refresh-mtd-obligations`
+;; bypass the generic command dispatch (see app.core-ui.events's hmrc-*+
+;; functions), so they're passed straight through from main-ui, not re-wrapped
+;; here like the CRUD handlers below.
+(defn mtd-component [_]
+  (fn [{:keys [properties is-read-only? on-add-uk-rental-income on-delete-uk-rental-income
+               on-add-uk-rental-expense on-delete-uk-rental-expense
+               on-connect-hmrc on-disconnect-hmrc on-submit-mtd-quarterly
+               on-submit-mtd-final on-refresh-mtd-obligations]}]
+    (let [uk-rental-incomes  @(re-frame/subscribe [::subs/uk-rental-incomes])
+          uk-rental-expenses @(re-frame/subscribe [::subs/uk-rental-expenses])
+          hmrc-connection    @(re-frame/subscribe [::subs/hmrc-connection])
+          uk-obligations     @(re-frame/subscribe [::subs/uk-obligations])
+          uk-mtd-submissions @(re-frame/subscribe [::subs/uk-mtd-submissions])
+          saving?            @(re-frame/subscribe [::subs/mtd-saving?])]
+      [mtd-dashboard
+       {:properties         (clj->js (or properties []))
+        :ukRentalIncomes    (clj->js uk-rental-incomes)
+        :ukRentalExpenses   (clj->js uk-rental-expenses)
+        :hmrcConnection     (clj->js hmrc-connection)
+        :ukObligations      (clj->js uk-obligations)
+        :ukMtdSubmissions   (clj->js uk-mtd-submissions)
+        :isReadOnly         is-read-only?
+        :isSaving           saving?
+        :onAddUkRentalIncome     (when-not is-read-only? on-add-uk-rental-income)
+        :onDeleteUkRentalIncome  (when-not is-read-only? on-delete-uk-rental-income)
+        :onAddUkRentalExpense    (when-not is-read-only? on-add-uk-rental-expense)
+        :onDeleteUkRentalExpense (when-not is-read-only? on-delete-uk-rental-expense)
+        :onConnectHmrc           (when-not is-read-only? on-connect-hmrc)
+        :onDisconnectHmrc        (when-not is-read-only? on-disconnect-hmrc)
+        :onSubmitMtdQuarterly    (when-not is-read-only? on-submit-mtd-quarterly)
+        :onSubmitMtdFinal        (when-not is-read-only? on-submit-mtd-final)
+        :onRefreshMtdObligations (when-not is-read-only? on-refresh-mtd-obligations)}])))
 
 (defn component [_]
   (re-frame/dispatch [::events/load-tax-data])

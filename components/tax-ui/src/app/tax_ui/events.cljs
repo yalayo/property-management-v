@@ -229,3 +229,167 @@
  (fn [{:keys [db]} _]
    {:db       (assoc-in db [:tax :saving?] false)
     :dispatch [::load-tax-expenses]}))
+
+;; ── UK Making Tax Digital (rental income/expense, HMRC status, groundwork) ──
+
+(re-frame/reg-event-fx
+ ::load-uk-rental-incomes
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:mtd :incomes-loading?] true)
+    :dispatch [:app.core-ui.events/query
+               {:entity :uk-rental-income}
+               [::uk-rental-incomes-loaded]
+               [::mtd-error]]}))
+
+(re-frame/reg-event-db
+ ::uk-rental-incomes-loaded
+ (fn [db [_ {:keys [uk-rental-incomes]}]]
+   (-> db
+       (assoc-in [:mtd :incomes] (or uk-rental-incomes []))
+       (assoc-in [:mtd :incomes-loading?] false))))
+
+(re-frame/reg-event-fx
+ ::create-uk-rental-income
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:mtd :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :create-uk-rental-income
+               data
+               [::uk-rental-income-mutated]
+               [::mtd-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::update-uk-rental-income
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:mtd :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :update-uk-rental-income
+               data
+               [::uk-rental-income-mutated]
+               [::mtd-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::delete-uk-rental-income
+ (fn [{:keys [db]} [_ id]]
+   {:db       (assoc-in db [:mtd :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :delete-uk-rental-income
+               {:id id}
+               [::uk-rental-income-mutated]
+               [::mtd-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::uk-rental-income-mutated
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:mtd :saving?] false)
+    :dispatch [::load-uk-rental-incomes]}))
+
+(re-frame/reg-event-fx
+ ::load-uk-rental-expenses
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:mtd :expenses-loading?] true)
+    :dispatch [:app.core-ui.events/query
+               {:entity :uk-rental-expense}
+               [::uk-rental-expenses-loaded]
+               [::mtd-error]]}))
+
+(re-frame/reg-event-db
+ ::uk-rental-expenses-loaded
+ (fn [db [_ {:keys [uk-rental-expenses]}]]
+   (-> db
+       (assoc-in [:mtd :expenses] (or uk-rental-expenses []))
+       (assoc-in [:mtd :expenses-loading?] false))))
+
+(re-frame/reg-event-fx
+ ::create-uk-rental-expense
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:mtd :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :create-uk-rental-expense
+               data
+               [::uk-rental-expense-mutated]
+               [::mtd-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::update-uk-rental-expense
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:mtd :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :update-uk-rental-expense
+               data
+               [::uk-rental-expense-mutated]
+               [::mtd-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::delete-uk-rental-expense
+ (fn [{:keys [db]} [_ id]]
+   {:db       (assoc-in db [:mtd :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :delete-uk-rental-expense
+               {:id id}
+               [::uk-rental-expense-mutated]
+               [::mtd-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::uk-rental-expense-mutated
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:mtd :saving?] false)
+    :dispatch [::load-uk-rental-expenses]}))
+
+(re-frame/reg-event-fx
+ ::load-hmrc-connection
+ (fn [{:keys [db]} _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :hmrc-connection}
+               [::hmrc-connection-loaded]
+               [::mtd-error]]}))
+
+(re-frame/reg-event-db
+ ::hmrc-connection-loaded
+ (fn [db [_ result]]
+   (assoc-in db [:mtd :hmrc-connection] result)))
+
+(re-frame/reg-event-fx
+ ::load-uk-obligations
+ (fn [{:keys [db]} _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :uk-mtd-obligation}
+               [::uk-obligations-loaded]
+               [::mtd-error]]}))
+
+(re-frame/reg-event-db
+ ::uk-obligations-loaded
+ (fn [db [_ {:keys [uk-mtd-obligations]}]]
+   (assoc-in db [:mtd :obligations] (or uk-mtd-obligations []))))
+
+(re-frame/reg-event-fx
+ ::load-uk-mtd-submissions
+ (fn [{:keys [db]} _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :uk-mtd-submission}
+               [::uk-mtd-submissions-loaded]
+               [::mtd-error]]}))
+
+(re-frame/reg-event-db
+ ::uk-mtd-submissions-loaded
+ (fn [db [_ {:keys [uk-mtd-submissions]}]]
+   (assoc-in db [:mtd :submissions] (or uk-mtd-submissions []))))
+
+(re-frame/reg-event-db
+ ::mtd-error
+ (fn [db _] db))
+
+(re-frame/reg-event-db
+ ::mtd-save-error
+ (fn [db _]
+   (assoc-in db [:mtd :saving?] false)))
+
+;; HMRC connect/disconnect/submit themselves go through
+;; app.core-ui.events's dedicated hmrc-*+ functions (bypass the generic
+;; command dispatch — see that namespace's docstring), not through events
+;; here; this component only reloads the affected `:mtd` state afterwards.
+
+(re-frame/reg-event-fx
+ ::hmrc-connection-changed
+ (fn [_ _]
+   {:dispatch [::load-hmrc-connection]}))

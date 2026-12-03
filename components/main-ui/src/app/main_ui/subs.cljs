@@ -95,6 +95,11 @@
    (get-in db [:user :info :sections])))
 
 (re-frame/reg-sub
+ ::user-market
+ (fn [db _]
+   (get-in db [:user :info :market])))
+
+(re-frame/reg-sub
  ::admin-password-status
  (fn [db _]
    (get-in db [:admin :password-status])))

@@ -1,12 +1,13 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Users, CreditCard, MessageSquare, BarChart3 } from "lucide-react";
+import { Users, CreditCard, MessageSquare, BarChart3, ShieldCheck } from "lucide-react";
 
 const ITEMS = [
   { key: "tenants", Icon: Users, color: "bg-blue-50 text-blue-600" },
   { key: "payments", Icon: CreditCard, color: "bg-emerald-50 text-emerald-600" },
   { key: "comms", Icon: MessageSquare, color: "bg-purple-50 text-purple-600" },
   { key: "reports", Icon: BarChart3, color: "bg-amber-50 text-amber-600" },
+  { key: "compliance", Icon: ShieldCheck, color: "bg-rose-50 text-rose-600" },
 ];
 
 export default function WhatWeHandle() {
@@ -27,7 +28,7 @@ export default function WhatWeHandle() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 sm:gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-5 sm:gap-6">
           {ITEMS.map(({ key, Icon, color }) => (
             <div
               key={key}

@@ -1,0 +1,248 @@
+(ns app.worker.hmrc
+  "UK HMRC 'Making Tax Digital for Income Tax' integration — groundwork only,
+  targeting HMRC's SANDBOX environment. Unlike FinTS (app.worker.fints), which
+  deliberately never persists credentials, MTD needs persistent OAuth2 tokens
+  that survive across quarterly submission windows, so this module reads and
+  writes entities directly through the same `storage` map `controller/core.cljs`
+  uses (passed in by the route handler constructor, same convention as every
+  `handle-*!` function there).
+
+  IMPORTANT — before this can submit anything for real:
+  1. The exact HMRC endpoints/scopes below are the long-standing sandbox
+     pattern (test-api.service.hmrc.gov.uk / test-www.tax.service.gov.uk) but
+     MUST be re-verified against the live HMRC Developer Hub docs for the
+     specific Income Tax MTD API version in use before any real call.
+  2. HMRC requires calling their 'Test Fraud Prevention Headers' validation
+     API and passing it before Gov-Client-*/Gov-Vendor-* headers are trusted
+     on real submissions — not implemented here, only the header shape.
+  3. Going to PRODUCTION (not sandbox) additionally requires HMRC's own
+     software-recognition process for this application — a business process
+     outside this codebase, not something more code here can satisfy.
+  4. HMRC_CLIENT_ID / HMRC_CLIENT_SECRET / HMRC_REDIRECT_URI must be set via
+     `wrangler secret put` once a sandbox application is registered on the
+     Developer Hub."
+  (:require ["jsonwebtoken" :as jwt]
+            [app.worker.async :refer [js-await]]))
+
+;; ── Sandbox endpoints (verify against live docs before any real call) ──────
+
+(def ^:private oauth-authorize-base "https://test-www.tax.service.gov.uk/oauth/authorize")
+(def ^:private oauth-token-url      "https://test-api.service.hmrc.gov.uk/oauth/token")
+(def ^:private api-base             "https://test-api.service.hmrc.gov.uk")
+
+(def ^:private scopes "read:self-assessment write:self-assessment")
+
+;; ── OAuth2 state (CSRF-protects the redirect dance; carries org-id across
+;;    HMRC's redirect since the callback request has no Authorization header) ──
+
+(defn- sign-state [org-id secret]
+  (jwt/sign #js {:org-id org-id} secret #js {:expiresIn "10m"}))
+
+(defn- verify-state [state secret]
+  (try
+    (let [decoded (jwt/verify state secret)]
+      (aget decoded "org-id"))
+    (catch :default _ nil)))
+
+(defn authorize-url [env org-id]
+  (let [state (sign-state org-id (aget env "JWT_SECRET"))
+        qp    (js/URLSearchParams.
+               #js {"response_type" "code"
+                    "client_id"     (aget env "HMRC_CLIENT_ID")
+                    "scope"         scopes
+                    "redirect_uri"  (aget env "HMRC_REDIRECT_URI")
+                    "state"         state})]
+    (str oauth-authorize-base "?" (.toString qp))))
+
+;; ── Token exchange / refresh ─────────────────────────────────────────────
+
+(defn- token-request+ [env params]
+  (js-await [resp (js/fetch oauth-token-url
+                             #js {:method  "POST"
+                                  :headers #js {"Content-Type" "application/x-www-form-urlencoded"
+                                                "Accept"       "application/json"}
+                                  :body    (.toString (js/URLSearchParams. (clj->js params)))})
+             body (.json resp)]
+            (if (.-ok resp)
+              {:access-token  (aget body "access_token")
+               :refresh-token (aget body "refresh_token")
+               :expires-in    (aget body "expires_in")}
+              {:error (or (aget body "error_description") (aget body "error") "hmrc-token-error")})))
+
+(defn exchange-code+ [env code]
+  (token-request+ env {"grant_type"    "authorization_code"
+                        "code"          code
+                        "client_id"     (aget env "HMRC_CLIENT_ID")
+                        "client_secret" (aget env "HMRC_CLIENT_SECRET")
+                        "redirect_uri"  (aget env "HMRC_REDIRECT_URI")}))
+
+(defn refresh-token+ [env refresh-token]
+  (token-request+ env {"grant_type"    "refresh_token"
+                        "refresh_token" refresh-token
+                        "client_id"     (aget env "HMRC_CLIENT_ID")
+                        "client_secret" (aget env "HMRC_CLIENT_SECRET")}))
+
+;; ── Fraud Prevention Headers ─────────────────────────────────────────────
+;; HMRC mandates ~20 Gov-Client-*/Gov-Vendor-* headers per call (device,
+;; network path, software identity). Some only the BROWSER can know (timezone,
+;; screen size, user agent) and must be forwarded from the frontend as
+;; `client-data`; the rest are static to this deployment.
+
+(defn fraud-prevention-headers [env client-data]
+  (cond-> #js {"Gov-Vendor-Version"      "property-management-v=1.0.0"
+               "Gov-Vendor-Product-Name" "property-management-v"
+               "Gov-Client-Connection-Method" "WEB_APP_VIA_SERVER"}
+    (:device-id client-data)  (doto (aset "Gov-Client-Device-ID" (:device-id client-data)))
+    (:timezone client-data)   (doto (aset "Gov-Client-Timezone" (:timezone client-data)))
+    (:screen client-data)     (doto (aset "Gov-Client-Screens" (:screen client-data)))
+    (:user-agent client-data) (doto (aset "Gov-Client-User-IDs" (:user-agent client-data)))))
+
+;; ── API calls ────────────────────────────────────────────────────────────
+
+(defn- api-get+ [env access-token path accept-version]
+  (js-await [resp (js/fetch (str api-base path)
+                             #js {:method  "GET"
+                                  :headers #js {"Authorization" (str "Bearer " access-token)
+                                                "Accept"        (str "application/vnd.hmrc." accept-version "+json")}})
+             body (.json resp)]
+            (if (.-ok resp) {:ok true :body body} {:error (aget body "message")})))
+
+(defn- api-post+ [env access-token path accept-version payload client-data]
+  (js-await [resp (js/fetch (str api-base path)
+                             #js {:method  "POST"
+                                  :headers (doto (fraud-prevention-headers env client-data)
+                                             (aset "Authorization" (str "Bearer " access-token))
+                                             (aset "Content-Type" "application/json")
+                                             (aset "Accept" (str "application/vnd.hmrc." accept-version "+json")))
+                                  :body    (.stringify js/JSON (clj->js payload))})
+             body (.json resp)]
+            (if (.-ok resp)
+              {:ok true :correlation-id (.get (.-headers resp) "X-CorrelationId") :body body}
+              {:error (aget body "message")})))
+
+(defn get-business-details+ [env access-token]
+  (api-get+ env access-token "/individuals/business/details" "1.0"))
+
+(defn list-obligations+ [env access-token business-id from-date to-date]
+  (api-get+ env access-token
+            (str "/individuals/business/" business-id "/income-and-expenditure/obligations"
+                 "?from=" from-date "&to=" to-date)
+            "1.0"))
+
+(defn submit-quarterly-update+ [env access-token business-id tax-year period-payload client-data]
+  (api-post+ env access-token
+             (str "/individuals/business/property/" business-id "/period/" tax-year)
+             "1.0" period-payload client-data))
+
+(defn submit-final-declaration+ [env access-token business-id tax-year client-data]
+  (api-post+ env access-token
+             (str "/individuals/business/" business-id "/" tax-year "/declaration")
+             "1.0" {} client-data))
+
+;; ── Storage-touching orchestration (mirrors controller/core.cljs's
+;;    `handle-*!` shape, but lives here since it calls out to HMRC) ─────────
+
+(defn- find-connection+ [storage org-id]
+  (js-await [eids ((:find-by-attr storage) :uk-hmrc-connection/organization-id org-id)]
+            (if-let [eid (first eids)]
+              ((:pull storage) eid '*)
+              (js/Promise.resolve nil))))
+
+(defn handle-connect+ [storage env org-id]
+  (js/Promise.resolve {:authorize-url (authorize-url env org-id)}))
+
+(defn handle-callback+ [storage env code state]
+  (let [org-id (verify-state state (aget env "JWT_SECRET"))]
+    (if (nil? org-id)
+      (js/Promise.resolve {:error :invalid-state})
+      (js-await [{:keys [access-token refresh-token expires-in error]} (exchange-code+ env code)]
+                (if error
+                  {:error error}
+                  (js-await [existing (find-connection+ storage org-id)]
+                            (js-await [_ ((:transact! storage)
+                                          [(cond-> {:db/type                           "uk-hmrc-connection"
+                                                    :uk-hmrc-connection/organization-id org-id
+                                                    :uk-hmrc-connection/access-token    access-token
+                                                    :uk-hmrc-connection/refresh-token   refresh-token
+                                                    :uk-hmrc-connection/token-expiry    (+ (.now js/Date) (* 1000 expires-in))
+                                                    :uk-hmrc-connection/environment     "sandbox"
+                                                    :uk-hmrc-connection/connected-at    (.now js/Date)}
+                                             existing (assoc :db/id (:db/id existing)))] nil)]
+                                      {:ok true})))))))
+
+(defn handle-disconnect+ [storage org-id]
+  (js-await [existing (find-connection+ storage org-id)]
+            (if existing
+              (js-await [_ ((:excise! storage) (:db/id existing) nil)] {:ok true})
+              {:ok true})))
+
+(defn- ensure-fresh-token+ [storage env connection]
+  (let [expiring-soon? (< (:uk-hmrc-connection/token-expiry connection) (+ (.now js/Date) 60000))]
+    (if (not expiring-soon?)
+      (js/Promise.resolve (:uk-hmrc-connection/access-token connection))
+      (js-await [{:keys [access-token refresh-token expires-in error]}
+                 (refresh-token+ env (:uk-hmrc-connection/refresh-token connection))]
+                (if error
+                  (js/Promise.resolve nil)
+                  (js-await [_ ((:transact! storage)
+                                [{:db/id                             (:db/id connection)
+                                  :uk-hmrc-connection/access-token   access-token
+                                  :uk-hmrc-connection/refresh-token  refresh-token
+                                  :uk-hmrc-connection/token-expiry   (+ (.now js/Date) (* 1000 expires-in))}] nil)]
+                            access-token))))))
+
+(defn- record-submission+ [storage org-id type period-payload result]
+  ((:transact! storage)
+   [(cond-> {:db/type                        "uk-mtd-submission"
+             :uk-mtd-submission/organization-id org-id
+             :uk-mtd-submission/type             type
+             :uk-mtd-submission/payload-snapshot (pr-str period-payload)
+             :uk-mtd-submission/status           (if (:error result) "error" "submitted")
+             :uk-mtd-submission/submitted-at     (.now js/Date)}
+      (:correlation-id result) (assoc :uk-mtd-submission/hmrc-correlation-id (:correlation-id result))
+      (:error result)          (assoc :uk-mtd-submission/error-message (:error result)))]
+   nil))
+
+(defn handle-submit-quarterly+ [storage env org-id {:keys [business-id tax-year period-payload client-data]}]
+  (js-await [connection (find-connection+ storage org-id)]
+            (if (nil? connection)
+              (js/Promise.resolve {:error :not-connected})
+              (js-await [access-token (ensure-fresh-token+ storage env connection)]
+                        (if (nil? access-token)
+                          (js/Promise.resolve {:error :token-refresh-failed})
+                          (js-await [result (submit-quarterly-update+ env access-token business-id tax-year period-payload client-data)]
+                                    (js-await [_ (record-submission+ storage org-id "quarterly" period-payload result)]
+                                              result)))))))
+
+(defn handle-submit-final+ [storage env org-id {:keys [business-id tax-year client-data]}]
+  (js-await [connection (find-connection+ storage org-id)]
+            (if (nil? connection)
+              (js/Promise.resolve {:error :not-connected})
+              (js-await [access-token (ensure-fresh-token+ storage env connection)]
+                        (if (nil? access-token)
+                          (js/Promise.resolve {:error :token-refresh-failed})
+                          (js-await [result (submit-final-declaration+ env access-token business-id tax-year client-data)]
+                                    (js-await [_ (record-submission+ storage org-id "final-declaration" {} result)]
+                                              result)))))))
+
+(defn handle-refresh-obligations+ [storage env org-id {:keys [business-id from-date to-date]}]
+  (js-await [connection (find-connection+ storage org-id)]
+            (if (nil? connection)
+              (js/Promise.resolve {:error :not-connected})
+              (js-await [access-token (ensure-fresh-token+ storage env connection)]
+                        (if (nil? access-token)
+                          (js/Promise.resolve {:error :token-refresh-failed})
+                          (js-await [{:keys [ok body error]} (list-obligations+ env access-token business-id from-date to-date)]
+                                    (if error
+                                      {:error error}
+                                      (js-await [_ ((:transact! storage)
+                                                    (mapv (fn [o]
+                                                            {:db/type                        "uk-mtd-obligation"
+                                                             :uk-mtd-obligation/organization-id org-id
+                                                             :uk-mtd-obligation/period-start     (aget o "start")
+                                                             :uk-mtd-obligation/period-end       (aget o "end")
+                                                             :uk-mtd-obligation/due-date         (aget o "due")
+                                                             :uk-mtd-obligation/status           (aget o "status")
+                                                             :uk-mtd-obligation/cached-at        (.now js/Date)})
+                                                          (array-seq (aget body "obligations"))) nil)]
+                                                {:ok true}))))))))

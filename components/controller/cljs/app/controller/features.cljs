@@ -19,12 +19,31 @@
    {:key "section-finances"    :name "Einnahmen & Ausgaben" :category "section" :description "Sonstige Einnahmen & Ausgaben"}
    {:key "section-accounting"  :name "Buchhaltung"          :category "section" :description "Buchhaltung"}
    {:key "section-inbox"       :name "Postfach"             :category "section" :description "E-Mail-Posteingang"}
+   {:key "section-mtd"         :name "Making Tax Digital"   :category "section" :description "UK Making Tax Digital for Income Tax (HMRC)"}
    {:key "landing-page"        :name "Landing-Page"         :category "module"  :description "Öffentliche Landing-Page. Deaktiviert: Besucher sehen zuerst den Login."}
    {:key "team-management"     :name "Teamverwaltung"       :category "module"  :description "Teammitglieder einladen und verwalten"}
    {:key "trial-system"        :name "Testphase"            :category "module"  :description "Kostenlose Testphase (Pausieren/Fortsetzen)"}
    {:key "survey"              :name "Umfrage"              :category "module"  :description "Landing-Page-Umfrage"}
    {:key "data-export-import"  :name "Datenexport/-import"  :category "module"  :description "EDN-Export und -Import"}
    {:key "impersonation"       :name "Nutzer-Ansicht"       :category "module"  :description "Als Nutzer anmelden (View as)"}])
+
+(def feature->markets
+  "Feature keys restricted to specific markets — an org's `:organization/market`
+  (\"DE\" or \"UK\", chosen at signup). A key absent from this map is available
+  to every market. Germany-only: Nebenkosten/SEPA billing, Anlage V tax,
+  SKR04/GoBD accounting. UK-only: Making Tax Digital."
+  {"section-abrechnung" #{"DE"}
+   "section-tax"        #{"DE"}
+   "section-accounting" #{"DE"}
+   "section-mtd"        #{"UK"}})
+
+(defn market-allowed?
+  "True when `feature-key` has no market restriction, or `market` is in its
+  allowed set. A nil market (no org yet, e.g. unauthenticated) is never
+  restricted — market-gating only applies once an org exists."
+  [feature-key market]
+  (let [markets (get feature->markets feature-key)]
+    (or (nil? markets) (nil? market) (contains? markets market))))
 
 (defn feature-effective?
   "A feature is on for an org iff the global master switch is on AND the per-org
@@ -43,12 +62,16 @@
 
 (defn resolve-enabled
   "Given the feature entities and the org's override entities, return the vector
-  of feature keys that are effectively enabled for that org."
-  [features overrides]
-  (let [ov (overrides-by-key overrides)]
-    (->> features
-         (filter (fn [f] (feature-effective? f (get ov (:feature/key f)))))
-         (mapv :feature/key))))
+  of feature keys that are effectively enabled for that org. With `market`,
+  also drops any feature key restricted to a different market (see
+  `feature->markets`)."
+  ([features overrides] (resolve-enabled features overrides nil))
+  ([features overrides market]
+   (let [ov (overrides-by-key overrides)]
+     (->> features
+          (filter (fn [f] (and (feature-effective? f (get ov (:feature/key f)))
+                                (market-allowed? (:feature/key f) market))))
+          (mapv :feature/key)))))
 
 (def command->feature
   "Mutation commands gated by an org-level feature. Reads stay open (the UI hides
@@ -110,6 +133,13 @@
    :delete-tax-income              "section-finances"
    :create-tax-expense             "section-finances"
    :delete-tax-expense             "section-finances"
+   ;; section-mtd (UK Making Tax Digital — see feature->markets below)
+   :create-uk-rental-income        "section-mtd"
+   :update-uk-rental-income        "section-mtd"
+   :delete-uk-rental-income        "section-mtd"
+   :create-uk-rental-expense       "section-mtd"
+   :update-uk-rental-expense       "section-mtd"
+   :delete-uk-rental-expense       "section-mtd"
    ;; section-accounting
    :create-journal-entry           "section-accounting"
    :storno-journal-entry           "section-accounting"

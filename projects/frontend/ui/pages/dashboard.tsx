@@ -79,6 +79,7 @@ function SidebarContent({
     { id: "inbox",       label: t("inbox"),       icon: Mail },
     { id: "analytics",   label: t("analytics"),   icon: BarChart2 },
     { id: "tax",         label: t("tax"),         icon: Calculator },
+    { id: "mtd",         label: t("mtd"),         icon: Calculator },
     { id: "finances",    label: t("finances"),    icon: Wallet },
     { id: "accounting",  label: t("accounting"),  icon: BookOpen },
     ...(userRole === "admin" ? [{ id: "team", label: t("team"), icon: UserCog }] : []),
@@ -346,6 +347,7 @@ export default function Dashboard(props) {
     documents:  t("documents"),
     analytics:  t("analytics"),
     tax:        t("tax"),
+    mtd:        t("mtd"),
     finances:   t("finances"),
     accounting: t("accounting"),
     team:       t("team"),
@@ -677,6 +679,7 @@ export default function Dashboard(props) {
               <PropertyList
                 properties={props.properties}
                 apartments={props.apartments}
+                market={props.userMarket}
                 isSaving={props.isSaving}
                 isReadOnly={props.isReadOnly}
                 saveError={props.propSaveError}
@@ -756,6 +759,7 @@ export default function Dashboard(props) {
             />
           )}
           {activeTab === "tax" && props.taxView}
+          {activeTab === "mtd" && props.mtdView}
           {activeTab === "finances" && (
             <OtherFinancesView
               properties={props.properties}

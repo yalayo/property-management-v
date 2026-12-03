@@ -13,6 +13,16 @@
    ["/fints/select-account" {:post {:handler (handler/fints-select-account core storage controller) :auth-required? true}}]
    ["/inbox"                {:get  {:handler (handler/inbox-list           core storage controller) :auth-required? true}}]
    ["/inbox/:id"            {:get  {:handler (handler/inbox-get            core storage controller) :auth-required? true}}]
+   ["/hmrc/connect"              {:post {:handler (handler/hmrc-connect             core storage controller) :auth-required? true}}]
+   ;; No :auth-required? — HMRC redirects the user's own browser here directly
+   ;; after they approve access, so there's no Authorization header to check;
+   ;; the signed `state` query param carries the org-id instead (see
+   ;; app.worker.hmrc/sign-state / verify-state).
+   ["/hmrc/callback"             {:get  {:handler (handler/hmrc-callback            core storage controller)}}]
+   ["/hmrc/disconnect"           {:post {:handler (handler/hmrc-disconnect          core storage controller) :auth-required? true}}]
+   ["/hmrc/submit-quarterly"     {:post {:handler (handler/hmrc-submit-quarterly    core storage controller) :auth-required? true}}]
+   ["/hmrc/submit-final"         {:post {:handler (handler/hmrc-submit-final        core storage controller) :auth-required? true}}]
+   ["/hmrc/obligations/refresh"  {:post {:handler (handler/hmrc-refresh-obligations core storage controller) :auth-required? true}}]
    ["/admin/leads/:id/inbox"           {:get {:handler (handler/admin-lead-inbox-list core storage controller) :auth-required? true}}]
    ["/admin/leads/:id/inbox/:email-id" {:get {:handler (handler/admin-lead-inbox-get  core storage controller) :auth-required? true}}]
    ;; No :auth-required? — a plain browser download link can't set an

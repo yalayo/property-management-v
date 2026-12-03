@@ -231,6 +231,109 @@
   [data]
   (request+ ::fints-select-account {:session-id (aget data "sessionId") :iban (aget data "iban")}))
 
+;; ── UK HMRC Making Tax Digital (sandbox groundwork) ─────────────────────────
+;; /hmrc/connect returns an authorize-url the caller should navigate the
+;; browser to; HMRC later redirects back to /hmrc/callback directly (no XHR
+;; involved in that half), which is why there's no "hmrc-callback" event here.
+
+(re-frame/reg-event-fx ::hmrc-connect
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/hmrc/connect")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         30000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::hmrc-disconnect
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/hmrc/disconnect")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         30000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::hmrc-submit-quarterly
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/hmrc/submit-quarterly")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         60000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::hmrc-submit-final
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/hmrc/submit-final")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         60000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(re-frame/reg-event-fx ::hmrc-refresh-obligations
+  (fn [{:keys [db]} [_ data on-success on-failure]]
+    (let [token (get-in db [:user :token] "")]
+      {:http-xhrio {:method          :post
+                    :uri             (str (api-url) "/api/hmrc/obligations/refresh")
+                    :params          data
+                    :headers         {"Authorization" (str "Bearer " token)}
+                    :format          (ajax-edn/edn-request-format)
+                    :response-format (ajax-edn/edn-response-format)
+                    :timeout         30000
+                    :on-success      on-success
+                    :on-failure      [::api-failure on-failure]}})))
+
+(defn hmrc-connect+
+  []
+  (request+ ::hmrc-connect {}))
+
+(defn hmrc-disconnect+
+  []
+  (request+ ::hmrc-disconnect {}))
+
+(defn hmrc-submit-quarterly+
+  "data: JS object {businessId, taxYear, periodPayload, clientData}."
+  [data]
+  (request+ ::hmrc-submit-quarterly
+            {:business-id    (aget data "businessId")
+             :tax-year       (aget data "taxYear")
+             :period-payload (aget data "periodPayload")
+             :client-data    (aget data "clientData")}))
+
+(defn hmrc-submit-final+
+  "data: JS object {businessId, taxYear, clientData}."
+  [data]
+  (request+ ::hmrc-submit-final
+            {:business-id (aget data "businessId")
+             :tax-year    (aget data "taxYear")
+             :client-data (aget data "clientData")}))
+
+(defn hmrc-refresh-obligations+
+  "data: JS object {businessId, fromDate, toDate}."
+  [data]
+  (request+ ::hmrc-refresh-obligations
+            {:business-id (aget data "businessId")
+             :from-date   (aget data "fromDate")
+             :to-date     (aget data "toDate")}))
+
 (re-frame/reg-event-fx ::query
   (fn [{:keys [db]} [_ params on-success on-failure]]
     (let [token (get-in db [:user :token] "")]

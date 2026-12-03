@@ -146,6 +146,7 @@
         tax-loans            @(re-frame/subscribe [::tax-subs/loans])
         user-role            @(re-frame/subscribe [::subs/user-role])
         user-sections        @(re-frame/subscribe [::subs/user-sections])
+        user-market          @(re-frame/subscribe [::subs/user-market])
         org-users            @(re-frame/subscribe [::subs/org-users])
         org-users-loading?   @(re-frame/subscribe [::subs/org-users-loading?])
         org-users-saving?    @(re-frame/subscribe [::subs/org-users-saving?])
@@ -249,6 +250,12 @@
                                  (re-frame/dispatch [::cost-events/load-nk-outstandings])
                                  (re-frame/dispatch [::tax-events/load-tax-incomes])
                                  (re-frame/dispatch [::tax-events/load-tax-expenses])
+                                 (when (= "UK" user-market)
+                                   (re-frame/dispatch [::tax-events/load-uk-rental-incomes])
+                                   (re-frame/dispatch [::tax-events/load-uk-rental-expenses])
+                                   (re-frame/dispatch [::tax-events/load-hmrc-connection])
+                                   (re-frame/dispatch [::tax-events/load-uk-obligations])
+                                   (re-frame/dispatch [::tax-events/load-uk-mtd-submissions]))
                                  (re-frame/dispatch [::accounting-events/load-journal-entries])
                                  (re-frame/dispatch [::accounting-events/load-accounting-onboarding])
                                  (re-frame/dispatch [::events/load-org-features])
@@ -500,6 +507,49 @@
                                                :all-rent-payments all-rent-payments
                                                :all-costs        all-costs
                                                :is-read-only?    (not can-create?)}])
+           :mtdView            (r/as-element [tax-ui/mtd-component
+                                              {:properties                  properties
+                                               :is-read-only?               (not can-create?)
+                                               :on-add-uk-rental-income     (fn [data]
+                                                                              (let [d (js->clj data :keywordize-keys true)]
+                                                                                (re-frame/dispatch
+                                                                                 [::tax-events/create-uk-rental-income
+                                                                                  {:property-id (:propertyId d)
+                                                                                   :tax-year    (:taxYear d)
+                                                                                   :category    (:category d)
+                                                                                   :amount      (:amount d)}])))
+                                               :on-delete-uk-rental-income  (fn [id] (re-frame/dispatch [::tax-events/delete-uk-rental-income id]))
+                                               :on-add-uk-rental-expense    (fn [data]
+                                                                              (let [d (js->clj data :keywordize-keys true)]
+                                                                                (re-frame/dispatch
+                                                                                 [::tax-events/create-uk-rental-expense
+                                                                                  {:property-id (:propertyId d)
+                                                                                   :tax-year    (:taxYear d)
+                                                                                   :category    (:category d)
+                                                                                   :amount      (:amount d)}])))
+                                               :on-delete-uk-rental-expense (fn [id] (re-frame/dispatch [::tax-events/delete-uk-rental-expense id]))
+                                               :on-connect-hmrc
+                                                 (fn []
+                                                   (-> (core-events/hmrc-connect+)
+                                                       (.then (fn [result]
+                                                                (when-let [url (aget result "authorize-url")]
+                                                                  (set! (.-href js/window.location) url))))))
+                                               :on-disconnect-hmrc
+                                                 (fn []
+                                                   (-> (core-events/hmrc-disconnect+)
+                                                       (.then (fn [_] (re-frame/dispatch [::tax-events/hmrc-connection-changed])))))
+                                               :on-submit-mtd-quarterly
+                                                 (fn [data]
+                                                   (-> (core-events/hmrc-submit-quarterly+ data)
+                                                       (.then (fn [_] (re-frame/dispatch [::tax-events/load-uk-mtd-submissions])))))
+                                               :on-submit-mtd-final
+                                                 (fn [data]
+                                                   (-> (core-events/hmrc-submit-final+ data)
+                                                       (.then (fn [_] (re-frame/dispatch [::tax-events/load-uk-mtd-submissions])))))
+                                               :on-refresh-mtd-obligations
+                                                 (fn [data]
+                                                   (-> (core-events/hmrc-refresh-obligations+ data)
+                                                       (.then (fn [_] (re-frame/dispatch [::tax-events/load-uk-obligations])))))}])
            :expensesView       (r/as-element [expense-types-comp
                                               {:expenseTypes (clj->js expense-types)
                                                :isReadOnly   (not can-create?)
@@ -809,6 +859,7 @@
            :taxConfigs         (clj->js tax-configs)
            :taxLoans           (clj->js tax-loans)
            :userRole            user-role
+           :userMarket          (or user-market "DE")
            :userSections        user-sections
            :orgFeatures         (clj->js org-features)
            :teamView            (when (= "admin" user-role)

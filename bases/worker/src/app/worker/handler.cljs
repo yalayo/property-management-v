@@ -4,6 +4,7 @@
    [app.worker.auth :as auth]
    [app.worker.cf :as cf]
    [app.worker.fints :as fints]
+   [app.worker.hmrc :as hmrc]
    [app.worker.email :as email]))
 
 (defn command
@@ -47,6 +48,11 @@
    :nk-outstanding        :get-all-nk-outstandings
    :tax-income            :get-all-tax-incomes
    :tax-expense           :get-all-tax-expenses
+   :uk-rental-income      :get-all-uk-rental-incomes
+   :uk-rental-expense     :get-all-uk-rental-expenses
+   :hmrc-connection       :get-hmrc-connection
+   :uk-mtd-obligation     :get-uk-obligations
+   :uk-mtd-submission     :get-uk-mtd-submissions
    :journal-entry         :get-all-journal-entries
    :mandatory-expense-config :get-all-mandatory-expense-configs
    :audit-log             :get-audit-log})
@@ -138,6 +144,66 @@
   (fn [{:keys [request env]}]
     (js-await [body   (cf/request->edn request)
                result (fints/handle-select-account env body)]
+              (if (:error result)
+                (cf/response-edn result {:status 400})
+                (cf/response-edn result {:status 200})))))
+
+;; ── UK HMRC Making Tax Digital (sandbox groundwork) ──────────────────────────
+;; Bypasses the generic `controller` command dispatch for the same reason as
+;; FinTS above: this needs direct js/fetch calls to HMRC with env secrets, and
+;; components must never depend on bases (see app.worker.hmrc's docstring).
+;; Unlike FinTS, tokens here ARE persisted (OAuth2 refresh tokens must survive
+;; across quarterly submission windows) — written straight to `storage`.
+
+(defn hmrc-connect
+  [_core storage _controller]
+  (fn [{:keys [env user]}]
+    (js-await [result (hmrc/handle-connect+ storage env (:org-id user))]
+              (cf/response-edn result {:status 200}))))
+
+(defn hmrc-callback
+  "HMRC redirects the user's browser here directly (not an XHR call) after
+  they approve access, so this is a plain GET with no Authorization header —
+  the signed `state` param (see app.worker.hmrc/sign-state) carries the org-id
+  instead. Redirects the browser back into the app either way."
+  [_core storage _controller]
+  (fn [{:keys [route env]}]
+    (let [{:keys [code state]} (:query-params route)
+          app-url              (or (aget env "APP_URL") "/")]
+      (js-await [result (hmrc/handle-callback+ storage env code state)]
+                (js/Response.redirect
+                 (str app-url (if (:error result) "?hmrc=error" "?hmrc=connected"))
+                 302)))))
+
+(defn hmrc-disconnect
+  [_core storage _controller]
+  (fn [{:keys [env user]}]
+    (js-await [result (hmrc/handle-disconnect+ storage (:org-id user))]
+              (cf/response-edn result {:status 200}))))
+
+(defn hmrc-submit-quarterly
+  [_core storage _controller]
+  (fn [{:keys [request env user]}]
+    (js-await [body   (cf/request->edn request)
+               result (hmrc/handle-submit-quarterly+ storage env (:org-id user) body)]
+              (if (:error result)
+                (cf/response-edn result {:status 400})
+                (cf/response-edn result {:status 200})))))
+
+(defn hmrc-submit-final
+  [_core storage _controller]
+  (fn [{:keys [request env user]}]
+    (js-await [body   (cf/request->edn request)
+               result (hmrc/handle-submit-final+ storage env (:org-id user) body)]
+              (if (:error result)
+                (cf/response-edn result {:status 400})
+                (cf/response-edn result {:status 200})))))
+
+(defn hmrc-refresh-obligations
+  [_core storage _controller]
+  (fn [{:keys [request env user]}]
+    (js-await [body   (cf/request->edn request)
+               result (hmrc/handle-refresh-obligations+ storage env (:org-id user) body)]
               (if (:error result)
                 (cf/response-edn result {:status 400})
                 (cf/response-edn result {:status 200})))))

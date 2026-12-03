@@ -58,7 +58,11 @@ type Props = {
   onSelectProperty?: (property: any) => void;
   onGoBack?: () => void;
   navContext?: { propertyId?: string; nonce?: number } | null;
+  /** The org's market ("DE"/"UK"), gates which postal-code format is validated. */
+  market?: "DE" | "UK";
 };
+
+const UK_POSTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i;
 
 function SectionHeading({ label }: { label: string }) {
   return (
@@ -232,7 +236,7 @@ const emptyDefaults: PropertyFormValues = {
 function parseNum(val?: string) { return val ? parseFloat(val) : undefined; }
 function parseInt10(val?: string) { return val ? parseInt(val, 10) : undefined; }
 
-export default function PropertyList({ properties = [], apartments = [], isSaving = false, isReadOnly = false, saveError, justSaved, onAddProperty, onEditProperty, onDeleteProperty, onViewApartments, onSelectProperty, onGoBack, navContext }: Props) {
+export default function PropertyList({ properties = [], apartments = [], isSaving = false, isReadOnly = false, saveError, justSaved, onAddProperty, onEditProperty, onDeleteProperty, onViewApartments, onSelectProperty, onGoBack, navContext, market = "DE" }: Props) {
   const { t } = useTranslation("properties");
   const { t: tCommon } = useTranslation("common");
   const { toast } = useToast();
@@ -289,7 +293,9 @@ export default function PropertyList({ properties = [], apartments = [], isSavin
     name: z.string().min(1, t("validation.nameRequired")),
     address: z.string().min(1, t("validation.addressRequired")),
     city: z.string().min(1, t("validation.cityRequired")),
-    postalCode: z.string().min(5, t("validation.postalCodeRequired")),
+    postalCode: market === "UK"
+      ? z.string().regex(UK_POSTCODE_RE, t("validation.postalCodeInvalidUk", { defaultValue: "Enter a valid UK postcode" }))
+      : z.string().min(5, t("validation.postalCodeRequired")),
     units: z.string().transform(val => parseInt(val, 10)).refine(val => !isNaN(val) && val > 0, t("validation.unitsInvalid")),
     acquisitionDate: z.string().optional(),
     purchasePrice: z.string().optional().transform(parseNum),

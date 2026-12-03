@@ -8,6 +8,7 @@ import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "../components/ui/form";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Redirect } from "wouter";
 import { Loader2, Home } from "lucide-react";
 
@@ -15,6 +16,7 @@ type RegisterFormValues = {
   email: string;
   name?: string;
   password: string;
+  country: "DE" | "UK";
 };
 
 export default function Register(props) {
@@ -25,11 +27,21 @@ export default function Register(props) {
     email: z.string().email({ message: t("register.validation.emailInvalid") }),
     name: z.string().optional(),
     password: z.string().min(6, { message: t("register.validation.passwordMin") }),
+    country: z.enum(["DE", "UK"]),
   });
 
   if (props.user) {
     return <Redirect to="/dashboard" />;
   }
+
+  const pendingCountry = (() => {
+    try {
+      const v = window.localStorage.getItem("pm-pending-country");
+      return v === "UK" ? "UK" : "DE";
+    } catch {
+      return "DE";
+    }
+  })();
 
   const form = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
@@ -37,6 +49,7 @@ export default function Register(props) {
       email: "",
       name: "",
       password: "",
+      country: pendingCountry,
     },
   });
 
@@ -122,6 +135,27 @@ export default function Register(props) {
                         <FormControl>
                           <Input placeholder="John Doe" {...field} />
                         </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="country"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t("register.country")}</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="DE">{t("register.countryDe")}</SelectItem>
+                            <SelectItem value="UK">{t("register.countryUk")}</SelectItem>
+                          </SelectContent>
+                        </Select>
                         <FormMessage />
                       </FormItem>
                     )}

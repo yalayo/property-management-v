@@ -150,7 +150,12 @@
                            {org-eids :entity-ids}     (transact
                                                         [{:db/type                 "organization"
                                                           :organization/name       (get-in result [:user-data :name])
-                                                          :organization/mailbox-id (generate-mailbox-id)}] nil)
+                                                          :organization/mailbox-id (generate-mailbox-id)
+                                                          ;; "DE" or "UK" — chosen at signup, gates which
+                                                          ;; market-specific features this org sees (see
+                                                          ;; components/controller/cljs/app/controller/features.cljs).
+                                                          ;; Defaults to "DE" for callers that don't send it.
+                                                          :organization/market     (if (= "UK" (:country data)) "UK" "DE")}] nil)
                            _                          (transact
                                                        [{:db/type                    "membership"
                                                          :membership/account-id      (first account-eids)
@@ -194,10 +199,12 @@
                                                         email       (get-in result [:user :email])
                                                         super-email (aget env "SUPER_ADMIN_EMAIL")
                                                         superadmin? (and (some? super-email) (= email super-email))
+                                                        market      (or (:organization/market final-org) "DE")
                                                         claims      (cond-> #js {:email   email
                                                                                   :user-id (get-in result [:user :id])
                                                                                   :org-id  org-id
                                                                                   :role    role
+                                                                                  :market  market
                                                                                   :exp     (+ (js/Math.floor (/ (.now js/Date) 1000)) 86400)}
                                                                        sections    (doto (aset "sections" sections))
                                                                        superadmin? (doto (aset "superadmin" true))
@@ -212,7 +219,8 @@
                                                                            :org-id   org-id
                                                                            :role     role
                                                                            :sections sections
-                                                                           :plan     plan)
+                                                                           :plan     plan
+                                                                           :market   market)
                                                               superadmin? (assoc :superadmin true)
                                                               trial       (assoc :trial trial))}))))))
                 result))))
@@ -1264,6 +1272,143 @@
                               {:ok true})))))))
 
 ;; ---------------------------------------------------------------------------
+;; UK Making Tax Digital for Income Tax — rental income/expense CRUD, and
+;; read-only status for the HMRC connection/obligations/submissions entities
+;; actually written by bases/worker/src/app/worker/hmrc.cljs (which, unlike
+;; this component, is allowed to call out to HMRC and hold the env secrets —
+;; components must never depend on bases, so none of that lives here).
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-all-uk-rental-incomes! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids    ((:find-by-attr storage) :uk-rental-income/organization-id org-id)
+                 incomes (pull-many+ storage eids '[*])]
+                {:uk-rental-incomes incomes}))))
+
+(defn- handle-create-uk-rental-income! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id tax-year period-start period-end category amount notes]} data]
+        (js-await [{:keys [tx-id entity-ids]}
+                   ((:transact! storage)
+                    [(cond-> {:db/type                          "uk-rental-income"
+                              :uk-rental-income/organization-id org-id
+                              :uk-rental-income/property-id     property-id
+                              :uk-rental-income/tax-year        tax-year
+                              :uk-rental-income/period-start    period-start
+                              :uk-rental-income/period-end      period-end
+                              :uk-rental-income/category        category
+                              :uk-rental-income/amount          amount}
+                       (seq notes) (assoc :uk-rental-income/notes notes))] nil)]
+                  {:tx-id tx-id :income-id (first entity-ids)})))))
+
+(defn- handle-update-uk-rental-income! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [id category amount notes period-start period-end]} data]
+        (js-await [entity ((:pull storage) id '*)]
+                  (if (not= (:uk-rental-income/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id]}
+                               ((:transact! storage)
+                                [(cond-> {:db/id id}
+                                   (some? category)     (assoc :uk-rental-income/category category)
+                                   (some? amount)        (assoc :uk-rental-income/amount amount)
+                                   (some? notes)         (assoc :uk-rental-income/notes notes)
+                                   (some? period-start)  (assoc :uk-rental-income/period-start period-start)
+                                   (some? period-end)    (assoc :uk-rental-income/period-end period-end))] nil)]
+                              {:tx-id tx-id})))))))
+
+(defn- handle-delete-uk-rental-income! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:uk-rental-income/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-get-all-uk-rental-expenses! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids     ((:find-by-attr storage) :uk-rental-expense/organization-id org-id)
+                 expenses (pull-many+ storage eids '[*])]
+                {:uk-rental-expenses expenses}))))
+
+(defn- handle-create-uk-rental-expense! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id tax-year period-start period-end category amount notes]} data]
+        (js-await [{:keys [tx-id entity-ids]}
+                   ((:transact! storage)
+                    [(cond-> {:db/type                           "uk-rental-expense"
+                              :uk-rental-expense/organization-id org-id
+                              :uk-rental-expense/property-id     property-id
+                              :uk-rental-expense/tax-year        tax-year
+                              :uk-rental-expense/period-start    period-start
+                              :uk-rental-expense/period-end      period-end
+                              :uk-rental-expense/category        category
+                              :uk-rental-expense/amount          amount}
+                       (seq notes) (assoc :uk-rental-expense/notes notes))] nil)]
+                  {:tx-id tx-id :expense-id (first entity-ids)})))))
+
+(defn- handle-update-uk-rental-expense! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [id category amount notes period-start period-end]} data]
+        (js-await [entity ((:pull storage) id '*)]
+                  (if (not= (:uk-rental-expense/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id]}
+                               ((:transact! storage)
+                                [(cond-> {:db/id id}
+                                   (some? category)     (assoc :uk-rental-expense/category category)
+                                   (some? amount)        (assoc :uk-rental-expense/amount amount)
+                                   (some? notes)         (assoc :uk-rental-expense/notes notes)
+                                   (some? period-start)  (assoc :uk-rental-expense/period-start period-start)
+                                   (some? period-end)    (assoc :uk-rental-expense/period-end period-end))] nil)]
+                              {:tx-id tx-id})))))))
+
+(defn- handle-delete-uk-rental-expense! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:uk-rental-expense/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-get-hmrc-connection! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids ((:find-by-attr storage) :uk-hmrc-connection/organization-id org-id)]
+                (if-let [eid (first eids)]
+                  (js-await [conn ((:pull storage) eid '*)]
+                            ;; Status only — access/refresh tokens never leave the backend.
+                            {:connected         true
+                             :environment       (:uk-hmrc-connection/environment conn)
+                             :hmrc-business-id  (:uk-hmrc-connection/hmrc-business-id conn)
+                             :connected-at      (:uk-hmrc-connection/connected-at conn)})
+                  {:connected false})))))
+
+(defn- handle-get-uk-obligations! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids        ((:find-by-attr storage) :uk-mtd-obligation/organization-id org-id)
+                 obligations (pull-many+ storage eids '[*])]
+                {:uk-mtd-obligations obligations}))))
+
+(defn- handle-get-uk-mtd-submissions! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids        ((:find-by-attr storage) :uk-mtd-submission/organization-id org-id)
+                 submissions (pull-many+ storage eids '[*])]
+                {:uk-mtd-submissions submissions}))))
+
+;; ---------------------------------------------------------------------------
 ;; Tenant-Miete handlers
 ;; ---------------------------------------------------------------------------
 
@@ -2218,7 +2363,7 @@
       (js-await [_   (ensure-features-seeded! storage)
                  fs  (all-features storage)
                  ovs (org-feature-overrides storage org-id)]
-                {:features (features/resolve-enabled fs ovs)}))))
+                {:features (features/resolve-enabled fs ovs (:market user))}))))
 
 (defn- handle-get-public-features!
   "Public, unauthenticated: features effective for visitors (used pre-login,
@@ -2400,6 +2545,17 @@
     :get-all-tax-expenses            (handle-get-all-tax-expenses! storage user)
     :create-tax-expense              (handle-create-tax-expense! storage data user)
     :delete-tax-expense              (handle-delete-tax-expense! storage data user)
+    :get-all-uk-rental-incomes       (handle-get-all-uk-rental-incomes! storage user)
+    :create-uk-rental-income         (handle-create-uk-rental-income! storage data user)
+    :update-uk-rental-income         (handle-update-uk-rental-income! storage data user)
+    :delete-uk-rental-income         (handle-delete-uk-rental-income! storage data user)
+    :get-all-uk-rental-expenses      (handle-get-all-uk-rental-expenses! storage user)
+    :create-uk-rental-expense        (handle-create-uk-rental-expense! storage data user)
+    :update-uk-rental-expense        (handle-update-uk-rental-expense! storage data user)
+    :delete-uk-rental-expense        (handle-delete-uk-rental-expense! storage data user)
+    :get-hmrc-connection             (handle-get-hmrc-connection! storage user)
+    :get-uk-obligations              (handle-get-uk-obligations! storage user)
+    :get-uk-mtd-submissions          (handle-get-uk-mtd-submissions! storage user)
     :get-all-journal-entries         (handle-get-all-journal-entries! storage user)
     :create-journal-entry            (handle-create-journal-entry! storage data user)
     :storno-journal-entry            (handle-storno-journal-entry! storage data user)
@@ -2483,24 +2639,28 @@
                   (or (some? plan) (= "active" (:status trial))))))))
 
 (defn- org-feature-blocked?
-  "Promise<boolean> — true only when the feature entity exists and resolves to
-  off for this org (master switch off, or override/default off). Missing catalog
-  data ⇒ not blocked, so an unseeded DB can never lock users out."
-  [storage org-id feature-key]
-  (js-await [feature-eids ((:find-by-attr storage) :feature/key feature-key)]
-            (if-let [feid (first feature-eids)]
-              (js-await [feature ((:pull storage) feid '[*])
-                         ov-eids ((:q storage) {:where [['?e :feature-override/organization-id org-id]
-                                                        ['?e :feature-override/feature-key      feature-key]]})]
-                        (if-let [oeid (first ov-eids)]
-                          (js-await [override ((:pull storage) oeid '[*])]
-                                    (features/feature-blocked? feature override))
-                          (features/feature-blocked? feature nil)))
-              false)))
+  "Promise<boolean> — true when the feature is restricted to a different market
+  than this org's, or the feature entity exists and resolves to off for this
+  org (master switch off, or override/default off). Missing catalog data ⇒ not
+  blocked, so an unseeded DB can never lock users out."
+  [storage org-id feature-key market]
+  (if (not (features/market-allowed? feature-key market))
+    (js/Promise.resolve true)
+    (js-await [feature-eids ((:find-by-attr storage) :feature/key feature-key)]
+              (if-let [feid (first feature-eids)]
+                (js-await [feature ((:pull storage) feid '[*])
+                           ov-eids ((:q storage) {:where [['?e :feature-override/organization-id org-id]
+                                                          ['?e :feature-override/feature-key      feature-key]]})]
+                          (if-let [oeid (first ov-eids)]
+                            (js-await [override ((:pull storage) oeid '[*])]
+                                      (features/feature-blocked? feature override))
+                            (features/feature-blocked? feature nil)))
+                false))))
 
 (defn- feature-gate
-  "Runs f unless the command's mapped feature is disabled for the user's org.
-  Super admins and impersonation sessions bypass the gate."
+  "Runs f unless the command's mapped feature is disabled for the user's org,
+  or restricted to a market other than the user's org's. Super admins and
+  impersonation sessions bypass the gate."
   [storage command user f]
   (let [feature-key (features/command->feature command)]
     (if (or (nil? feature-key)
@@ -2508,7 +2668,7 @@
             (:impersonated-by user)
             (nil? (:org-id user)))
       (f)
-      (js-await [blocked? (org-feature-blocked? storage (:org-id user) feature-key)]
+      (js-await [blocked? (org-feature-blocked? storage (:org-id user) feature-key (:market user))]
                 (if blocked?
                   {:error :feature-disabled :feature feature-key}
                   (f))))))

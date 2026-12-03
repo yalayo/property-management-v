@@ -18,6 +18,7 @@ export default function ServiceOptions({ onSelectPlan, onSignUp, trackCTA }: Ser
     t("serviceOptions.doneForYou.feature2"),
     t("serviceOptions.doneForYou.feature3"),
     t("serviceOptions.doneForYou.feature4"),
+    t("serviceOptions.doneForYou.feature5"),
   ];
 
   const handleDoneForYou = () => {
