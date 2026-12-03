@@ -744,51 +744,28 @@ export default function ApartmentBillingPanel({
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
-              
+            {/* Settlement tracking — always available so a payment can be recorded for any year */}
+            {(() => {
+              const tenantId = String(selectedInfo.tenant.id ?? "");
+              const aptId    = String(apartment?.id ?? "");
+              const rowKey   = `${tenantId}-${year}`;
+              const tenantSettlements = nebenkostenSettlements.filter(
+                (s: any) => String(s["apartment-id"]) === aptId && String(s["tenant-id"]) === tenantId && Number(s.year) === year
+              );
+              const totalSettled = tenantSettlements.reduce((sum: number, s: any) => sum + Number(s.amount ?? 0), 0);
+              const remaining    = selectedInfo.net > 0 ? Math.max(0, selectedInfo.net - totalSettled) : 0;
+              const defaultAmount = remaining > 0 ? remaining : (selectedInfo.net > 0 ? selectedInfo.net : 0);
+              const settlementForm = settlementForms[rowKey] ?? null;
+              const outstandingMarker = nkOutstandings.find((o: any) =>
+                String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === year) ?? null;
 
-              {/* Settlement tracking — always available so a payment can be recorded for any year */}
-              {(() => {
-                const tenantId = String(selectedInfo.tenant.id ?? "");
-                const aptId    = String(apartment?.id ?? "");
-                const rowKey   = `${tenantId}-${year}`;
-                const tenantSettlements = nebenkostenSettlements.filter(
-                  (s: any) => String(s["apartment-id"]) === aptId && String(s["tenant-id"]) === tenantId && Number(s.year) === year
-                );
-                const totalSettled = tenantSettlements.reduce((sum: number, s: any) => sum + Number(s.amount ?? 0), 0);
-                const remaining    = selectedInfo.net > 0 ? Math.max(0, selectedInfo.net - totalSettled) : 0;
-                const defaultAmount = remaining > 0 ? remaining : (selectedInfo.net > 0 ? selectedInfo.net : 0);
-                const settlementForm = settlementForms[rowKey] ?? null;
-                const outstandingMarker = nkOutstandings.find((o: any) =>
-                  String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === year) ?? null;
-
-                return (
-                  <div className="space-y-1.5 pt-1 border-t">
-                    {tenantSettlements.map((s: any) => (
-                      <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
-                        <span className="flex-1">{t("settlement.paid")} {s.date}: <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span></span>
-                        {s.notes && <span className="truncate max-w-[120px]">{s.notes}</span>}
-                        {onDeleteNebenkostenSettlement && (
-                          <button className="ml-1 hover:text-destructive" onClick={() => onDeleteNebenkostenSettlement(String(s.id))}>
-                            <XCircle className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                    {totalSettled > 0 && (
-                      <div className="flex items-center gap-2 text-xs px-2">
-                        <span className="text-muted-foreground">{t("settlement.remaining")}:</span>
-                        <span className={`font-semibold tabular-nums ${remaining === 0 ? "text-green-600" : "text-destructive"}`}>
-                          € {formatEur(remaining)}
-                        </span>
-                        {remaining === 0 && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
-                      </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-3">
+              return (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-3 min-w-0 py-1">
                       {!settlementForm && onAddNebenkostenSettlement && (
                         <button
-                          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground shrink-0"
                           onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}
                         >
                           <CalendarClock className="h-3.5 w-3.5" />
@@ -796,11 +773,16 @@ export default function ApartmentBillingPanel({
                         </button>
                       )}
                       {outstandingMarker ? (
-                        <span className="flex items-center gap-1.5 text-xs text-amber-700">
-                          <CalendarClock className="h-3.5 w-3.5" />
-                          {t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                        <span
+                          className="flex items-center gap-1.5 text-xs text-amber-700 min-w-0"
+                          title={t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                        >
+                          <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            {t("settlement.markedUnpaidShort", { year, amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                          </span>
                           {onUnmarkNkOutstanding && (
-                            <button className="underline hover:no-underline"
+                            <button className="underline hover:no-underline shrink-0"
                               onClick={() => onUnmarkNkOutstanding(String(outstandingMarker.id))}>
                               {t("settlement.unmark")}
                             </button>
@@ -809,7 +791,8 @@ export default function ApartmentBillingPanel({
                       ) : (
                         remaining > 0.005 && onMarkNkOutstanding && (
                           <button
-                            className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium"
+                            className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium shrink-0"
+                            title={t("settlement.markUnpaid")}
                             onClick={() => onMarkNkOutstanding({
                               apartmentId: aptId,
                               tenantId,
@@ -819,66 +802,88 @@ export default function ApartmentBillingPanel({
                             })}
                           >
                             <XCircle className="h-3.5 w-3.5" />
-                            {t("settlement.markUnpaid")}
+                            {t("settlement.markUnpaidShort")}
                           </button>
                         )
                       )}
                     </div>
-                    {settlementForm && (
-                      <div className="flex flex-wrap items-end gap-2 pt-1">
-                        <div className="space-y-0.5">
-                          <p className="text-[10px] text-muted-foreground">{t("settlement.date")}</p>
-                          <Input className="h-7 text-xs w-32" type="date"
-                            value={settlementForm.date}
-                            onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, date: e.target.value } }))} />
-                        </div>
-                        <div className="space-y-0.5">
-                          <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
-                          <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
-                            value={settlementForm.amount}
-                            onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, amount: e.target.value } }))} />
-                        </div>
-                        <div className="space-y-0.5 flex-1 min-w-[100px]">
-                          <p className="text-[10px] text-muted-foreground">{t("settlement.notes")}</p>
-                          <Input className="h-7 text-xs" placeholder="optional"
-                            value={settlementForm.notes}
-                            onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, notes: e.target.value } }))} />
-                        </div>
-                        <Button size="sm" className="h-7 text-xs"
-                          disabled={!settlementForm.date || !settlementForm.amount}
-                          onClick={() => {
-                            onAddNebenkostenSettlement?.({
-                              apartmentId: aptId,
-                              tenantId,
-                              year,
-                              amount: parseFloat(settlementForm.amount),
-                              date: settlementForm.date,
-                              notes: settlementForm.notes || undefined,
-                            });
-                            setSettlementForms(prev => ({ ...prev, [rowKey]: null }));
-                          }}>
-                          {t("settlement.save")}
-                        </Button>
-                        <Button size="sm" variant="ghost" className="h-7 text-xs"
-                          onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: null }))}>
-                          {t("settlement.cancel")}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
 
-              <Button
-                size="sm"
-                disabled={!selectedInfo.canGenerate || generating}
-                onClick={() => handleGenerateForTenant(selectedInfo)}
-                className="gap-1.5"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {generating ? t("generating") : t("generate")}
-              </Button>
-            </div>
+                    <Button
+                      size="sm"
+                      disabled={!selectedInfo.canGenerate || generating}
+                      onClick={() => handleGenerateForTenant(selectedInfo)}
+                      className="gap-1.5 shrink-0"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      {generating ? t("generating") : t("generate")}
+                    </Button>
+                  </div>
+
+                  {tenantSettlements.map((s: any) => (
+                    <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                      <span className="flex-1">{t("settlement.paid")} {s.date}: <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span></span>
+                      {s.notes && <span className="truncate max-w-[120px]">{s.notes}</span>}
+                      {onDeleteNebenkostenSettlement && (
+                        <button className="ml-1 hover:text-destructive" onClick={() => onDeleteNebenkostenSettlement(String(s.id))}>
+                          <XCircle className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {totalSettled > 0 && (
+                    <div className="flex items-center gap-2 text-xs px-2">
+                      <span className="text-muted-foreground">{t("settlement.remaining")}:</span>
+                      <span className={`font-semibold tabular-nums ${remaining === 0 ? "text-green-600" : "text-destructive"}`}>
+                        € {formatEur(remaining)}
+                      </span>
+                      {remaining === 0 && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
+                    </div>
+                  )}
+                  {settlementForm && (
+                    <div className="flex flex-wrap items-end gap-2 pt-1">
+                      <div className="space-y-0.5">
+                        <p className="text-[10px] text-muted-foreground">{t("settlement.date")}</p>
+                        <Input className="h-7 text-xs w-32" type="date"
+                          value={settlementForm.date}
+                          onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, date: e.target.value } }))} />
+                      </div>
+                      <div className="space-y-0.5">
+                        <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
+                        <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
+                          value={settlementForm.amount}
+                          onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, amount: e.target.value } }))} />
+                      </div>
+                      <div className="space-y-0.5 flex-1 min-w-[100px]">
+                        <p className="text-[10px] text-muted-foreground">{t("settlement.notes")}</p>
+                        <Input className="h-7 text-xs" placeholder="optional"
+                          value={settlementForm.notes}
+                          onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, notes: e.target.value } }))} />
+                      </div>
+                      <Button size="sm" className="h-7 text-xs"
+                        disabled={!settlementForm.date || !settlementForm.amount}
+                        onClick={() => {
+                          onAddNebenkostenSettlement?.({
+                            apartmentId: aptId,
+                            tenantId,
+                            year,
+                            amount: parseFloat(settlementForm.amount),
+                            date: settlementForm.date,
+                            notes: settlementForm.notes || undefined,
+                          });
+                          setSettlementForms(prev => ({ ...prev, [rowKey]: null }));
+                        }}>
+                        {t("settlement.save")}
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 text-xs"
+                        onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: null }))}>
+                        {t("settlement.cancel")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </CardContent>
         </Card>
       )}

@@ -1101,11 +1101,16 @@ export default function NebenkostenAbrechnung({
                               </button>
                             )}
                             {outstandingMarker ? (
-                              <span className="flex items-center gap-1.5 text-xs text-amber-700">
-                                <CalendarClock className="h-3.5 w-3.5" />
-                                {t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                              <span
+                                className="flex items-center gap-1.5 text-xs text-amber-700 min-w-0"
+                                title={t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                              >
+                                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {t("settlement.markedUnpaidShort", { year, amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                                </span>
                                 {onUnmarkNkOutstanding && (
-                                  <button className="underline hover:no-underline"
+                                  <button className="underline hover:no-underline shrink-0"
                                     onClick={() => onUnmarkNkOutstanding(String(outstandingMarker.id))}>
                                     {t("settlement.unmark")}
                                   </button>
@@ -1114,7 +1119,8 @@ export default function NebenkostenAbrechnung({
                             ) : (
                               remaining > 0.005 && onMarkNkOutstanding && (
                                 <button
-                                  className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium"
+                                  className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium shrink-0"
+                                  title={t("settlement.markUnpaid")}
                                   onClick={() => onMarkNkOutstanding({
                                     apartmentId: aptId,
                                     tenantId,
@@ -1124,7 +1130,7 @@ export default function NebenkostenAbrechnung({
                                   })}
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
-                                  {t("settlement.markUnpaid")}
+                                  {t("settlement.markUnpaidShort")}
                                 </button>
                               )
                             )}
