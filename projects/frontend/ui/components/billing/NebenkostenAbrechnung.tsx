@@ -7,6 +7,30 @@ import { Input } from "../ui/input";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 
+// Which year/property/apartment/tenant was selected, persisted independently
+// from the CLJS app-db's own localStorage dump (that one serializes the
+// *entire* re-frame db through pr-str/read-string, so any non-EDN-safe value
+// anywhere in it silently breaks restoration of everything at once — this is
+// a small, plain-JSON slice that can't suffer that).
+const ABRECHNUNG_NAV_KEY = "pm-abrechnung-nav";
+
+function readAbrechnungNav(): Record<string, any> {
+  try {
+    const raw = localStorage.getItem(ABRECHNUNG_NAV_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAbrechnungNav(state: Record<string, any>) {
+  try {
+    localStorage.setItem(ABRECHNUNG_NAV_KEY, JSON.stringify(state));
+  } catch {
+    // localStorage unavailable (private mode, quota, ...) — selection just won't persist.
+  }
+}
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type NkSettlement = {
@@ -141,8 +165,10 @@ export default function NebenkostenAbrechnung({
 
   const currentYear = new Date().getFullYear();
   const defaultBillingYear = currentYear - 1;
-  const [year, setYear] = useState(defaultBillingYear);
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
+  // Captured once, at mount — the snapshot the selection below restores from.
+  const [initialNav] = useState<Record<string, any>>(() => readAbrechnungNav());
+  const [year, setYear] = useState<number>(() => initialNav.year ?? defaultBillingYear);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(() => initialNav.selectedPropertyId ?? null);
   const [selectedAptId, setSelectedAptId] = useState<string | null>(null);
   const [editingBankInfo, setEditingBankInfo] = useState(false);
   const [ibanInput, setIbanInput] = useState("");
@@ -197,14 +223,18 @@ export default function NebenkostenAbrechnung({
     return [...keys];
   }, [propertyCosts, year]);
 
-  // Holds an aptId to pre-select after the property-change effect resets the apt state
-  const pendingAptId = useRef<string | null>(null);
+  // Holds an aptId/tenantId to pre-select after the property-change effect resets that state —
+  // used both for the task-widget deep link (navContext) and for restoring the previously
+  // selected apartment/tenant on mount (initialNav).
+  const pendingAptId = useRef<string | null>(initialNav.selectedAptId ?? null);
+  const pendingTenantId = useRef<string | null>(initialNav.selectedTenantId ?? null);
 
   // Navigate directly to a property+apartment when triggered from the task widget
   useEffect(() => {
     if (!navContext?.nonce) return;
     if (navContext.propertyId) {
       pendingAptId.current = navContext.aptId ?? null;
+      pendingTenantId.current = null;
       setSelectedPropertyId(navContext.propertyId);
       setSelectedTenantId(null);
     }
@@ -220,8 +250,18 @@ export default function NebenkostenAbrechnung({
     } else {
       setSelectedAptId(null);
     }
-    setSelectedTenantId(null);
+    if (pendingTenantId.current) {
+      setSelectedTenantId(pendingTenantId.current);
+      pendingTenantId.current = null;
+    } else {
+      setSelectedTenantId(null);
+    }
   }, [selectedPropertyId, year]);
+
+  // Keep the persisted selection in sync with what's actually on screen.
+  useEffect(() => {
+    writeAbrechnungNav({ year, selectedPropertyId, selectedAptId, selectedTenantId });
+  }, [year, selectedPropertyId, selectedAptId, selectedTenantId]);
 
   useEffect(() => {
     if (selectedAptId) {

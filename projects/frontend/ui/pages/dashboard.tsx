@@ -1,5 +1,5 @@
 import React from "react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
@@ -24,6 +24,30 @@ import PropertyNebenkostenPanel from "../components/billing/PropertyNebenkostenP
 
 const PENDING_MIGRATION_KEY = "pm-pending-migration";
 const MIN_TASKS_YEAR = new Date().getFullYear() - 20;
+
+// Which top-level tab/property/apartment/garage/tenant the user had open,
+// persisted independently from the CLJS app-db's own localStorage dump (that
+// one serializes the *entire* re-frame db through pr-str/read-string, so any
+// non-EDN-safe value anywhere in it silently breaks restoration of everything
+// at once — this is a small, plain-JSON slice that can't suffer that).
+const NAV_STATE_KEY = "pm-dashboard-nav";
+
+function readNavState(): Record<string, any> {
+  try {
+    const raw = localStorage.getItem(NAV_STATE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeNavState(state: Record<string, any>) {
+  try {
+    localStorage.setItem(NAV_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // localStorage unavailable (private mode, quota, ...) — navigation just won't persist.
+  }
+}
 
 function SidebarContent({
   activeTab,
@@ -158,7 +182,11 @@ function SidebarContent({
 export default function Dashboard(props) {
   const { t } = useTranslation("nav");
   const { t: td } = useTranslation("dashboard");
-  const [activeTab, setActiveTab] = useState<string>(() => props.activeTab || "overview");
+  // Captured once, at mount — the snapshot we restore from, independent of
+  // whatever the write effect below does afterwards.
+  const [initialNav] = useState<Record<string, any>>(() => readNavState());
+  const restoredNavRef = useRef(false);
+  const [activeTab, setActiveTab] = useState<string>(() => initialNav.activeTab || props.activeTab || "overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedProperty, setSelectedProperty] = useState<any | null>(null);
   const [pendingMigration, setPendingMigration] = useState<any | null>(null);
@@ -178,6 +206,7 @@ export default function Dashboard(props) {
 
   const handleSelectApartmentInTree = (aptId: string, year: number) => {
     setSidebarOpen(false);
+    setActiveTab("apartments");
     props.onNavigateToApartment?.(aptId, "tenants");
     props.onSetApartmentYear?.(year);
   };
@@ -249,12 +278,51 @@ export default function Dashboard(props) {
     }
   }, []);
 
-  // Sync activeTab when restored from localStorage on first mount
+  // Restore the tab/property/apartment/garage/tenant the user had open, once
+  // the data needed to resolve it (the property list, for a "properties"
+  // drill-down) has loaded. Runs once; a ref guards against re-running once
+  // `props.properties` populates on a later render.
   useEffect(() => {
-    if (props.activeTab && props.activeTab !== activeTab) {
-      setActiveTab(props.activeTab);
+    if (restoredNavRef.current) return;
+    if (initialNav.activeTab === "properties" && initialNav.selectedPropertyId && !(props.properties?.length)) {
+      return; // wait for the property list before resolving the id
     }
-  }, [props.activeTab]);
+    restoredNavRef.current = true;
+
+    if (initialNav.activeTab && initialNav.activeTab !== activeTab) {
+      setActiveTab(initialNav.activeTab);
+    }
+    if (initialNav.activeTab) {
+      props.onChangeTab?.(initialNav.activeTab);
+    }
+
+    if (initialNav.activeTab === "properties" && initialNav.selectedPropertyId) {
+      const prop = (props.properties ?? []).find((p: any) => String(p.id) === initialNav.selectedPropertyId);
+      if (prop) {
+        setSelectedProperty(prop);
+        if (initialNav.selectedApartmentId) {
+          props.onSelectApartmentInline?.(initialNav.selectedApartmentId, "tenants");
+        } else if (initialNav.selectedGarageId) {
+          props.onSelectGarageInline?.(initialNav.selectedGarageId);
+        }
+      }
+    } else if (initialNav.activeTab === "apartments" && initialNav.selectedApartmentId) {
+      props.onSelectApartmentInline?.(initialNav.selectedApartmentId, "tenants");
+    } else if (initialNav.activeTab === "tenants" && initialNav.selectedTenantId) {
+      props.onNavigateToTenant?.(initialNav.selectedTenantId);
+    }
+  }, [props.properties]);
+
+  // Keep the persisted nav state in sync with what's actually on screen.
+  useEffect(() => {
+    writeNavState({
+      activeTab,
+      selectedPropertyId:  selectedProperty ? String(selectedProperty.id) : null,
+      selectedApartmentId: props.selectedApartmentId != null ? String(props.selectedApartmentId) : null,
+      selectedGarageId:    props.selectedGarageId != null ? String(props.selectedGarageId) : null,
+      selectedTenantId:    props.selectedTenantId != null ? String(props.selectedTenantId) : null,
+    });
+  }, [activeTab, selectedProperty, props.selectedApartmentId, props.selectedGarageId, props.selectedTenantId]);
 
   // ── Auto-sync stored cost allocations with their source attributes ────────
   // Wohnfläche, Personenzahl (incl. dated changes), and tenant periods drive
