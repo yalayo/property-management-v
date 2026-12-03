@@ -62,7 +62,14 @@
           assign-apt           (when assign-apt-id (first (filter #(= (:db/id %) assign-apt-id) apartments)))
           is-read-only?        is-read-only?]
       (cond
-        selected-id
+        ;; Branch on the resolved entity, not the bare id — a selected-id can
+        ;; be stale (e.g. restored from the shared "props-state" localStorage
+        ;; dump after logging into a different org whose apartments don't
+        ;; include that id), in which case selected-apt is nil and rendering
+        ;; apartment-view with apartment=null crashes it (it accesses
+        ;; apartment.id unconditionally). Falling through to the :else
+        ;; apartments-list branch is the correct recovery.
+        selected-apt
         [apartment-view
          {:apartment               (clj->js selected-apt)
           :apartments              (clj->js apartments)
@@ -138,7 +145,7 @@
                                                             :residents-count  (:residentsCount d)}
                                                            on-after-assign])))}]
 
-        selected-garage-id
+        selected-garage
         [garage-view
          {:garage           (clj->js selected-garage)
           :properties       (clj->js (or properties []))
