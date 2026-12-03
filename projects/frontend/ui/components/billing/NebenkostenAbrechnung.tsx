@@ -153,6 +153,7 @@ export default function NebenkostenAbrechnung({
   const [generating, setGenerating] = useState(false);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [settlementForms, setSettlementForms] = useState<Record<string, { date: string; amount: string; notes: string } | null>>({});
+  const [manualPriorForms, setManualPriorForms] = useState<Record<string, { year: string; amount: string } | null>>({});
 
   const selectedProperty = properties.find((p: any) => String(p.id) === selectedPropertyId);
   const propertyApts     = apartments.filter((a: any) => String(a["property-id"]) === selectedPropertyId);
@@ -1155,6 +1156,60 @@ export default function NebenkostenAbrechnung({
                             </div>
                           )}
                         </div>
+
+                      {/* Manual opening balance from a previous year — for data the system never computed (e.g. first-time setup) */}
+                      {onMarkNkOutstanding && (() => {
+                        const form = manualPriorForms[tenantId] ?? null;
+                        return (
+                          <div className="px-4 pb-3">
+                            {!form ? (
+                              <button
+                                className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 underline underline-offset-2"
+                                onClick={() => setManualPriorForms(prev => ({ ...prev, [tenantId]: { year: String(year - 1), amount: "" } }))}
+                              >
+                                <CalendarClock className="h-3.5 w-3.5" />
+                                {t("settlement.addManualPrior")}
+                              </button>
+                            ) : (
+                              <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-2">
+                                <p className="text-[11px] leading-snug text-amber-800">{t("settlement.manualPriorWarning")}</p>
+                                <div className="flex flex-wrap items-end gap-2">
+                                  <div className="space-y-0.5">
+                                    <p className="text-[10px] text-muted-foreground">{t("settlement.year")}</p>
+                                    <Input className="h-7 text-xs w-20" type="number" step="1" max={year - 1}
+                                      value={form.year}
+                                      onChange={e => setManualPriorForms(prev => ({ ...prev, [tenantId]: { ...prev[tenantId]!, year: e.target.value } }))} />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
+                                    <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
+                                      value={form.amount}
+                                      onChange={e => setManualPriorForms(prev => ({ ...prev, [tenantId]: { ...prev[tenantId]!, amount: e.target.value } }))} />
+                                  </div>
+                                  <Button size="sm" className="h-7 text-xs"
+                                    disabled={!form.year || !form.amount || parseInt(form.year, 10) >= year}
+                                    onClick={() => {
+                                      onMarkNkOutstanding({
+                                        apartmentId: aptId,
+                                        tenantId,
+                                        year: parseInt(form.year, 10),
+                                        amount: parseFloat(form.amount),
+                                        date: new Date().toISOString().split("T")[0],
+                                      });
+                                      setManualPriorForms(prev => ({ ...prev, [tenantId]: null }));
+                                    }}>
+                                    {t("settlement.save")}
+                                  </Button>
+                                  <Button size="sm" variant="ghost" className="h-7 text-xs"
+                                    onClick={() => setManualPriorForms(prev => ({ ...prev, [tenantId]: null }))}>
+                                    {t("settlement.cancel")}
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Pending Nachzahlungen from previous years */}
                       {(pendingPriorByTenant.get(tenantId) ?? []).map(p => {

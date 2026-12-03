@@ -116,6 +116,7 @@ export default function ApartmentBillingPanel({
   const [landlordStreetInput, setLandlordStreetInput] = useState("");
   const [landlordPostalCityInput, setLandlordPostalCityInput] = useState("");
   const [settlementForms, setSettlementForms] = useState<Record<string, { date: string; amount: string; notes: string } | null>>({});
+  const [manualPriorForms, setManualPriorForms] = useState<Record<string, { year: string; amount: string } | null>>({});
 
   // Reset tab when year or apartment changes
   useEffect(() => { setSelectedTenantIdx(0); }, [year, apartment?.id]);
@@ -651,147 +652,16 @@ export default function ApartmentBillingPanel({
                 ({Math.round(selectedInfo.ratio * 100)}%)
               </p>
             )}
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">{t("share")}</span>
-              <span className="tabular-nums">€ {formatEur(selectedInfo.proratedTotal)}</span>
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">{t("prepayment")}</span>
-              <span className="tabular-nums text-muted-foreground">− € {formatEur(selectedInfo.prepayment)}</span>
-            </div>
-            <div className="flex items-center justify-between text-sm border-t pt-2.5">
-              <span className="font-semibold">
-                {selectedInfo.net < 0 ? "Gutschrift" : t("netPayment")}
-              </span>
-              <span className={cn(
-                "tabular-nums font-semibold",
-                selectedInfo.net >= 0 ? "text-destructive" : "text-green-600"
-              )}>
-                € {formatEur(Math.abs(selectedInfo.net))}
-              </span>
-            </div>
 
-            {/* Settlement tracking — always available so a payment can be recorded for any year */}
-            {(() => {
-              const tenantId = String(selectedInfo.tenant.id ?? "");
-              const aptId    = String(apartment?.id ?? "");
-              const rowKey   = `${tenantId}-${year}`;
-              const tenantSettlements = nebenkostenSettlements.filter(
-                (s: any) => String(s["apartment-id"]) === aptId && String(s["tenant-id"]) === tenantId && Number(s.year) === year
-              );
-              const totalSettled = tenantSettlements.reduce((sum: number, s: any) => sum + Number(s.amount ?? 0), 0);
-              const remaining    = selectedInfo.net > 0 ? Math.max(0, selectedInfo.net - totalSettled) : 0;
-              const defaultAmount = remaining > 0 ? remaining : (selectedInfo.net > 0 ? selectedInfo.net : 0);
-              const settlementForm = settlementForms[rowKey] ?? null;
-              const outstandingMarker = nkOutstandings.find((o: any) =>
-                String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === year) ?? null;
-
-              return (
-                <div className="space-y-1.5 pt-1 border-t">
-                  {tenantSettlements.map((s: any) => (
-                    <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
-                      <span className="flex-1">{t("settlement.paid")} {s.date}: <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span></span>
-                      {s.notes && <span className="truncate max-w-[120px]">{s.notes}</span>}
-                      {onDeleteNebenkostenSettlement && (
-                        <button className="ml-1 hover:text-destructive" onClick={() => onDeleteNebenkostenSettlement(String(s.id))}>
-                          <XCircle className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  {totalSettled > 0 && (
-                    <div className="flex items-center gap-2 text-xs px-2">
-                      <span className="text-muted-foreground">{t("settlement.remaining")}:</span>
-                      <span className={`font-semibold tabular-nums ${remaining === 0 ? "text-green-600" : "text-destructive"}`}>
-                        € {formatEur(remaining)}
-                      </span>
-                      {remaining === 0 && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-3">
-                    {!settlementForm && onAddNebenkostenSettlement && (
-                      <button
-                        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}
-                      >
-                        <CalendarClock className="h-3.5 w-3.5" />
-                        {t("settlement.add")}
-                      </button>
-                    )}
-                    {outstandingMarker ? (
-                      <span className="flex items-center gap-1.5 text-xs text-amber-700">
-                        <CalendarClock className="h-3.5 w-3.5" />
-                        {t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
-                        {onUnmarkNkOutstanding && (
-                          <button className="underline hover:no-underline"
-                            onClick={() => onUnmarkNkOutstanding(String(outstandingMarker.id))}>
-                            {t("settlement.unmark")}
-                          </button>
-                        )}
-                      </span>
-                    ) : (
-                      remaining > 0.005 && onMarkNkOutstanding && (
-                        <button
-                          className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium"
-                          onClick={() => onMarkNkOutstanding({
-                            apartmentId: aptId,
-                            tenantId,
-                            year,
-                            amount: remaining,
-                            date: new Date().toISOString().split("T")[0],
-                          })}
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          {t("settlement.markUnpaid")}
-                        </button>
-                      )
-                    )}
-                  </div>
-                  {settlementForm && (
-                    <div className="flex flex-wrap items-end gap-2 pt-1">
-                      <div className="space-y-0.5">
-                        <p className="text-[10px] text-muted-foreground">{t("settlement.date")}</p>
-                        <Input className="h-7 text-xs w-32" type="date"
-                          value={settlementForm.date}
-                          onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, date: e.target.value } }))} />
-                      </div>
-                      <div className="space-y-0.5">
-                        <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
-                        <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
-                          value={settlementForm.amount}
-                          onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, amount: e.target.value } }))} />
-                      </div>
-                      <div className="space-y-0.5 flex-1 min-w-[100px]">
-                        <p className="text-[10px] text-muted-foreground">{t("settlement.notes")}</p>
-                        <Input className="h-7 text-xs" placeholder="optional"
-                          value={settlementForm.notes}
-                          onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, notes: e.target.value } }))} />
-                      </div>
-                      <Button size="sm" className="h-7 text-xs"
-                        disabled={!settlementForm.date || !settlementForm.amount}
-                        onClick={() => {
-                          onAddNebenkostenSettlement?.({
-                            apartmentId: aptId,
-                            tenantId,
-                            year,
-                            amount: parseFloat(settlementForm.amount),
-                            date: settlementForm.date,
-                            notes: settlementForm.notes || undefined,
-                          });
-                          setSettlementForms(prev => ({ ...prev, [rowKey]: null }));
-                        }}>
-                        {t("settlement.save")}
-                      </Button>
-                      <Button size="sm" variant="ghost" className="h-7 text-xs"
-                        onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: null }))}>
-                        {t("settlement.cancel")}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            {onMarkNkOutstanding && !manualPriorForms[String(selectedInfo.tenant.id ?? "")] ? (
+                <button
+                  className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 underline underline-offset-2"
+                  onClick={() => setManualPriorForms(prev => ({ ...prev, [String(selectedInfo.tenant.id ?? "")]: { year: String(year - 1), amount: "" } }))}
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  {t("settlement.addManualPrior")}
+                </button>
+              ) : <span />}
 
             {/* Pending Nachzahlungen from previous years */}
             {(pendingPriorByTenant.get(String(selectedInfo.tenant.id ?? "")) ?? []).map(p => {
@@ -859,6 +729,75 @@ export default function ApartmentBillingPanel({
               );
             })}
 
+            {/* Manual opening balance from a previous year — for data the system never computed (e.g. first-time setup) */}
+            {onMarkNkOutstanding && (() => {
+              const tenantId = String(selectedInfo.tenant.id ?? "");
+              const aptId    = String(apartment?.id ?? "");
+              const form     = manualPriorForms[tenantId] ?? null;
+              if (!form) return null;
+              return (
+                <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-2">
+                  <p className="text-[11px] leading-snug text-amber-800">{t("settlement.manualPriorWarning")}</p>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] text-muted-foreground">{t("settlement.year")}</p>
+                      <Input className="h-7 text-xs w-20" type="number" step="1" max={year - 1}
+                        value={form.year}
+                        onChange={e => setManualPriorForms(prev => ({ ...prev, [tenantId]: { ...prev[tenantId]!, year: e.target.value } }))} />
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
+                      <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
+                        value={form.amount}
+                        onChange={e => setManualPriorForms(prev => ({ ...prev, [tenantId]: { ...prev[tenantId]!, amount: e.target.value } }))} />
+                    </div>
+                    <Button size="sm" className="h-7 text-xs"
+                      disabled={!form.year || !form.amount || parseInt(form.year, 10) >= year}
+                      onClick={() => {
+                        onMarkNkOutstanding({
+                          apartmentId: aptId,
+                          tenantId,
+                          year: parseInt(form.year, 10),
+                          amount: parseFloat(form.amount),
+                          date: new Date().toISOString().split("T")[0],
+                        });
+                        setManualPriorForms(prev => ({ ...prev, [tenantId]: null }));
+                      }}>
+                      {t("settlement.save")}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-7 text-xs"
+                      onClick={() => setManualPriorForms(prev => ({ ...prev, [tenantId]: null }))}>
+                      {t("settlement.cancel")}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">{t("share")}</span>
+              <span className="tabular-nums">€ {formatEur(selectedInfo.proratedTotal)}</span>
+            </div>
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">{t("prepayment")}</span>
+              <span className="tabular-nums text-muted-foreground">− € {formatEur(selectedInfo.prepayment)}</span>
+            </div>
+            <div className="flex items-center justify-between text-sm border-t pt-2.5">
+              <span className="font-semibold">
+                {selectedInfo.net < 0 ? "Gutschrift" : t("netPayment")}
+              </span>
+              <span className={cn(
+                "tabular-nums font-semibold",
+                selectedInfo.net >= 0 ? "text-destructive" : "text-green-600"
+              )}>
+                € {formatEur(Math.abs(selectedInfo.net))}
+              </span>
+            </div>
+
+            
+
+            
+
             {/* Combined total this year + any unpaid prior-year balance */}
             {(() => {
               const pendings = pendingPriorByTenant.get(String(selectedInfo.tenant.id ?? "")) ?? [];
@@ -875,7 +814,131 @@ export default function ApartmentBillingPanel({
               );
             })()}
 
-            <div className="flex justify-end pt-1">
+            <div className="flex items-center justify-between gap-2 pt-1">
+              
+
+              {/* Settlement tracking — always available so a payment can be recorded for any year */}
+              {(() => {
+                const tenantId = String(selectedInfo.tenant.id ?? "");
+                const aptId    = String(apartment?.id ?? "");
+                const rowKey   = `${tenantId}-${year}`;
+                const tenantSettlements = nebenkostenSettlements.filter(
+                  (s: any) => String(s["apartment-id"]) === aptId && String(s["tenant-id"]) === tenantId && Number(s.year) === year
+                );
+                const totalSettled = tenantSettlements.reduce((sum: number, s: any) => sum + Number(s.amount ?? 0), 0);
+                const remaining    = selectedInfo.net > 0 ? Math.max(0, selectedInfo.net - totalSettled) : 0;
+                const defaultAmount = remaining > 0 ? remaining : (selectedInfo.net > 0 ? selectedInfo.net : 0);
+                const settlementForm = settlementForms[rowKey] ?? null;
+                const outstandingMarker = nkOutstandings.find((o: any) =>
+                  String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === year) ?? null;
+
+                return (
+                  <div className="space-y-1.5 pt-1 border-t">
+                    {tenantSettlements.map((s: any) => (
+                      <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                        <span className="flex-1">{t("settlement.paid")} {s.date}: <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span></span>
+                        {s.notes && <span className="truncate max-w-[120px]">{s.notes}</span>}
+                        {onDeleteNebenkostenSettlement && (
+                          <button className="ml-1 hover:text-destructive" onClick={() => onDeleteNebenkostenSettlement(String(s.id))}>
+                            <XCircle className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {totalSettled > 0 && (
+                      <div className="flex items-center gap-2 text-xs px-2">
+                        <span className="text-muted-foreground">{t("settlement.remaining")}:</span>
+                        <span className={`font-semibold tabular-nums ${remaining === 0 ? "text-green-600" : "text-destructive"}`}>
+                          € {formatEur(remaining)}
+                        </span>
+                        {remaining === 0 && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3">
+                      {!settlementForm && onAddNebenkostenSettlement && (
+                        <button
+                          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: { date: new Date().toISOString().split("T")[0], amount: defaultAmount > 0 ? defaultAmount.toFixed(2) : "", notes: "" } }))}
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          {t("settlement.add")}
+                        </button>
+                      )}
+                      {outstandingMarker ? (
+                        <span className="flex items-center gap-1.5 text-xs text-amber-700">
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          {t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                          {onUnmarkNkOutstanding && (
+                            <button className="underline hover:no-underline"
+                              onClick={() => onUnmarkNkOutstanding(String(outstandingMarker.id))}>
+                              {t("settlement.unmark")}
+                            </button>
+                          )}
+                        </span>
+                      ) : (
+                        remaining > 0.005 && onMarkNkOutstanding && (
+                          <button
+                            className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium"
+                            onClick={() => onMarkNkOutstanding({
+                              apartmentId: aptId,
+                              tenantId,
+                              year,
+                              amount: remaining,
+                              date: new Date().toISOString().split("T")[0],
+                            })}
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            {t("settlement.markUnpaid")}
+                          </button>
+                        )
+                      )}
+                    </div>
+                    {settlementForm && (
+                      <div className="flex flex-wrap items-end gap-2 pt-1">
+                        <div className="space-y-0.5">
+                          <p className="text-[10px] text-muted-foreground">{t("settlement.date")}</p>
+                          <Input className="h-7 text-xs w-32" type="date"
+                            value={settlementForm.date}
+                            onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, date: e.target.value } }))} />
+                        </div>
+                        <div className="space-y-0.5">
+                          <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
+                          <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
+                            value={settlementForm.amount}
+                            onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, amount: e.target.value } }))} />
+                        </div>
+                        <div className="space-y-0.5 flex-1 min-w-[100px]">
+                          <p className="text-[10px] text-muted-foreground">{t("settlement.notes")}</p>
+                          <Input className="h-7 text-xs" placeholder="optional"
+                            value={settlementForm.notes}
+                            onChange={e => setSettlementForms(prev => ({ ...prev, [rowKey]: { ...prev[rowKey]!, notes: e.target.value } }))} />
+                        </div>
+                        <Button size="sm" className="h-7 text-xs"
+                          disabled={!settlementForm.date || !settlementForm.amount}
+                          onClick={() => {
+                            onAddNebenkostenSettlement?.({
+                              apartmentId: aptId,
+                              tenantId,
+                              year,
+                              amount: parseFloat(settlementForm.amount),
+                              date: settlementForm.date,
+                              notes: settlementForm.notes || undefined,
+                            });
+                            setSettlementForms(prev => ({ ...prev, [rowKey]: null }));
+                          }}>
+                          {t("settlement.save")}
+                        </Button>
+                        <Button size="sm" variant="ghost" className="h-7 text-xs"
+                          onClick={() => setSettlementForms(prev => ({ ...prev, [rowKey]: null }))}>
+                          {t("settlement.cancel")}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <Button
                 size="sm"
                 disabled={!selectedInfo.canGenerate || generating}

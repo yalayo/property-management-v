@@ -752,6 +752,9 @@ const resources = {
         markedUnpaid: "Marked as unpaid — € {{amount}} will appear as outstanding in following years",
         unmark: "Undo",
         combinedTotal: "Total incl. prior-year balance",
+        addManualPrior: "Add opening balance from a previous year",
+        manualPriorWarning: "Use this only when the system has no data for that year — e.g. the first time you use the software for this tenant. The amount is recorded as an outstanding back payment for the year you choose, and will carry forward to next year until it's settled.",
+        year: "Year",
       },
     },
     finances: {
@@ -2071,6 +2074,9 @@ const resources = {
         markedUnpaid: "Als offen vorgemerkt — € {{amount}} wird in Folgejahren als offener Posten angezeigt",
         unmark: "Rückgängig",
         combinedTotal: "Gesamtbetrag inkl. Vorjahressaldo",
+        addManualPrior: "Altsaldo aus einem Vorjahr manuell erfassen",
+        manualPriorWarning: "Nur verwenden, wenn für dieses Jahr keine Daten im System vorhanden sind — z. B. bei der ersten Nutzung der Software für diesen Mieter. Der Betrag wird als offene Nachzahlung für das gewählte Jahr erfasst und ins nächste Jahr übernommen, bis er ausgeglichen ist.",
+        year: "Jahr",
       },
     },
     finances: {
