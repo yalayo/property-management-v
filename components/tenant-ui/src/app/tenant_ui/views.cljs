@@ -22,7 +22,12 @@
           selected-id      @(re-frame/subscribe [::subs/selected-tenant-id])
           persons-changes  @(re-frame/subscribe [::subs/persons-changes])
           selected-tenant  (when selected-id (first (filter #(= (:db/id %) selected-id) tenants)))]
-      (if selected-id
+      ;; Branch on the resolved entity, not the bare id — same fix as
+      ;; apartment-ui's apartment-view branch: a selected-id can be stale
+      ;; (restored from the shared "props-state" localStorage dump after
+      ;; logging into a different org), in which case selected-tenant is nil
+      ;; and ManageTenant.tsx's unguarded `tenant.id`-style access crashes.
+      (if selected-tenant
         [manage-tenant
          {:tenant      (clj->js selected-tenant)
           :isReadOnly  is-read-only?
