@@ -158,7 +158,17 @@
       (js-await [{:keys [access-token refresh-token expires-in error]} (exchange-code+ env code)]
                 (if error
                   {:error error}
-                  (js-await [existing (find-connection+ storage org-id)]
+                  ;; Fetch the business ID now — without it, a submission has
+                  ;; nowhere to send to (the period/declaration endpoints are
+                  ;; path-scoped by business ID). Best-effort: a connection is
+                  ;; still useful without it (shows as connected; the
+                  ;; readiness check in handle-get-uk-period-summary! flags
+                  ;; the missing ID before letting the user submit).
+                  (js-await [business-result (get-business-details+ env access-token)
+                             business-id (if (:ok business-result)
+                                           (aget (:body business-result) "businessId")
+                                           nil)
+                             existing (find-connection+ storage org-id)]
                             (js-await [_ ((:transact! storage)
                                           [(cond-> {:db/type                           "uk-hmrc-connection"
                                                     :uk-hmrc-connection/organization-id org-id
@@ -167,7 +177,8 @@
                                                     :uk-hmrc-connection/token-expiry    (+ (.now js/Date) (* 1000 expires-in))
                                                     :uk-hmrc-connection/environment     "sandbox"
                                                     :uk-hmrc-connection/connected-at    (.now js/Date)}
-                                             existing (assoc :db/id (:db/id existing)))] nil)]
+                                             existing    (assoc :db/id (:db/id existing))
+                                             business-id (assoc :uk-hmrc-connection/hmrc-business-id business-id))] nil)]
                                       {:ok true})))))))
 
 (defn handle-disconnect+ [storage org-id]

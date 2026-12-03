@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, XCircle, PlugZap, RefreshCw, Send, FileCheck2, Trash2 } from "lucide-react";
+import { CheckCircle2, XCircle, PlugZap, RefreshCw, Send, FileCheck2, Trash2, AlertTriangle } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Input } from "../ui/input";
@@ -60,9 +60,17 @@ function collectClientData() {
   }
 }
 
+type ReadinessIssue = {
+  key: string;
+  severity: "error" | "warning";
+  count?: number;
+  details?: { "apartment-code"?: string; year: number; month: number }[];
+};
+
 type PeriodSummary = {
   income?: { rentsReceived?: number; fromRentPayments?: number; fromManualEntries?: number };
   expenses?: Record<string, number> & { fromPropertyCostsProrated?: number; fromManualEntries?: number };
+  readiness?: { ready: boolean; issues: ReadinessIssue[] };
 };
 
 type Props = {
@@ -152,6 +160,8 @@ export default function MtdDashboard({
   const expenseCategoryTotal = EXPENSE_CATEGORIES.reduce((s, c) => s + Number((expenses as any)[c] ?? 0), 0);
   const totalIncome = Number(income.rentsReceived ?? 0);
   const totalExpense = expenseCategoryTotal;
+  const readiness = periodSummary?.readiness;
+  const isReady = readiness?.ready ?? false;
 
   return (
     <div className="space-y-4">
@@ -209,6 +219,34 @@ export default function MtdDashboard({
           </Button>
         )}
       </div>
+
+      {readiness && (
+        <Card className={isReady ? "border-green-200" : "border-amber-200"}>
+          <CardContent className="pt-4 pb-4 flex items-start gap-2.5">
+            {isReady
+              ? <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
+              : <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />}
+            <div className="space-y-1.5">
+              <p className={`text-sm font-semibold ${isReady ? "text-green-700" : "text-amber-700"}`}>
+                {isReady ? t("readiness.ready") : t("readiness.notReady")}
+              </p>
+              {readiness.issues.map((issue, idx) => (
+                <p key={idx} className={`text-xs ${issue.severity === "error" ? "text-destructive" : "text-amber-700"}`}>
+                  {t(`readiness.issues.${issue.key}`, { count: issue.count })}
+                  {issue.key === "missing-rent-months" && issue.details && (
+                    <span className="block text-muted-foreground mt-0.5">
+                      {issue.details.slice(0, 5).map((d, i) => (
+                        <span key={i}>{d["apartment-code"] ?? "?"} {d.month}/{d.year}{i < Math.min(5, issue.details!.length) - 1 ? ", " : ""}</span>
+                      ))}
+                      {issue.details.length > 5 && ` +${issue.details.length - 5} more`}
+                    </span>
+                  )}
+                </p>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card>
@@ -317,7 +355,8 @@ export default function MtdDashboard({
             <div className="flex items-center justify-between text-sm bg-muted/40 rounded px-2 py-1">
               <span>{selectedPeriod.label}</span>
               {!isReadOnly && onSubmitMtdQuarterly && (
-                <Button size="sm" variant="outline" className="h-7 text-xs"
+                <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!isReady}
+                  title={!isReady ? t("readiness.notReady") : undefined}
                   onClick={() => onSubmitMtdQuarterly({
                     businessId: hmrcConnection.hmrcBusinessId, taxYear,
                     periodPayload: { income: totalIncome, expenses: totalExpense, breakdown: { income, expenses } },
@@ -329,7 +368,8 @@ export default function MtdDashboard({
             </div>
           )}
           {!isReadOnly && onSubmitMtdFinal && hmrcConnection.connected && (
-            <Button size="sm" variant="secondary" className="mt-2"
+            <Button size="sm" variant="secondary" className="mt-2" disabled={!isReady}
+              title={!isReady ? t("readiness.notReady") : undefined}
               onClick={() => onSubmitMtdFinal({ businessId: hmrcConnection.hmrcBusinessId, taxYear, clientData: collectClientData() })}>
               <FileCheck2 className="h-3.5 w-3.5 mr-1.5" />{t("obligations.submitFinal")}
             </Button>

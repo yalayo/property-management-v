@@ -1423,6 +1423,24 @@
 (defn- date-in-range? [^js d ^js start ^js end]
   (and (>= (.getTime d) (.getTime start)) (<= (.getTime d) (.getTime end))))
 
+(defn- months-in-range
+  "[[year month] ...] for every calendar month `start`..`end` touches."
+  [^js start ^js end]
+  (loop [y (.getFullYear start) m (inc (.getMonth start)) acc []]
+    (if (or (> y (.getFullYear end))
+            (and (= y (.getFullYear end)) (> m (inc (.getMonth end)))))
+      acc
+      (let [acc' (conj acc [y m])]
+        (if (= m 12) (recur (inc y) 1 acc') (recur y (inc m) acc'))))))
+
+(defn- tenant-active-in-month? [tenant year month]
+  (let [month-start (js/Date. year (dec month) 1)
+        month-end   (js/Date. year month 0)
+        t-start     (if (:tenant/start-date tenant) (js/Date. (:tenant/start-date tenant)) month-start)
+        t-end       (if (:tenant/end-date tenant)   (js/Date. (:tenant/end-date tenant))   month-end)]
+    (and (<= (.getTime t-start) (.getTime month-end))
+         (>= (.getTime t-end) (.getTime month-start)))))
+
 (defn- handle-get-uk-period-summary! [storage data user]
   "A UK landlord's day-to-day data — the rent they actually collected, the
   property costs they actually logged — feeds the quarterly MTD figures
@@ -1455,7 +1473,15 @@
                    income-eids    ((:find-by-attr storage) :uk-rental-income/organization-id org-id)
                    manual-incomes (pull-many+ storage income-eids '[*])
                    expense-eids   ((:find-by-attr storage) :uk-rental-expense/organization-id org-id)
-                   manual-expenses (pull-many+ storage expense-eids '[*])]
+                   manual-expenses (pull-many+ storage expense-eids '[*])
+                   conn-eids      ((:find-by-attr storage) :uk-hmrc-connection/organization-id org-id)
+                   connections    (pull-many+ storage conn-eids '[*])
+                   prop-eids      ((:find-by-attr storage) :property/organization-id org-id)
+                   properties     (pull-many+ storage prop-eids '[*])
+                   apt-eids       ((:find-by-attr storage) :apartment/organization-id org-id)
+                   apartments     (pull-many+ storage apt-eids '[*])
+                   tenant-eids    ((:find-by-attr storage) :tenant/organization-id org-id)
+                   tenants        (pull-many+ storage tenant-eids '[*])]
                   (let [category-by-key (into {} (map (fn [et] [(:expense-type/key et) (:expense-type/hmrc-category et)])
                                                        expense-types))
                         rents-received
@@ -1496,13 +1522,45 @@
                                       (update acc (:uk-rental-expense/category e) (fnil + 0) (or (:uk-rental-expense/amount e) 0))
                                       acc)))
                                 {} manual-expenses)
-                        expenses-total (merge-with + cost-by-category manual-expense-by-category)]
-                    {:income   {:rentsReceived      (+ rents-received manual-income-total)
-                                :fromRentPayments   rents-received
-                                :fromManualEntries  manual-income-total}
-                     :expenses (assoc expenses-total
-                                      :fromPropertyCostsProrated (reduce + 0 (vals cost-by-category))
-                                      :fromManualEntries         (reduce + 0 (vals manual-expense-by-category)))}))))))
+                        expenses-total (merge-with + cost-by-category manual-expense-by-category)
+                        connection (first connections)
+                        apt-by-id  (into {} (map (fn [a] [(str (:db/id a)) a])) apartments)
+                        touched-months (months-in-range start end)
+                        missing-rent-months
+                        (->> (for [tenant tenants
+                                   [y m] touched-months
+                                   :when (tenant-active-in-month? tenant y m)
+                                   :let [apt (get apt-by-id (str (:tenant/apartment-id tenant)))
+                                         has-payment? (some (fn [rp]
+                                                               (and (= (str (:rent-payment/apartment-id rp)) (str (:tenant/apartment-id tenant)))
+                                                                    (= (:rent-payment/year rp) y)
+                                                                    (= (:rent-payment/month rp) m)))
+                                                             rent-payments)]
+                                   :when (not has-payment?)]
+                               {:tenant-id (str (:db/id tenant))
+                                :apartment-code (:apartment/code apt)
+                                :year y :month m})
+                             (vec))
+                        issues (cond-> []
+                                 (nil? connection)
+                                 (conj {:key "not-connected" :severity "error"})
+                                 (and connection (nil? (:uk-hmrc-connection/hmrc-business-id connection)))
+                                 (conj {:key "no-business-id" :severity "error"})
+                                 (empty? properties)
+                                 (conj {:key "no-properties" :severity "error"})
+                                 (seq missing-rent-months)
+                                 (conj {:key "missing-rent-months" :severity "error" :count (count missing-rent-months) :details missing-rent-months})
+                                 (and (<= (+ rents-received manual-income-total) 0.005)
+                                      (<= (reduce + 0 (vals expenses-total)) 0.005))
+                                 (conj {:key "no-activity" :severity "warning"}))]
+                    {:income    {:rentsReceived      (+ rents-received manual-income-total)
+                                 :fromRentPayments   rents-received
+                                 :fromManualEntries  manual-income-total}
+                     :expenses  (assoc expenses-total
+                                       :fromPropertyCostsProrated (reduce + 0 (vals cost-by-category))
+                                       :fromManualEntries         (reduce + 0 (vals manual-expense-by-category)))
+                     :readiness {:ready  (not (some #(= "error" (:severity %)) issues))
+                                 :issues issues}}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tenant-Miete handlers

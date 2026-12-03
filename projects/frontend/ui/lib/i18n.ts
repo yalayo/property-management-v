@@ -1392,6 +1392,17 @@ const resources = {
         title: "Submission History",
         empty: "No submissions yet.",
       },
+      readiness: {
+        ready: "Ready to submit",
+        notReady: "Not ready to submit — resolve the issues below",
+        issues: {
+          "not-connected": "HMRC account not connected yet.",
+          "no-business-id": "Connected, but HMRC hasn't returned a business ID yet — try disconnecting and reconnecting.",
+          "no-properties": "No properties set up yet.",
+          "missing-rent-months": "Rent payment not recorded for {{count}} tenant-month(s) in this period:",
+          "no-activity": "No income or expenses recorded for this period yet — double check nothing was missed before submitting a zero update.",
+        },
+      },
     },
   },
 
