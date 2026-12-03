@@ -24,6 +24,7 @@
           hmrc-connection    @(re-frame/subscribe [::subs/hmrc-connection])
           uk-obligations     @(re-frame/subscribe [::subs/uk-obligations])
           uk-mtd-submissions @(re-frame/subscribe [::subs/uk-mtd-submissions])
+          period-summary     @(re-frame/subscribe [::subs/uk-period-summary])
           saving?            @(re-frame/subscribe [::subs/mtd-saving?])]
       [mtd-dashboard
        {:properties         (clj->js (or properties []))
@@ -32,6 +33,7 @@
         :hmrcConnection     (clj->js hmrc-connection)
         :ukObligations      (clj->js uk-obligations)
         :ukMtdSubmissions   (clj->js uk-mtd-submissions)
+        :periodSummary      (clj->js period-summary)
         :isReadOnly         is-read-only?
         :isSaving           saving?
         :onAddUkRentalIncome     (when-not is-read-only? on-add-uk-rental-income)
@@ -42,7 +44,12 @@
         :onDisconnectHmrc        (when-not is-read-only? on-disconnect-hmrc)
         :onSubmitMtdQuarterly    (when-not is-read-only? on-submit-mtd-quarterly)
         :onSubmitMtdFinal        (when-not is-read-only? on-submit-mtd-final)
-        :onRefreshMtdObligations (when-not is-read-only? on-refresh-mtd-obligations)}])))
+        :onRefreshMtdObligations (when-not is-read-only? on-refresh-mtd-obligations)
+        :onLoadPeriodSummary     (fn [data]
+                                    (let [d (js->clj data :keywordize-keys true)]
+                                      (re-frame/dispatch
+                                       [::events/load-uk-period-summary
+                                        {:period-start (:periodStart d) :period-end (:periodEnd d)}])))}])))
 
 (defn component [_]
   (re-frame/dispatch [::events/load-tax-data])

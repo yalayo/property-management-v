@@ -67,3 +67,8 @@
  ::mtd-saving?
  (fn [db _]
    (get-in db [:mtd :saving?] false)))
+
+(re-frame/reg-sub
+ ::uk-period-summary
+ (fn [db _]
+   (get-in db [:mtd :period-summary])))

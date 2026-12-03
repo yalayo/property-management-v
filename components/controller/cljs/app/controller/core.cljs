@@ -821,20 +821,29 @@
       (js-await [org-eids      ((:find-by-attr storage) :expense-type/organization-id org-id)
                  sys-eids      ((:find-by-attr storage) :expense-type/organization-id "system")
                  expense-types (pull-many+ storage (vec (distinct (concat sys-eids org-eids))) '[*])]
-                {:expense-types expense-types}))))
+                ;; System types (org-id "system") are shared defaults, some DE-only
+                ;; (Nebenkosten) and some UK-only (HMRC property-expense categories,
+                ;; see :expense-type/market); an org's OWN custom types have no
+                ;; market restriction since an org only ever operates in one market.
+                {:expense-types (filterv (fn [et]
+                                           (or (not= (:expense-type/organization-id et) "system")
+                                               (nil? (:expense-type/market et))
+                                               (= (:expense-type/market et) (:market user))))
+                                         expense-types)}))))
 
 (defn- handle-create-expense-type! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [key name-en name-de distribution-method]} data]
+      (let [{:keys [key name-en name-de distribution-method hmrc-category]} data]
         (js-await [{:keys [tx-id entity-ids]}
                    ((:transact! storage)
-                    [{:db/type                          "expense-type"
-                      :expense-type/organization-id     org-id
-                      :expense-type/key                 key
-                      :expense-type/name-en             name-en
-                      :expense-type/name-de             name-de
-                      :expense-type/distribution-method (or distribution-method "living-area")}] nil)]
+                    [(cond-> {:db/type                          "expense-type"
+                              :expense-type/organization-id     org-id
+                              :expense-type/key                 key
+                              :expense-type/name-en             name-en
+                              :expense-type/name-de             name-de
+                              :expense-type/distribution-method (or distribution-method "living-area")}
+                       (seq hmrc-category) (assoc :expense-type/hmrc-category hmrc-category))] nil)]
                   {:tx-id tx-id :expense-type-id (first entity-ids)})))))
 
 (defn- handle-update-expense-type! [storage data user]
@@ -849,7 +858,8 @@
                                 [(cond-> {:db/id eid}
                                    (:name-en data)             (assoc :expense-type/name-en             (:name-en data))
                                    (:name-de data)             (assoc :expense-type/name-de             (:name-de data))
-                                   (:distribution-method data) (assoc :expense-type/distribution-method (:distribution-method data)))] nil)]
+                                   (:distribution-method data) (assoc :expense-type/distribution-method (:distribution-method data))
+                                   (:hmrc-category data)       (assoc :expense-type/hmrc-category       (:hmrc-category data)))] nil)]
                               {:tx-id tx-id})))))))
 
 (defn- handle-delete-expense-type! [storage data user]
@@ -1407,6 +1417,92 @@
       (js-await [eids        ((:find-by-attr storage) :uk-mtd-submission/organization-id org-id)
                  submissions (pull-many+ storage eids '[*])]
                 {:uk-mtd-submissions submissions}))))
+
+(def ^:private day-ms (* 1000 60 60 24))
+
+(defn- date-in-range? [^js d ^js start ^js end]
+  (and (>= (.getTime d) (.getTime start)) (<= (.getTime d) (.getTime end))))
+
+(defn- handle-get-uk-period-summary! [storage data user]
+  "A UK landlord's day-to-day data — the rent they actually collected, the
+  property costs they actually logged — feeds the quarterly MTD figures
+  directly, instead of requiring separate re-entry. Rent payments carry an
+  exact (year, month) so they match a quarter precisely; `cost` entries are
+  only ever recorded as an ANNUAL total (the Nebenkosten model this app
+  started from), so their contribution here is an even per-day proration
+  across the tax year — clearly reported as such, not pretended to be exact.
+  Manually-entered uk-rental-income/-expense rows (for anything not already
+  captured by rent payments or property costs) are added on top, matched by
+  date overlap with the requested period."
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [period-start period-end]} data
+            start     (js/Date. period-start)
+            end       (js/Date. period-end)
+            tax-year-start (js/Date. (.getFullYear start) 3 6)  ; 6 Apr of the period's calendar year
+            tax-year-start (if (< (.getTime start) (.getTime tax-year-start))
+                             (js/Date. (dec (.getFullYear start)) 3 6)
+                             tax-year-start)
+            tax-year-end   (js/Date. (inc (.getFullYear tax-year-start)) 3 5)
+            year-days      (inc (/ (- (.getTime tax-year-end) (.getTime tax-year-start)) day-ms))]
+        (js-await [rent-eids      ((:find-by-attr storage) :rent-payment/organization-id org-id)
+                   rent-payments  (pull-many+ storage rent-eids '[*])
+                   cost-eids      ((:find-by-attr storage) :cost/organization-id org-id)
+                   costs          (pull-many+ storage cost-eids '[*])
+                   sys-et-eids    ((:find-by-attr storage) :expense-type/organization-id "system")
+                   org-et-eids    ((:find-by-attr storage) :expense-type/organization-id org-id)
+                   expense-types  (pull-many+ storage (vec (distinct (concat sys-et-eids org-et-eids))) '[*])
+                   income-eids    ((:find-by-attr storage) :uk-rental-income/organization-id org-id)
+                   manual-incomes (pull-many+ storage income-eids '[*])
+                   expense-eids   ((:find-by-attr storage) :uk-rental-expense/organization-id org-id)
+                   manual-expenses (pull-many+ storage expense-eids '[*])]
+                  (let [category-by-key (into {} (map (fn [et] [(:expense-type/key et) (:expense-type/hmrc-category et)])
+                                                       expense-types))
+                        rents-received
+                        (reduce (fn [sum rp]
+                                  (let [y (:rent-payment/year rp) m (:rent-payment/month rp)]
+                                    (if (and y m
+                                             (not (:rent-payment/not-paid rp))
+                                             (date-in-range? (js/Date. y (dec m) 15) start end))
+                                      (+ sum (+ (or (:rent-payment/kaltmiete rp) 0)
+                                                (or (:rent-payment/nebenkosten-warm rp) 0)))
+                                      sum)))
+                                0 rent-payments)
+                        manual-income-total
+                        (reduce (fn [sum i]
+                                  (let [d (when (:uk-rental-income/period-start i) (js/Date. (:uk-rental-income/period-start i)))]
+                                    (if (and d (date-in-range? d start end))
+                                      (+ sum (or (:uk-rental-income/amount i) 0))
+                                      sum)))
+                                0 manual-incomes)
+                        relevant-cost-years #{(.getFullYear start) (.getFullYear end)}
+                        cost-by-category
+                        (reduce (fn [acc c]
+                                  (let [category (get category-by-key (:cost/line c))]
+                                    (if (and category (contains? relevant-cost-years (:cost/year c)))
+                                      ;; Prorate this year's annual total evenly across the
+                                      ;; requested period — see docstring; not exact, but
+                                      ;; a reasonable default pending a real per-date cost
+                                      ;; entry model, and visibly broken out in the UI.
+                                      (let [period-days (inc (/ (- (.getTime end) (.getTime start)) day-ms))
+                                            share       (* (or (:cost/value c) 0) (/ period-days year-days))]
+                                        (update acc category (fnil + 0) share))
+                                      acc)))
+                                {} costs)
+                        manual-expense-by-category
+                        (reduce (fn [acc e]
+                                  (let [d (when (:uk-rental-expense/period-start e) (js/Date. (:uk-rental-expense/period-start e)))]
+                                    (if (and d (date-in-range? d start end))
+                                      (update acc (:uk-rental-expense/category e) (fnil + 0) (or (:uk-rental-expense/amount e) 0))
+                                      acc)))
+                                {} manual-expenses)
+                        expenses-total (merge-with + cost-by-category manual-expense-by-category)]
+                    {:income   {:rentsReceived      (+ rents-received manual-income-total)
+                                :fromRentPayments   rents-received
+                                :fromManualEntries  manual-income-total}
+                     :expenses (assoc expenses-total
+                                      :fromPropertyCostsProrated (reduce + 0 (vals cost-by-category))
+                                      :fromManualEntries         (reduce + 0 (vals manual-expense-by-category)))}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tenant-Miete handlers
@@ -2569,6 +2665,7 @@
     :get-hmrc-connection             (handle-get-hmrc-connection! storage user)
     :get-uk-obligations              (handle-get-uk-obligations! storage user)
     :get-uk-mtd-submissions          (handle-get-uk-mtd-submissions! storage user)
+    :get-uk-period-summary           (handle-get-uk-period-summary! storage data user)
     :get-all-journal-entries         (handle-get-all-journal-entries! storage user)
     :create-journal-entry            (handle-create-journal-entry! storage data user)
     :storno-journal-entry            (handle-storno-journal-entry! storage data user)

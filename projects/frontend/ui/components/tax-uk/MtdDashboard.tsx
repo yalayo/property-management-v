@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, XCircle, PlugZap, RefreshCw, Send, FileCheck2, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
@@ -15,8 +15,11 @@ const EXPENSE_CATEGORIES = [
 ] as const;
 
 function formatGbp(v: number) {
-  return v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (v || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+function pad2(n: number) { return String(n).padStart(2, "0"); }
+function isoDate(y: number, m: number, d: number) { return `${y}-${pad2(m)}-${pad2(d)}`; }
 
 /** UK tax year runs 6 Apr – 5 Apr, e.g. "2026-27". */
 function currentUkTaxYear(): string {
@@ -24,6 +27,22 @@ function currentUkTaxYear(): string {
   const y = now.getFullYear();
   const startYear = now.getMonth() > 2 || (now.getMonth() === 2 && now.getDate() >= 6) ? y : y - 1;
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
+}
+
+/** The 4 standard UK tax-year quarters — used as a fallback period selector
+ *  before HMRC's own Obligations API has ever been fetched (or while
+ *  disconnected), so the period-summary aggregation and manual entry still
+ *  work without a live HMRC connection. */
+function standardQuarters(taxYear: string): { start: string; end: string; label: string }[] {
+  const startYear = 2000 + parseInt(taxYear.slice(0, 2), 10) < 2000 ? parseInt(taxYear.slice(0, 2), 10) : parseInt("20" + taxYear.slice(0, 2), 10);
+  const sy = startYear;
+  const ey = sy + 1;
+  return [
+    { start: isoDate(sy, 4, 6),  end: isoDate(sy, 7, 5),   label: "Q1 (6 Apr – 5 Jul)" },
+    { start: isoDate(sy, 7, 6),  end: isoDate(sy, 10, 5),  label: "Q2 (6 Jul – 5 Oct)" },
+    { start: isoDate(sy, 10, 6), end: isoDate(ey, 1, 5),   label: "Q3 (6 Oct – 5 Jan)" },
+    { start: isoDate(ey, 1, 6),  end: isoDate(ey, 4, 5),   label: "Q4 (6 Jan – 5 Apr)" },
+  ];
 }
 
 /** Collects what HMRC's Fraud Prevention Headers need from the browser — the
@@ -41,6 +60,11 @@ function collectClientData() {
   }
 }
 
+type PeriodSummary = {
+  income?: { rentsReceived?: number; fromRentPayments?: number; fromManualEntries?: number };
+  expenses?: Record<string, number> & { fromPropertyCostsProrated?: number; fromManualEntries?: number };
+};
+
 type Props = {
   properties?: any[];
   ukRentalIncomes?: any[];
@@ -48,6 +72,7 @@ type Props = {
   hmrcConnection?: { connected: boolean; environment?: string; hmrcBusinessId?: string; connectedAt?: number };
   ukObligations?: any[];
   ukMtdSubmissions?: any[];
+  periodSummary?: PeriodSummary;
   isReadOnly?: boolean;
   isSaving?: boolean;
   onAddUkRentalIncome?: (data: any) => void;
@@ -59,6 +84,7 @@ type Props = {
   onSubmitMtdQuarterly?: (data: any) => void;
   onSubmitMtdFinal?: (data: any) => void;
   onRefreshMtdObligations?: (data: any) => void;
+  onLoadPeriodSummary?: (data: { periodStart: string; periodEnd: string }) => void;
 };
 
 export default function MtdDashboard({
@@ -68,6 +94,7 @@ export default function MtdDashboard({
   hmrcConnection = { connected: false },
   ukObligations = [],
   ukMtdSubmissions = [],
+  periodSummary,
   isReadOnly = false,
   isSaving = false,
   onAddUkRentalIncome,
@@ -79,23 +106,52 @@ export default function MtdDashboard({
   onSubmitMtdQuarterly,
   onSubmitMtdFinal,
   onRefreshMtdObligations,
+  onLoadPeriodSummary,
 }: Props) {
   const { t } = useTranslation("mtd");
   const taxYear = currentUkTaxYear();
   const [propertyId, setPropertyId] = useState<string>(String(properties[0]?.id ?? ""));
-  const [incomeForm, setIncomeForm] = useState({ category: INCOME_CATEGORIES[0], amount: "", periodStart: "", periodEnd: "" });
-  const [expenseForm, setExpenseForm] = useState({ category: EXPENSE_CATEGORIES[0], amount: "", periodStart: "", periodEnd: "" });
 
-  const incomesForYear = useMemo(
-    () => ukRentalIncomes.filter((i: any) => String(i["property-id"]) === propertyId && i["tax-year"] === taxYear),
-    [ukRentalIncomes, propertyId, taxYear]
+  // Prefer real cached obligations (from HMRC) once available; fall back to
+  // the standard calendar quarters so the feature works before/without a
+  // live connection.
+  const periods = useMemo(() => {
+    if (ukObligations.length > 0) {
+      return ukObligations.map((o: any) => ({
+        start: o["period-start"], end: o["period-end"],
+        label: `${o["period-start"]} – ${o["period-end"]}${o.status ? ` (${o.status})` : ""}`,
+      }));
+    }
+    return standardQuarters(taxYear);
+  }, [ukObligations, taxYear]);
+
+  const [periodKey, setPeriodKey] = useState<string>(() => periods[0] ? `${periods[0].start}:${periods[0].end}` : "");
+  const selectedPeriod = periods.find(p => `${p.start}:${p.end}` === periodKey) ?? periods[0];
+
+  useEffect(() => {
+    if (selectedPeriod && onLoadPeriodSummary) {
+      onLoadPeriodSummary({ periodStart: selectedPeriod.start, periodEnd: selectedPeriod.end });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPeriod?.start, selectedPeriod?.end]);
+
+  const [incomeForm, setIncomeForm] = useState({ category: INCOME_CATEGORIES[0] as string, amount: "" });
+  const [expenseForm, setExpenseForm] = useState({ category: EXPENSE_CATEGORIES[0] as string, amount: "" });
+
+  const manualIncomesForPeriod = useMemo(
+    () => ukRentalIncomes.filter((i: any) => i["period-start"] === selectedPeriod?.start && i["period-end"] === selectedPeriod?.end),
+    [ukRentalIncomes, selectedPeriod]
   );
-  const expensesForYear = useMemo(
-    () => ukRentalExpenses.filter((e: any) => String(e["property-id"]) === propertyId && e["tax-year"] === taxYear),
-    [ukRentalExpenses, propertyId, taxYear]
+  const manualExpensesForPeriod = useMemo(
+    () => ukRentalExpenses.filter((e: any) => e["period-start"] === selectedPeriod?.start && e["period-end"] === selectedPeriod?.end),
+    [ukRentalExpenses, selectedPeriod]
   );
-  const totalIncome = incomesForYear.reduce((s, i: any) => s + Number(i.amount ?? 0), 0);
-  const totalExpense = expensesForYear.reduce((s, e: any) => s + Number(e.amount ?? 0), 0);
+
+  const income = periodSummary?.income ?? {};
+  const expenses = periodSummary?.expenses ?? {};
+  const expenseCategoryTotal = EXPENSE_CATEGORIES.reduce((s, c) => s + Number((expenses as any)[c] ?? 0), 0);
+  const totalIncome = Number(income.rentsReceived ?? 0);
+  const totalExpense = expenseCategoryTotal;
 
   return (
     <div className="space-y-4">
@@ -125,20 +181,45 @@ export default function MtdDashboard({
         </CardContent>
       </Card>
 
-      {properties.length > 1 && (
-        <Select value={propertyId} onValueChange={setPropertyId}>
-          <SelectTrigger className="w-64"><SelectValue placeholder={t("selectProperty")} /></SelectTrigger>
-          <SelectContent>
-            {properties.map((p: any) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      )}
+      <div className="flex flex-wrap items-end gap-3">
+        {properties.length > 1 && (
+          <div>
+            <p className="text-[10px] text-muted-foreground mb-1">{t("selectProperty")}</p>
+            <Select value={propertyId} onValueChange={setPropertyId}>
+              <SelectTrigger className="w-56"><SelectValue placeholder={t("selectProperty")} /></SelectTrigger>
+              <SelectContent>
+                {properties.map((p: any) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        <div>
+          <p className="text-[10px] text-muted-foreground mb-1">{t("selectPeriod")}</p>
+          <Select value={periodKey} onValueChange={setPeriodKey}>
+            <SelectTrigger className="w-64"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {periods.map(p => <SelectItem key={`${p.start}:${p.end}`} value={`${p.start}:${p.end}`}>{p.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        {!isReadOnly && onRefreshMtdObligations && hmrcConnection.connected && (
+          <Button size="sm" variant="outline"
+            onClick={() => onRefreshMtdObligations({ businessId: hmrcConnection.hmrcBusinessId, fromDate: periods[0]?.start, toDate: periods[periods.length - 1]?.end })}>
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />{t("obligations.refresh")}
+          </Button>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card>
           <CardHeader><CardTitle className="text-base">{t("income.title", { taxYear })}</CardTitle></CardHeader>
           <CardContent className="space-y-2">
-            {incomesForYear.map((i: any) => (
+            <p className="text-xs text-muted-foreground">{t("income.autoNotice")}</p>
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">{t("income.fromRentPayments")}</span>
+              <span className="tabular-nums">£ {formatGbp(income.fromRentPayments)}</span>
+            </div>
+            {manualIncomesForPeriod.map((i: any) => (
               <div key={i.id} className="flex items-center justify-between text-sm bg-muted/40 rounded px-2 py-1">
                 <span>{t(`income.categories.${i.category}`, { defaultValue: i.category })}</span>
                 <span className="flex items-center gap-2">
@@ -152,9 +233,9 @@ export default function MtdDashboard({
             <div className="flex items-center justify-between text-sm font-semibold pt-1 border-t">
               <span>{t("total")}</span><span className="tabular-nums">£ {formatGbp(totalIncome)}</span>
             </div>
-            {!isReadOnly && onAddUkRentalIncome && (
+            {!isReadOnly && onAddUkRentalIncome && selectedPeriod && (
               <div className="flex flex-wrap items-end gap-2 pt-2">
-                <Select value={incomeForm.category} onValueChange={v => setIncomeForm(f => ({ ...f, category: v as any }))}>
+                <Select value={incomeForm.category} onValueChange={v => setIncomeForm(f => ({ ...f, category: v }))}>
                   <SelectTrigger className="h-8 w-44 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {INCOME_CATEGORIES.map(c => <SelectItem key={c} value={c}>{t(`income.categories.${c}`)}</SelectItem>)}
@@ -164,7 +245,10 @@ export default function MtdDashboard({
                   value={incomeForm.amount} onChange={e => setIncomeForm(f => ({ ...f, amount: e.target.value }))} />
                 <Button size="sm" className="h-8 text-xs" disabled={!incomeForm.amount || isSaving}
                   onClick={() => {
-                    onAddUkRentalIncome({ propertyId, taxYear, category: incomeForm.category, amount: parseFloat(incomeForm.amount) });
+                    onAddUkRentalIncome({
+                      propertyId, taxYear, category: incomeForm.category, amount: parseFloat(incomeForm.amount),
+                      periodStart: selectedPeriod.start, periodEnd: selectedPeriod.end,
+                    });
                     setIncomeForm(f => ({ ...f, amount: "" }));
                   }}>
                   {t("add")}
@@ -177,9 +261,16 @@ export default function MtdDashboard({
         <Card>
           <CardHeader><CardTitle className="text-base">{t("expense.title", { taxYear })}</CardTitle></CardHeader>
           <CardContent className="space-y-2">
-            {expensesForYear.map((e: any) => (
+            <p className="text-xs text-muted-foreground">{t("expense.autoNotice")}</p>
+            {EXPENSE_CATEGORIES.map(c => (
+              <div key={c} className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">{t(`expense.categories.${c}`)}</span>
+                <span className="tabular-nums">£ {formatGbp((expenses as any)[c])}</span>
+              </div>
+            ))}
+            {manualExpensesForPeriod.map((e: any) => (
               <div key={e.id} className="flex items-center justify-between text-sm bg-muted/40 rounded px-2 py-1">
-                <span>{t(`expense.categories.${e.category}`, { defaultValue: e.category })}</span>
+                <span>{t(`expense.categories.${e.category}`, { defaultValue: e.category })} ({t("expense.manualTag")})</span>
                 <span className="flex items-center gap-2">
                   <span className="tabular-nums font-medium">£ {formatGbp(Number(e.amount))}</span>
                   {!isReadOnly && onDeleteUkRentalExpense && (
@@ -191,9 +282,9 @@ export default function MtdDashboard({
             <div className="flex items-center justify-between text-sm font-semibold pt-1 border-t">
               <span>{t("total")}</span><span className="tabular-nums">£ {formatGbp(totalExpense)}</span>
             </div>
-            {!isReadOnly && onAddUkRentalExpense && (
+            {!isReadOnly && onAddUkRentalExpense && selectedPeriod && (
               <div className="flex flex-wrap items-end gap-2 pt-2">
-                <Select value={expenseForm.category} onValueChange={v => setExpenseForm(f => ({ ...f, category: v as any }))}>
+                <Select value={expenseForm.category} onValueChange={v => setExpenseForm(f => ({ ...f, category: v }))}>
                   <SelectTrigger className="h-8 w-44 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {EXPENSE_CATEGORIES.map(c => <SelectItem key={c} value={c}>{t(`expense.categories.${c}`)}</SelectItem>)}
@@ -203,7 +294,10 @@ export default function MtdDashboard({
                   value={expenseForm.amount} onChange={e => setExpenseForm(f => ({ ...f, amount: e.target.value }))} />
                 <Button size="sm" className="h-8 text-xs" disabled={!expenseForm.amount || isSaving}
                   onClick={() => {
-                    onAddUkRentalExpense({ propertyId, taxYear, category: expenseForm.category, amount: parseFloat(expenseForm.amount) });
+                    onAddUkRentalExpense({
+                      propertyId, taxYear, category: expenseForm.category, amount: parseFloat(expenseForm.amount),
+                      periodStart: selectedPeriod.start, periodEnd: selectedPeriod.end,
+                    });
                     setExpenseForm(f => ({ ...f, amount: "" }));
                   }}>
                   {t("add")}
@@ -217,34 +311,23 @@ export default function MtdDashboard({
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">{t("obligations.title")}</CardTitle>
-          {!isReadOnly && onRefreshMtdObligations && hmrcConnection.connected && (
-            <Button size="sm" variant="outline"
-              onClick={() => onRefreshMtdObligations({ businessId: hmrcConnection.hmrcBusinessId, fromDate: `20${taxYear.slice(0, 2)}-04-06`, toDate: `20${taxYear.slice(5)}-04-05` })}>
-              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />{t("obligations.refresh")}
-            </Button>
-          )}
         </CardHeader>
         <CardContent className="space-y-2">
-          {ukObligations.length === 0 && <p className="text-sm text-muted-foreground">{t("obligations.empty")}</p>}
-          {ukObligations.map((o: any) => (
-            <div key={o.id} className="flex items-center justify-between text-sm bg-muted/40 rounded px-2 py-1">
-              <span>{o["period-start"]} – {o["period-end"]}</span>
-              <span className="flex items-center gap-3">
-                <span className="text-xs text-muted-foreground">{t("obligations.due", { date: o["due-date"] })}</span>
-                <span className={o.status === "Fulfilled" ? "text-green-700" : "text-amber-700"}>{o.status}</span>
-                {!isReadOnly && onSubmitMtdQuarterly && (
-                  <Button size="sm" variant="outline" className="h-7 text-xs"
-                    onClick={() => onSubmitMtdQuarterly({
-                      businessId: hmrcConnection.hmrcBusinessId, taxYear,
-                      periodPayload: { income: totalIncome, expenses: totalExpense },
-                      clientData: collectClientData(),
-                    })}>
-                    <Send className="h-3.5 w-3.5 mr-1.5" />{t("obligations.submit")}
-                  </Button>
-                )}
-              </span>
+          {selectedPeriod && (
+            <div className="flex items-center justify-between text-sm bg-muted/40 rounded px-2 py-1">
+              <span>{selectedPeriod.label}</span>
+              {!isReadOnly && onSubmitMtdQuarterly && (
+                <Button size="sm" variant="outline" className="h-7 text-xs"
+                  onClick={() => onSubmitMtdQuarterly({
+                    businessId: hmrcConnection.hmrcBusinessId, taxYear,
+                    periodPayload: { income: totalIncome, expenses: totalExpense, breakdown: { income, expenses } },
+                    clientData: collectClientData(),
+                  })}>
+                  <Send className="h-3.5 w-3.5 mr-1.5" />{t("obligations.submit")}
+                </Button>
+              )}
             </div>
-          ))}
+          )}
           {!isReadOnly && onSubmitMtdFinal && hmrcConnection.connected && (
             <Button size="sm" variant="secondary" className="mt-2"
               onClick={() => onSubmitMtdFinal({ businessId: hmrcConnection.hmrcBusinessId, taxYear, clientData: collectClientData() })}>

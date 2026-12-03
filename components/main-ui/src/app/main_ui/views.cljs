@@ -514,19 +514,23 @@
                                                                               (let [d (js->clj data :keywordize-keys true)]
                                                                                 (re-frame/dispatch
                                                                                  [::tax-events/create-uk-rental-income
-                                                                                  {:property-id (:propertyId d)
-                                                                                   :tax-year    (:taxYear d)
-                                                                                   :category    (:category d)
-                                                                                   :amount      (:amount d)}])))
+                                                                                  {:property-id  (:propertyId d)
+                                                                                   :tax-year     (:taxYear d)
+                                                                                   :category     (:category d)
+                                                                                   :amount       (:amount d)
+                                                                                   :period-start (:periodStart d)
+                                                                                   :period-end   (:periodEnd d)}])))
                                                :on-delete-uk-rental-income  (fn [id] (re-frame/dispatch [::tax-events/delete-uk-rental-income id]))
                                                :on-add-uk-rental-expense    (fn [data]
                                                                               (let [d (js->clj data :keywordize-keys true)]
                                                                                 (re-frame/dispatch
                                                                                  [::tax-events/create-uk-rental-expense
-                                                                                  {:property-id (:propertyId d)
-                                                                                   :tax-year    (:taxYear d)
-                                                                                   :category    (:category d)
-                                                                                   :amount      (:amount d)}])))
+                                                                                  {:property-id  (:propertyId d)
+                                                                                   :tax-year     (:taxYear d)
+                                                                                   :category     (:category d)
+                                                                                   :amount       (:amount d)
+                                                                                   :period-start (:periodStart d)
+                                                                                   :period-end   (:periodEnd d)}])))
                                                :on-delete-uk-rental-expense (fn [id] (re-frame/dispatch [::tax-events/delete-uk-rental-expense id]))
                                                :on-connect-hmrc
                                                  (fn []

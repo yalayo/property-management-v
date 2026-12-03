@@ -1345,6 +1345,7 @@ const resources = {
     // UK-only (never shown to DE-market orgs) — no German translation needed.
     mtd: {
       selectProperty: "Select property...",
+      selectPeriod: "Period",
       amount: "Amount",
       add: "Add",
       total: "Total",
@@ -1357,6 +1358,8 @@ const resources = {
       },
       income: {
         title: "Rental Income — {{taxYear}}",
+        autoNotice: "Rent you've already recorded in Rent Payments counts automatically — add anything else below (a one-off premium, etc.).",
+        fromRentPayments: "From rent payments (automatic)",
         categories: {
           rentsReceived: "Rents Received",
           premiumsOfLeaseGrant: "Premiums of Lease Grant",
@@ -1365,6 +1368,8 @@ const resources = {
       },
       expense: {
         title: "Allowable Expenses — {{taxYear}}",
+        autoNotice: "Property costs you've already logged (via expense types) count automatically, prorated for this period — add anything else below.",
+        manualTag: "manual",
         categories: {
           premisesRunningCosts: "Premises Running Costs",
           repairsAndMaintenance: "Repairs & Maintenance",
