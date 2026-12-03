@@ -34,3 +34,14 @@
 
 (defn init []
   (start))
+
+;; Reagent/re-frame only re-renders a component when something it derefs
+;; (a subscription, a ratom) changes — editing a view's code alone doesn't
+;; trigger that, so a shadow-cljs hot reload can "succeed" while the DOM
+;; stays exactly as it was. Rebuilding the integrant system re-runs
+;; `mount-root` (`web/core.cljs`), which calls `.render` on the existing
+;; React root with a freshly-built element tree, forcing every component to
+;; pick up its latest code. re-frame's app-db lives outside integrant, so
+;; this doesn't lose in-memory app state (including the nav-state restore).
+(defn ^:dev/after-load reload! []
+  (restart))
