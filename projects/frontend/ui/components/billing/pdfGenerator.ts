@@ -285,23 +285,17 @@ export async function generateBillingPdf(data: BillingData): Promise<Uint8Array>
   const net = totalShare - data.prepayment;
   const priorOutstanding = data.priorYearOutstanding ?? [];
   const totalPriorOutstanding = priorOutstanding.reduce((sum, o) => sum + o.amount, 0);
-  const hasPriorOutstanding = totalPriorOutstanding > 0.005;
   const combinedNet = net + totalPriorOutstanding;
   const refund = combinedNet < 0;
 
   const summaryRows: Array<{ label: string; value: string; bold?: boolean; highlight?: boolean }> = [
     { label: "Summe Nebenkosten",       value: `€ ${formatEur(totalShare)}` },
     { label: "Abzüglich Vorauszahlungen", value: `- € ${formatEur(data.prepayment)}` },
-    hasPriorOutstanding
-      ? { label: `${net < 0 ? "Gutschrift" : "Nachzahlung"} ${data.year}`, value: `€ ${formatEur(Math.abs(net))}` }
-      : { label: refund ? "Gutschrift" : "Nachzahlung", value: `€ ${formatEur(Math.abs(net))}`, bold: true, highlight: true },
     ...priorOutstanding.map(o => ({
       label: `Offene Nachzahlung ${o.year}`,
       value: `€ ${formatEur(o.amount)}`,
     })),
-    ...(hasPriorOutstanding
-      ? [{ label: refund ? "Gesamt-Gutschrift" : "Gesamt-Nachzahlung", value: `€ ${formatEur(Math.abs(combinedNet))}`, bold: true, highlight: true }]
-      : []),
+    { label: refund ? "Gutschrift" : "Nachzahlung", value: `€ ${formatEur(Math.abs(combinedNet))}`, bold: true, highlight: true },
   ];
 
   for (const row of summaryRows) {

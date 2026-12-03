@@ -343,6 +343,13 @@ export default function ApartmentBillingPanel({
     return result;
   }, [tenantsForApt, apartment, year, propertyCosts, aptCosts, rentPayments, nebenkostenSettlements, nkOutstandings]);
 
+  // Prior-year outstanding balances folded into this year's Nachzahlung/Gutschrift
+  const selectedPendingPrior = selectedInfo
+    ? (pendingPriorByTenant.get(String(selectedInfo.tenant.id ?? "")) ?? [])
+    : [];
+  const selectedTotalPendingPrior = selectedPendingPrior.reduce((sum, p) => sum + p.pending, 0);
+  const selectedCombinedNet = (selectedInfo?.net ?? 0) + selectedTotalPendingPrior;
+
   // ── PDF generation ────────────────────────────────────────────────────────
 
   const handleGenerateForTenant = async (info: typeof perTenantInfo[0]) => {
@@ -663,72 +670,6 @@ export default function ApartmentBillingPanel({
                 </button>
               ) : <span />}
 
-            {/* Pending Nachzahlungen from previous years */}
-            {(pendingPriorByTenant.get(String(selectedInfo.tenant.id ?? "")) ?? []).map(p => {
-              const tenantId = String(selectedInfo.tenant.id ?? "");
-              const aptId    = String(apartment?.id ?? "");
-              const pKey     = `${tenantId}-${p.year}`;
-              const pForm    = settlementForms[pKey] ?? null;
-              return (
-                <div key={p.year} className="space-y-1.5">
-                  <div className="flex items-center gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
-                    <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                    <span className="flex-1">{t("settlement.pendingFrom", { year: p.year })}</span>
-                    <span className="font-semibold tabular-nums">€ {formatEur(p.pending)}</span>
-                    {!pForm && onAddNebenkostenSettlement && (
-                      <button
-                        className="ml-1 font-medium underline hover:no-underline"
-                        onClick={() => setSettlementForms(prev => ({ ...prev, [pKey]: { date: new Date().toISOString().split("T")[0], amount: p.pending.toFixed(2), notes: "" } }))}
-                      >
-                        {t("settlement.add")}
-                      </button>
-                    )}
-                  </div>
-                  {pForm && (
-                    <div className="flex flex-wrap items-end gap-2 pt-1">
-                      <div className="space-y-0.5">
-                        <p className="text-[10px] text-muted-foreground">{t("settlement.date")}</p>
-                        <Input className="h-7 text-xs w-32" type="date"
-                          value={pForm.date}
-                          onChange={e => setSettlementForms(prev => ({ ...prev, [pKey]: { ...prev[pKey]!, date: e.target.value } }))} />
-                      </div>
-                      <div className="space-y-0.5">
-                        <p className="text-[10px] text-muted-foreground">{t("settlement.amount")}</p>
-                        <Input className="h-7 text-xs w-24" type="number" step="0.01" min="0"
-                          value={pForm.amount}
-                          onChange={e => setSettlementForms(prev => ({ ...prev, [pKey]: { ...prev[pKey]!, amount: e.target.value } }))} />
-                      </div>
-                      <div className="space-y-0.5 flex-1 min-w-[100px]">
-                        <p className="text-[10px] text-muted-foreground">{t("settlement.notes")}</p>
-                        <Input className="h-7 text-xs" placeholder="optional"
-                          value={pForm.notes}
-                          onChange={e => setSettlementForms(prev => ({ ...prev, [pKey]: { ...prev[pKey]!, notes: e.target.value } }))} />
-                      </div>
-                      <Button size="sm" className="h-7 text-xs"
-                        disabled={!pForm.date || !pForm.amount}
-                        onClick={() => {
-                          onAddNebenkostenSettlement?.({
-                            apartmentId: aptId,
-                            tenantId,
-                            year: p.year,
-                            amount: parseFloat(pForm.amount),
-                            date: pForm.date,
-                            notes: pForm.notes || undefined,
-                          });
-                          setSettlementForms(prev => ({ ...prev, [pKey]: null }));
-                        }}>
-                        {t("settlement.save")}
-                      </Button>
-                      <Button size="sm" variant="ghost" className="h-7 text-xs"
-                        onClick={() => setSettlementForms(prev => ({ ...prev, [pKey]: null }))}>
-                        {t("settlement.cancel")}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
             {/* Manual opening balance from a previous year — for data the system never computed (e.g. first-time setup) */}
             {onMarkNkOutstanding && (() => {
               const tenantId = String(selectedInfo.tenant.id ?? "");
@@ -782,37 +723,26 @@ export default function ApartmentBillingPanel({
               <span className="text-muted-foreground">{t("prepayment")}</span>
               <span className="tabular-nums text-muted-foreground">− € {formatEur(selectedInfo.prepayment)}</span>
             </div>
+
+            {/* Outstanding balances from previous years — folded into the Nachzahlung/Gutschrift below */}
+            {selectedPendingPrior.map(p => (
+              <div key={p.year} className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">{t("settlement.pendingFrom", { year: p.year })}</span>
+                <span className="tabular-nums text-muted-foreground">€ {formatEur(p.pending)}</span>
+              </div>
+            ))}
+
             <div className="flex items-center justify-between text-sm border-t pt-2.5">
               <span className="font-semibold">
-                {selectedInfo.net < 0 ? "Gutschrift" : t("netPayment")}
+                {selectedCombinedNet < 0 ? "Gutschrift" : t("netPayment")}
               </span>
               <span className={cn(
                 "tabular-nums font-semibold",
-                selectedInfo.net >= 0 ? "text-destructive" : "text-green-600"
+                selectedCombinedNet >= 0 ? "text-destructive" : "text-green-600"
               )}>
-                € {formatEur(Math.abs(selectedInfo.net))}
+                € {formatEur(Math.abs(selectedCombinedNet))}
               </span>
             </div>
-
-            
-
-            
-
-            {/* Combined total this year + any unpaid prior-year balance */}
-            {(() => {
-              const pendings = pendingPriorByTenant.get(String(selectedInfo.tenant.id ?? "")) ?? [];
-              const totalPendingPrior = pendings.reduce((sum, p) => sum + p.pending, 0);
-              if (totalPendingPrior <= 0.005) return null;
-              const combined = selectedInfo.net + totalPendingPrior;
-              return (
-                <div className="flex items-center justify-between rounded border border-amber-300 bg-amber-100/60 px-2 py-1.5 text-xs">
-                  <span className="font-medium text-amber-900">{t("settlement.combinedTotal")}</span>
-                  <span className={`font-semibold tabular-nums ${combined >= 0 ? "text-destructive" : "text-green-600"}`}>
-                    € {formatEur(Math.abs(combined))}
-                  </span>
-                </div>
-              );
-            })()}
 
             <div className="flex items-center justify-between gap-2 pt-1">
               
