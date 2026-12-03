@@ -21,33 +21,10 @@ import PendingTasksWidget from "../components/dashboard/PendingTasksWidget";
 import TrialBanner from "../components/trial/TrialBanner";
 import TreeNav from "../components/nav/TreeNav";
 import PropertyNebenkostenPanel from "../components/billing/PropertyNebenkostenPanel";
+import { readNavState, writeNavState } from "../lib/navPersistence";
 
 const PENDING_MIGRATION_KEY = "pm-pending-migration";
 const MIN_TASKS_YEAR = new Date().getFullYear() - 20;
-
-// Which top-level tab/property/apartment/garage/tenant the user had open,
-// persisted independently from the CLJS app-db's own localStorage dump (that
-// one serializes the *entire* re-frame db through pr-str/read-string, so any
-// non-EDN-safe value anywhere in it silently breaks restoration of everything
-// at once — this is a small, plain-JSON slice that can't suffer that).
-const NAV_STATE_KEY = "pm-dashboard-nav";
-
-function readNavState(): Record<string, any> {
-  try {
-    const raw = localStorage.getItem(NAV_STATE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeNavState(state: Record<string, any>) {
-  try {
-    localStorage.setItem(NAV_STATE_KEY, JSON.stringify(state));
-  } catch {
-    // localStorage unavailable (private mode, quota, ...) — navigation just won't persist.
-  }
-}
 
 function SidebarContent({
   activeTab,
@@ -301,26 +278,33 @@ export default function Dashboard(props) {
       if (prop) {
         setSelectedProperty(prop);
         if (initialNav.selectedApartmentId) {
-          props.onSelectApartmentInline?.(initialNav.selectedApartmentId, "tenants");
+          props.onSelectApartmentInline?.(initialNav.selectedApartmentId, initialNav.apartmentTab ?? "tenants");
         } else if (initialNav.selectedGarageId) {
           props.onSelectGarageInline?.(initialNav.selectedGarageId);
         }
       }
     } else if (initialNav.activeTab === "apartments" && initialNav.selectedApartmentId) {
-      props.onSelectApartmentInline?.(initialNav.selectedApartmentId, "tenants");
+      props.onSelectApartmentInline?.(initialNav.selectedApartmentId, initialNav.apartmentTab ?? "tenants");
     } else if (initialNav.activeTab === "tenants" && initialNav.selectedTenantId) {
       props.onNavigateToTenant?.(initialNav.selectedTenantId);
     }
   }, [props.properties]);
 
-  // Keep the persisted nav state in sync with what's actually on screen.
+  // Keep the persisted nav state in sync with what's actually on screen. The
+  // apartment's own inner tab (`apartmentTab`) is written by ApartmentView
+  // itself as the user clicks around it — here we only clear it when the
+  // selected apartment changes, so a stale tab from a *different* apartment
+  // never gets applied to the next one.
   useEffect(() => {
+    const prevAptId = readNavState().selectedApartmentId ?? null;
+    const nextAptId = props.selectedApartmentId != null ? String(props.selectedApartmentId) : null;
     writeNavState({
       activeTab,
       selectedPropertyId:  selectedProperty ? String(selectedProperty.id) : null,
-      selectedApartmentId: props.selectedApartmentId != null ? String(props.selectedApartmentId) : null,
+      selectedApartmentId: nextAptId,
       selectedGarageId:    props.selectedGarageId != null ? String(props.selectedGarageId) : null,
       selectedTenantId:    props.selectedTenantId != null ? String(props.selectedTenantId) : null,
+      ...(nextAptId !== prevAptId ? { apartmentTab: null } : {}),
     });
   }, [activeTab, selectedProperty, props.selectedApartmentId, props.selectedGarageId, props.selectedTenantId]);
 

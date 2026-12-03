@@ -19,6 +19,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import ApartmentBillingPanel from "../billing/ApartmentBillingPanel";
 import { markCostSyncYear, markCostSyncYearsForDateChange } from "../../lib/aptCostSync";
+import { writeNavState } from "../../lib/navPersistence";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
@@ -380,6 +381,7 @@ export default function ApartmentView({
   const [activeTab, setActiveTabState] = useState<"tenants" | "rent" | "costs" | "nebenkosten" | "settings">(initialTab ?? "tenants");
   const setActiveTab = (tab: "tenants" | "rent" | "costs" | "nebenkosten" | "settings") => {
     setActiveTabState(tab);
+    writeNavState({ apartmentTab: tab });
     onTabChange?.(tab);
   };
 

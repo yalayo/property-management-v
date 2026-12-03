@@ -12,6 +12,7 @@ import AddApartment from "../apartments/AddApartment";
 import AddGarage from "../apartments/AddGarage";
 import { getApartmentsForProperty, getTenantsForPropertyApartments, getApartmentCode } from "../../lib/propertyUtils";
 import PropertyNebenkostenPanel from "../billing/PropertyNebenkostenPanel";
+import { readNavState, writeNavState } from "../../lib/navPersistence";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
 
@@ -538,6 +539,12 @@ export default function PropertyDetail({
     String(g["property-id"] ?? g.property_id ?? g.propertyId ?? "") === String(property.id)
   );
 
+  const [activeDetailTab, setActiveDetailTab] = useState<string>(() => readNavState().propertyDetailTab || "stammdaten");
+  const handleDetailTabChange = (tab: string) => {
+    setActiveDetailTab(tab);
+    writeNavState({ propertyDetailTab: tab });
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
@@ -548,7 +555,7 @@ export default function PropertyDetail({
         <h2 className="text-xl font-bold">{property.name}</h2>
       </div>
 
-      <Tabs defaultValue="stammdaten">
+      <Tabs value={activeDetailTab} onValueChange={handleDetailTabChange}>
         <TabsList className="w-full">
           <TabsTrigger value="stammdaten" className="flex-1">
             {"Stammdaten"}
