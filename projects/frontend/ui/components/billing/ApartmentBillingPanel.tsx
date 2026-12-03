@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, XCircle, FileText, Pencil, CalendarClock } from "lucide-react";
 import { Button } from "../ui/button";
@@ -324,7 +324,10 @@ export default function ApartmentBillingPanel({
         ...propertyCosts.map((c: any) => Number(c.year)),
         ...markerYears,
       ])]
-        .filter(y => y >= year - 5 && y < year)
+        // A marker (manual or system) only applies to a year this tenant actually
+        // lived here — otherwise it's stale/misattributed data from a previous
+        // occupant of the same apartment and must not surface for this tenant.
+        .filter(y => y >= year - 5 && y < year && tenantDaysInYear(tenant, y) > 0)
         .sort((a, b) => a - b);
       const pendings: { year: number; pending: number }[] = [];
       for (const py of priorYears) {
@@ -342,6 +345,52 @@ export default function ApartmentBillingPanel({
     }
     return result;
   }, [tenantsForApt, apartment, year, propertyCosts, aptCosts, rentPayments, nebenkostenSettlements, nkOutstandings]);
+
+  // Keep "system"-sourced markers in sync with the live computation. Unlike a
+  // manual entry (a placeholder for a year the system has no data for, meant
+  // to stay fixed), a system marker was derived FROM a computation — if the
+  // underlying cost/tenant data for that year is corrected afterwards, the
+  // remembered amount goes stale while still feeding this and future years'
+  // Nachzahlung totals. Re-upserts (persists) the fresh amount automatically.
+  const syncingNkOutstanding = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!apartment || !onMarkNkOutstanding) return;
+    const aptId = String(apartment.id);
+    for (const marker of nkOutstandings) {
+      // Markers created before the "source" field existed have no value here
+      // at all — they were all created through the computed "mark unpaid"
+      // flow, so treat missing source the same as "system". Only an explicit
+      // "manual" is exempt from auto-sync.
+      if (String(marker["apartment-id"]) !== aptId || marker.source === "manual") continue;
+      // Look up the tenant from the full (unfiltered-by-year) list — the
+      // marker's year may be one this apartment's CURRENT tenant filter
+      // doesn't include (e.g. a previous occupant's year).
+      const tenant = tenants.find((t: any) => String(t.id) === String(marker["tenant-id"]));
+      if (!tenant) continue;
+      const my = Number(marker.year);
+      if (tenantDaysInYear(tenant, my) <= 0) continue;
+      const net = computeTenantNetForYear(tenant, my);
+      if (net == null) continue;
+      const settled = nebenkostenSettlements
+        .filter(s => String(s["apartment-id"]) === aptId && String(s["tenant-id"]) === String(marker["tenant-id"]) && Number(s.year) === my)
+        .reduce((sum, s) => sum + Number(s.amount ?? 0), 0);
+      const live = net - settled;
+      if (live <= 0.005) continue;
+      const stored = Number(marker.amount ?? 0);
+      const key = `${aptId}:${marker["tenant-id"]}:${my}`;
+      if (Math.abs(live - stored) <= 0.005) { syncingNkOutstanding.current.delete(key); continue; }
+      if (syncingNkOutstanding.current.has(key)) continue;
+      syncingNkOutstanding.current.add(key);
+      onMarkNkOutstanding({
+        apartmentId: aptId,
+        tenantId: String(marker["tenant-id"]),
+        year: my,
+        amount: live,
+        date: new Date().toISOString().split("T")[0],
+        source: "system",
+      });
+    }
+  }, [nkOutstandings, tenants, apartment, propertyCosts, aptCosts, rentPayments, nebenkostenSettlements, onMarkNkOutstanding]);
 
   // Prior-year outstanding balances folded into this year's Nachzahlung/Gutschrift
   const selectedPendingPrior = selectedInfo
@@ -676,6 +725,12 @@ export default function ApartmentBillingPanel({
               const aptId    = String(apartment?.id ?? "");
               const form     = manualPriorForms[tenantId] ?? null;
               if (!form) return null;
+              const formYear = parseInt(form.year, 10);
+              // A manual entry is only meaningful for a year this tenant actually
+              // rented the apartment (per their recorded dates) — otherwise there's
+              // nothing to record a balance against, and the entry would silently
+              // never surface anywhere (pendingPriorByTenant excludes it too).
+              const noResidency = !isNaN(formYear) && tenantDaysInYear(selectedInfo.tenant, formYear) <= 0;
               return (
                 <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-2">
                   <p className="text-[11px] leading-snug text-amber-800">{t("settlement.manualPriorWarning")}</p>
@@ -693,7 +748,7 @@ export default function ApartmentBillingPanel({
                         onChange={e => setManualPriorForms(prev => ({ ...prev, [tenantId]: { ...prev[tenantId]!, amount: e.target.value } }))} />
                     </div>
                     <Button size="sm" className="h-7 text-xs"
-                      disabled={!form.year || !form.amount || parseInt(form.year, 10) >= year}
+                      disabled={!form.year || !form.amount || isNaN(formYear) || formYear >= year || noResidency}
                       onClick={() => {
                         onMarkNkOutstanding({
                           apartmentId: aptId,
@@ -701,6 +756,7 @@ export default function ApartmentBillingPanel({
                           year: parseInt(form.year, 10),
                           amount: parseFloat(form.amount),
                           date: new Date().toISOString().split("T")[0],
+                          source: "manual",
                         });
                         setManualPriorForms(prev => ({ ...prev, [tenantId]: null }));
                       }}>
@@ -711,6 +767,11 @@ export default function ApartmentBillingPanel({
                       {t("settlement.cancel")}
                     </Button>
                   </div>
+                  {noResidency && (
+                    <p className="text-[11px] leading-snug text-destructive">
+                      {t("settlement.manualPriorNoResidency", { year: formYear })}
+                    </p>
+                  )}
                 </div>
               );
             })()}
@@ -772,40 +833,46 @@ export default function ApartmentBillingPanel({
                           {t("settlement.add")}
                         </button>
                       )}
-                      {outstandingMarker ? (
-                        <span
-                          className="flex items-center gap-1.5 text-xs text-amber-700 min-w-0"
-                          title={t("settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
-                        >
-                          <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {t("settlement.markedUnpaidShort", { year, amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                      {outstandingMarker && (() => {
+                        const isManual = outstandingMarker.source === "manual";
+                        return (
+                          <span
+                            className="flex items-center gap-1.5 text-xs text-amber-700 min-w-0"
+                            title={t(isManual ? "settlement.markedUnpaidManual" : "settlement.markedUnpaid", { amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                          >
+                            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {t(isManual ? "settlement.markedUnpaidManualShort" : "settlement.markedUnpaidShort", { year, amount: formatEur(Number(outstandingMarker.amount ?? 0)) })}
+                            </span>
+                            {onUnmarkNkOutstanding && (
+                              <button className="underline hover:no-underline shrink-0"
+                                onClick={() => onUnmarkNkOutstanding(String(outstandingMarker.id))}>
+                                {t("settlement.unmark")}
+                              </button>
+                            )}
                           </span>
-                          {onUnmarkNkOutstanding && (
-                            <button className="underline hover:no-underline shrink-0"
-                              onClick={() => onUnmarkNkOutstanding(String(outstandingMarker.id))}>
-                              {t("settlement.unmark")}
-                            </button>
-                          )}
-                        </span>
-                      ) : (
+                        );
+                      })()}
+                      {/* No marker yet, or only a manual placeholder — the system-computed
+                          remaining balance can (re)mark it, overriding any manual entry. */}
+                      {(!outstandingMarker || outstandingMarker.source === "manual") &&
                         remaining > 0.005 && onMarkNkOutstanding && (
                           <button
                             className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 font-medium shrink-0"
-                            title={t("settlement.markUnpaid")}
+                            title={outstandingMarker ? t("settlement.useCalculatedAmount", { amount: formatEur(remaining) }) : t("settlement.markUnpaid")}
                             onClick={() => onMarkNkOutstanding({
                               apartmentId: aptId,
                               tenantId,
                               year,
                               amount: remaining,
                               date: new Date().toISOString().split("T")[0],
+                              source: "system",
                             })}
                           >
                             <XCircle className="h-3.5 w-3.5" />
-                            {t("settlement.markUnpaidShort")}
+                            {outstandingMarker ? t("settlement.useCalculatedAmountShort") : t("settlement.markUnpaidShort")}
                           </button>
-                        )
-                      )}
+                        )}
                     </div>
 
                     <Button

@@ -431,7 +431,8 @@
                                                                                      :tenant-id    (:tenantId d)
                                                                                      :year         (:year d)
                                                                                      :amount       (:amount d)
-                                                                                     :date         (:date d)}]))))
+                                                                                     :date         (:date d)
+                                                                                     :source       (:source d)}]))))
                                                :on-unmark-nk-outstanding    (when can-create?
                                                                               (fn [id]
                                                                                 (re-frame/dispatch
@@ -882,7 +883,8 @@
                       :tenant-id    (:tenantId d)
                       :year         (:year d)
                       :amount       (:amount d)
-                      :date         (:date d)}]))))
+                      :date         (:date d)
+                      :source       (:source d)}]))))
            :onUnmarkNkOutstanding
              (when can-create?
                (fn [id]

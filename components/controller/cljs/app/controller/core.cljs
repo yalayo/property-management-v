@@ -1158,7 +1158,13 @@
 (defn- handle-upsert-nk-outstanding! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [apartment-id tenant-id year amount date]} data]
+      ;; A "system" marker (computed from real settlement data, e.g. via the
+      ;; "mark unpaid" button once a year's Nebenkosten/payments exist) always
+      ;; overrides a "manual" one (a placeholder entered for a year the system
+      ;; had no data for yet) for the same apartment/tenant/year, since the
+      ;; upsert key below is unchanged — the newer write simply replaces it.
+      (let [{:keys [apartment-id tenant-id year amount date source]} data
+            source (or source "system")]
         (js-await [eids ((:q storage) {:where [['?e :nk-outstanding/apartment-id apartment-id]
                                                ['?e :nk-outstanding/tenant-id tenant-id]
                                                ['?e :nk-outstanding/year year]
@@ -1173,7 +1179,8 @@
                                   :nk-outstanding/tenant-id       tenant-id
                                   :nk-outstanding/year            year
                                   :nk-outstanding/amount          amount
-                                  :nk-outstanding/date            date}] nil)]
+                                  :nk-outstanding/date            date
+                                  :nk-outstanding/source          source}] nil)]
                               {:tx-id tx-id})))))))
 
 (defn- handle-delete-nk-outstanding! [storage data user]
