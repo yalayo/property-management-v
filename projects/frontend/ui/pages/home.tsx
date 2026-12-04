@@ -24,6 +24,7 @@ import SkoolCommunity from "../components/landing/SkoolCommunity";
 import BottomCTA from "../components/landing/BottomCTA";
 import Footer from "../components/landing/Footer";
 import GuestDashboard, { type GuestUser, type GuestProperty } from "../components/landing/GuestDashboard";
+import FloatingLanguageSwitcher from "../components/common/FloatingLanguageSwitcher";
 import { usePageTracking } from "../hooks/use-page-tracking";
 
 // ── API URL helper ────────────────────────────────────────────────────────────
@@ -264,6 +265,8 @@ export default function Home(props) {
 
   return (
     <div className="min-h-screen bg-white flex flex-col font-sans">
+
+      <FloatingLanguageSwitcher />
 
       {/* ── Guest profile modal ────────────────────────────────────────────── */}
       <Dialog open={showGuestModal} onOpenChange={setShowGuestModal}>

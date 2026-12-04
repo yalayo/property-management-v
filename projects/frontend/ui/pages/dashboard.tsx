@@ -5,6 +5,7 @@ import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
 import { useTranslation } from "react-i18next";
+import i18n from "../lib/i18n";
 import { Button } from "../components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
@@ -244,6 +245,14 @@ export default function Dashboard(props) {
   useEffect(() => {
     if (props.onLoadData) props.onLoadData();
   }, [props.userKey]);
+
+  // Language follows the org's market (UK -> English, DE -> German) on
+  // login — the LanguageSwitcher in the top bar can still override it
+  // afterwards; this only re-fires when the market itself changes.
+  useEffect(() => {
+    const lang = props.userMarket === "UK" ? "en" : "de";
+    if (i18n.language !== lang) i18n.changeLanguage(lang);
+  }, [props.userMarket]);
 
   useEffect(() => {
     const raw = localStorage.getItem(PENDING_MIGRATION_KEY);
