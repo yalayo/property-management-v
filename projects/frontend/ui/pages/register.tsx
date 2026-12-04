@@ -102,15 +102,15 @@ export default function Register(props) {
             </ul>
           </div>
         </div>
-        <div className="w-full md:w-1/2 flex items-center justify-center">
-          <Card className="w-[350px] sm:w-[400px] shadow-lg">
-            <CardHeader>
-              <CardTitle className="text-2xl text-center">{t("register.title")}</CardTitle>
+        <div className="w-full md:w-1/2 flex items-center justify-center px-4 py-10 sm:px-6">
+          <Card className="w-full max-w-sm sm:max-w-md shadow-lg">
+            <CardHeader className="p-5 sm:p-6">
+              <CardTitle className="text-xl sm:text-2xl text-center">{t("register.title")}</CardTitle>
               <CardDescription className="text-center">
                 {t("register.subtitle")}
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-5 sm:p-6 pt-0">
               <Form {...form}>
                 <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
                   <FormField
@@ -190,7 +190,7 @@ export default function Register(props) {
                 </form>
               </Form>
             </CardContent>
-            <CardFooter className="flex flex-col space-y-2">
+            <CardFooter className="flex flex-col space-y-2 p-5 sm:p-6 pt-0">
               <div className="text-sm text-muted-foreground text-center">
                 {t("register.hasAccount")}{" "}
                 <button

@@ -293,7 +293,23 @@ export default function Home(props) {
   return (
     <div className="min-h-screen bg-white flex flex-col font-sans">
 
-      <FloatingLanguageSwitcher />
+      {/* ── Sign in / sign up + language, floating top-right, visible from the start ── */}
+      <div className="fixed top-4 right-4 sm:top-6 sm:right-6 z-50 flex flex-wrap justify-end items-center gap-2 max-w-[calc(100vw-2rem)]">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="bg-white/95 backdrop-blur shadow-lg ring-1 ring-slate-200 hover:bg-white"
+          onClick={() => { trackCTA("header_sign_in", "header"); onSignIn?.(); }}
+        >
+          <LogIn className="h-3.5 w-3.5 mr-1.5" />
+          {tHome("signIn")}
+        </Button>
+        <Button size="sm" className="shadow-lg" onClick={handleSignUp}>
+          <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+          {tHome("createAccount")}
+        </Button>
+        <FloatingLanguageSwitcher />
+      </div>
 
       {/* ── Guest profile modal ────────────────────────────────────────────── */}
       <Dialog open={showGuestModal} onOpenChange={setShowGuestModal}>

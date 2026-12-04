@@ -7,6 +7,8 @@ const LANGUAGES = [
   { code: "de", label: "DE" },
 ] as const;
 
+// A plain pill — the caller (e.g. the fixed top-right cluster in home.tsx)
+// owns the floating/positioning so it can sit flush alongside other controls.
 export default function FloatingLanguageSwitcher() {
   const { i18n: i18nInstance } = useTranslation();
   const current = i18nInstance.language;
@@ -17,13 +19,13 @@ export default function FloatingLanguageSwitcher() {
   };
 
   return (
-    <div className="fixed top-5 right-4 sm:right-6 z-50 flex items-center gap-0.5 rounded-full bg-white/95 backdrop-blur shadow-lg ring-1 ring-slate-200 px-1.5 py-1">
+    <div className="flex items-center gap-1 rounded-full bg-white/95 backdrop-blur shadow-lg ring-1 ring-slate-200 px-2 py-1.5">
       {LANGUAGES.map(({ code, label }) => (
         <button
           key={code}
           onClick={() => changeLanguage(code)}
           className={
-            "px-2.5 py-1 text-xs font-semibold rounded-full transition-colors " +
+            "px-3 py-1.5 text-xs font-semibold rounded-full transition-colors " +
             (current === code
               ? "bg-primary text-white"
               : "text-slate-500 hover:text-slate-800")
