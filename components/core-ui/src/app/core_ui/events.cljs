@@ -118,14 +118,15 @@
 
 (re-frame/reg-event-fx ::api-failure
   interceptors
-  (fn [{:keys [db]} [_ on-failure error]]
+  (fn [_ [_ on-failure error]]
     (let [status    (:status error)
           response  (:response error)
           auth-err? (or (= 401 status)
                         (= :unauthenticated (:error response))
                         (= :unauthorized    (:error response)))]
       (if auth-err?
-        {:db           (dissoc db :user)
+        ;; Full reset — see ::logout above.
+        {:db           {}
          :rules/logout nil}
         (when on-failure
           {:dispatch (conj (if (vector? on-failure) on-failure [on-failure]) error)})))))
@@ -421,8 +422,11 @@
 
 (re-frame/reg-event-fx ::logout
   [->local-store]
-  (fn [{:keys [db]} _]
-    {:db           (dissoc db :user)
+  (fn [_ _]
+    ;; Full reset — see app.main-ui.events/sign-out for why a partial
+    ;; (dissoc db :user) leaks stale cross-account state through the shared
+    ;; "props-state" localStorage blob.
+    {:db           {}
      :rules/logout nil}))
 
 ;; ── Admin dashboard events ────────────────────────────────────────────────────

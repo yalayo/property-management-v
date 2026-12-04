@@ -560,7 +560,13 @@
                                                        (.then (fn [_] (re-frame/dispatch [::tax-events/load-uk-obligations])))))
                                                :on-set-hmrc-nino
                                                  (fn [nino]
-                                                   (re-frame/dispatch [::tax-events/set-hmrc-nino nino]))}])
+                                                   (re-frame/dispatch [::tax-events/set-hmrc-nino nino]))
+                                               :on-navigate-to-properties
+                                                 (fn [] (re-frame/dispatch [::events/set-dashboard-tab "properties"]))
+                                               :on-navigate-to-apartment
+                                                 (fn [apt-id tab]
+                                                   (re-frame/dispatch [::apartment-events/select-apartment apt-id tab])
+                                                   (re-frame/dispatch [::events/set-dashboard-tab "apartments"]))}])
            :expensesView       (r/as-element [expense-types-comp
                                               {:expenseTypes (clj->js expense-types)
                                                :isReadOnly   (not can-create?)

@@ -1550,6 +1550,7 @@
                                                              rent-payments)]
                                    :when (not has-payment?)]
                                {:tenant-id (str (:db/id tenant))
+                                :apartment-id (str (:tenant/apartment-id tenant))
                                 :apartment-code (:apartment/code apt)
                                 :year y :month m})
                              (vec))

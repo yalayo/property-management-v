@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, XCircle, PlugZap, RefreshCw, Send, FileCheck2, Trash2, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "../ui/button";
@@ -74,7 +74,7 @@ type ReadinessIssue = {
   key: string;
   severity: "error" | "warning";
   count?: number;
-  details?: { "apartment-code"?: string; year: number; month: number }[];
+  details?: { "apartment-id"?: string; "apartment-code"?: string; year: number; month: number }[];
 };
 
 type PeriodSummary = {
@@ -111,6 +111,8 @@ type Props = {
   onSubmitMtdFinal?: (data: any) => void;
   onRefreshMtdObligations?: (data: any) => void;
   onLoadPeriodSummary?: (data: { periodStart: string; periodEnd: string }) => void;
+  onNavigateToProperties?: () => void;
+  onNavigateToApartment?: (aptId: string, tab: string) => void;
 };
 
 export default function MtdDashboard({
@@ -134,8 +136,14 @@ export default function MtdDashboard({
   onRefreshMtdObligations,
   onLoadPeriodSummary,
   onSetHmrcNino,
+  onNavigateToProperties,
+  onNavigateToApartment,
 }: Props) {
   const { t } = useTranslation("mtd");
+  const hmrcCardRef = useRef<HTMLDivElement>(null);
+  const incomeExpenseRef = useRef<HTMLDivElement>(null);
+  const scrollToHmrcCard = () => hmrcCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const scrollToIncomeExpense = () => incomeExpenseRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   const [ninoInput, setNinoInput] = useState<string>(hmrcConnection.nino ?? "");
   const [editingNino, setEditingNino] = useState(false);
   useEffect(() => { setNinoInput(hmrcConnection.nino ?? ""); setEditingNino(false); }, [hmrcConnection.nino]);
@@ -205,7 +213,7 @@ export default function MtdDashboard({
 
   return (
     <div className="space-y-4">
-      <Card>
+      <Card ref={hmrcCardRef}>
         <CardHeader><CardTitle className="text-base">{t("hmrcConnection.title")}</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">{t("hmrcConnection.sandboxNotice")}</p>
@@ -329,24 +337,53 @@ export default function MtdDashboard({
                 {isReady ? t("readiness.ready") : t("readiness.notReady")}
               </p>
               {readiness.issues.map((issue, idx) => (
-                <p key={idx} className={`text-xs ${issue.severity === "error" ? "text-destructive" : "text-amber-700"}`}>
-                  {t(`readiness.issues.${issue.key}`, { count: issue.count })}
+                <div key={idx} className={`text-xs ${issue.severity === "error" ? "text-destructive" : "text-amber-700"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{t(`readiness.issues.${issue.key}`, { count: issue.count })}</span>
+                    {issue.key === "no-properties" && onNavigateToProperties && (
+                      <Button size="sm" variant="outline" className="h-6 text-xs shrink-0" onClick={onNavigateToProperties}>
+                        {t("readiness.actions.addProperty")}
+                      </Button>
+                    )}
+                    {(issue.key === "not-connected" || issue.key === "no-nino" || issue.key === "no-business-id") && (
+                      <Button size="sm" variant="outline" className="h-6 text-xs shrink-0" onClick={scrollToHmrcCard}>
+                        {t("readiness.actions.goToConnection")}
+                      </Button>
+                    )}
+                    {issue.key === "no-activity" && (
+                      <Button size="sm" variant="outline" className="h-6 text-xs shrink-0" onClick={scrollToIncomeExpense}>
+                        {t("readiness.actions.enterIncomeExpenses")}
+                      </Button>
+                    )}
+                  </div>
                   {issue.key === "missing-rent-months" && issue.details && (
-                    <span className="block text-muted-foreground mt-0.5">
+                    <div className="flex flex-wrap gap-1 mt-1">
                       {issue.details.slice(0, 5).map((d, i) => (
-                        <span key={i}>{d["apartment-code"] ?? "?"} {d.month}/{d.year}{i < Math.min(5, issue.details!.length) - 1 ? ", " : ""}</span>
+                        onNavigateToApartment && d["apartment-id"] ? (
+                          <button
+                            key={i}
+                            onClick={() => onNavigateToApartment(d["apartment-id"]!, "rent")}
+                            className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                          >
+                            {d["apartment-code"] ?? "?"} {d.month}/{d.year}
+                          </button>
+                        ) : (
+                          <span key={i} className="text-muted-foreground">{d["apartment-code"] ?? "?"} {d.month}/{d.year}</span>
+                        )
                       ))}
-                      {issue.details.length > 5 && ` +${issue.details.length - 5} more`}
-                    </span>
+                      {issue.details.length > 5 && (
+                        <span className="text-muted-foreground">+{issue.details.length - 5} more</span>
+                      )}
+                    </div>
                   )}
-                </p>
+                </div>
               ))}
             </div>
           </CardContent>
         </Card>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div ref={incomeExpenseRef} className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card>
           <CardHeader><CardTitle className="text-base">{t("income.title", { taxYear })}</CardTitle></CardHeader>
           <CardContent className="space-y-2">

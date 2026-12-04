@@ -91,8 +91,14 @@
 (re-frame/reg-event-fx
  ::sign-out
  [local-storage-interceptor]
- (fn [{:keys [db]} _]
-   {:db           (dissoc db :user)
+ (fn [_ _]
+   ;; Full reset, not just (dissoc db :user) — this db is a single shared
+   ;; localStorage blob ("props-state") across every *-ui component, so
+   ;; leaving stale keys around (market, selected apartment/tenant, MTD
+   ;; tax-year, survey progress, etc.) bleeds into the next login in this
+   ;; browser, even for a different org/market. A fresh login re-fetches
+   ;; everything it needs anyway.
+   {:db           {}
     :rules/logout nil}))
 
 (re-frame/reg-event-db

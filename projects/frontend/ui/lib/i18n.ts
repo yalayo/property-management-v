@@ -1416,6 +1416,11 @@ const resources = {
           "missing-rent-months": "Rent payment not recorded for {{count}} tenant-month(s) in this period:",
           "no-activity": "No income or expenses recorded for this period yet — double check nothing was missed before submitting a zero update.",
         },
+        actions: {
+          addProperty: "Add property",
+          goToConnection: "Go to connection",
+          enterIncomeExpenses: "Enter income/expenses",
+        },
       },
     },
   },
@@ -2835,6 +2840,11 @@ const resources = {
           "no-properties": "Noch keine Immobilien angelegt.",
           "missing-rent-months": "Für {{count}} Mieter-Monat(e) in diesem Zeitraum wurde keine Mietzahlung erfasst:",
           "no-activity": "Für diesen Zeitraum wurden noch keine Einnahmen oder Ausgaben erfasst — bitte vor dem Einreichen einer Nullmeldung noch einmal prüfen.",
+        },
+        actions: {
+          addProperty: "Immobilie hinzufügen",
+          goToConnection: "Zur Verbindung",
+          enterIncomeExpenses: "Einnahmen/Ausgaben eingeben",
         },
       },
     },

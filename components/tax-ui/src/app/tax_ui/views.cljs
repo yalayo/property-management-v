@@ -18,7 +18,8 @@
   (fn [{:keys [properties is-read-only? on-add-uk-rental-income on-delete-uk-rental-income
                on-add-uk-rental-expense on-delete-uk-rental-expense
                on-connect-hmrc on-disconnect-hmrc on-submit-mtd-quarterly
-               on-submit-mtd-final on-refresh-mtd-obligations on-set-hmrc-nino]}]
+               on-submit-mtd-final on-refresh-mtd-obligations on-set-hmrc-nino
+               on-navigate-to-properties on-navigate-to-apartment]}]
     (let [uk-rental-incomes  @(re-frame/subscribe [::subs/uk-rental-incomes])
           uk-rental-expenses @(re-frame/subscribe [::subs/uk-rental-expenses])
           hmrc-connection    @(re-frame/subscribe [::subs/hmrc-connection])
@@ -46,6 +47,8 @@
         :onSubmitMtdFinal        (when-not is-read-only? on-submit-mtd-final)
         :onRefreshMtdObligations (when-not is-read-only? on-refresh-mtd-obligations)
         :onSetHmrcNino           (when-not is-read-only? on-set-hmrc-nino)
+        :onNavigateToProperties  on-navigate-to-properties
+        :onNavigateToApartment   on-navigate-to-apartment
         :onLoadPeriodSummary     (fn [data]
                                     (let [d (js->clj data :keywordize-keys true)]
                                       (re-frame/dispatch
