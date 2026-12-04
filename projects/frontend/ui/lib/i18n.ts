@@ -1367,6 +1367,7 @@ const resources = {
         ninoEdit: "Edit",
         ninoCancel: "Cancel",
         ninoHint: "Needed to look up your HMRC business ID — set this before connecting, or any time after.",
+        businessLookupError: "HMRC lookup failed: {{error}}",
       },
       income: {
         title: "Rental Income — {{taxYear}}",
@@ -2786,6 +2787,7 @@ const resources = {
         ninoEdit: "Bearbeiten",
         ninoCancel: "Abbrechen",
         ninoHint: "Wird benötigt, um Ihre HMRC-Business-ID zu ermitteln — vor oder nach dem Verbinden einstellbar.",
+        businessLookupError: "HMRC-Abfrage fehlgeschlagen: {{error}}",
       },
       income: {
         title: "Mieteinnahmen — {{taxYear}}",

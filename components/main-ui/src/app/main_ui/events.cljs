@@ -151,6 +151,28 @@
                [::admin-set-plan-ok email tier]
                [::admin-set-plan-error]]}))
 
+(re-frame/reg-event-db
+ ::admin-set-org-demo-ok
+ (fn [db [_ email demo _response]]
+   (update-in db [:admin :users]
+              (fn [users]
+                (mapv (fn [u] (if (= (:email u) email) (assoc u :demo demo) u))
+                      (or users []))))))
+
+(re-frame/reg-event-db
+ ::admin-set-org-demo-error
+ (fn [db [_ _error]]
+   db))
+
+(re-frame/reg-event-fx
+ ::admin-set-org-demo
+ (fn [{:keys [_db]} [_ email demo]]
+   {:dispatch [::core-events/command
+               :admin-set-org-demo
+               {:email email :demo demo}
+               [::admin-set-org-demo-ok email demo]
+               [::admin-set-org-demo-error]]}))
+
 ;; ── Super-admin: reset a user's password ─────────────────────────────────────
 
 (re-frame/reg-event-fx

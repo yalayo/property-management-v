@@ -38,6 +38,9 @@ type AdminUser = {
   name?: string;
   plan?: string;
   trial?: TrialInfo;
+  /** A sales-demo / internal-QA org — e.g. its HMRC integration always stays
+   *  on HMRC's sandbox even once this app is deployed to production. */
+  demo?: boolean;
 };
 
 // Flat shape (clj->js drops keyword namespaces — see Feature above).
@@ -134,6 +137,7 @@ type Props = {
   isLoading?: boolean;
   onLoad?: () => void;
   onSetPlan?: (email: string, tier: string) => void;
+  onSetOrgDemo?: (email: string, demo: boolean) => void;
   onSetPassword?: (email: string, password: string) => void;
   passwordStatus?: { email?: string; state?: "saving" | "success" | "error"; error?: string } | null;
   onClearPasswordStatus?: () => void;
@@ -1057,6 +1061,7 @@ export default function AdminPanel({
   isLoading = false,
   onLoad,
   onSetPlan,
+  onSetOrgDemo,
   onSetPassword,
   passwordStatus,
   onClearPasswordStatus,
@@ -1130,6 +1135,10 @@ export default function AdminPanel({
     setSetting(email);
     onSetPlan?.(email, tier);
     setTimeout(() => setSetting(null), 1500);
+  };
+
+  const handleToggleDemo = (email: string, current?: boolean) => {
+    onSetOrgDemo?.(email, !current);
   };
 
   const handleAddQuestion = () => {
@@ -1250,6 +1259,11 @@ export default function AdminPanel({
                         {u.plan ? planLabel(u.plan) : "no plan"}
                       </Badge>
                       {!u.plan && <TrialStatusBadge trial={u.trial} />}
+                      {u.demo && (
+                        <Badge variant="outline" className="text-xs border-purple-300 text-purple-700">
+                          demo
+                        </Badge>
+                      )}
                     </div>
                   </div>
 
@@ -1280,6 +1294,21 @@ export default function AdminPanel({
                         ))}
                       </DropdownMenuContent>
                     </DropdownMenu>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={
+                        "h-7 text-xs " +
+                        (u.demo
+                          ? "border-purple-300 text-purple-700 hover:bg-purple-50"
+                          : "border-slate-300 text-slate-600 hover:bg-slate-100")
+                      }
+                      onClick={() => handleToggleDemo(u.email, u.demo)}
+                      title="A demo org's HMRC integration always stays on HMRC's sandbox, even in production"
+                    >
+                      {u.demo ? "Unmark demo" : "Mark as demo"}
+                    </Button>
 
                     {!u.plan && u.trial?.status === "active" && (
                       <Button

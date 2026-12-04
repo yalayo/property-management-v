@@ -87,7 +87,14 @@ type Props = {
   properties?: any[];
   ukRentalIncomes?: any[];
   ukRentalExpenses?: any[];
-  hmrcConnection?: { connected: boolean; environment?: string; "hmrc-business-id"?: string; "connected-at"?: number; nino?: string };
+  hmrcConnection?: {
+    connected: boolean;
+    environment?: string;
+    "hmrc-business-id"?: string;
+    "connected-at"?: number;
+    nino?: string;
+    "business-lookup-error"?: string;
+  };
   onSetHmrcNino?: (nino: string) => void;
   ukObligations?: any[];
   ukMtdSubmissions?: any[];
@@ -254,12 +261,16 @@ export default function MtdDashboard({
                 </Button>
               )}
             </div>
-          ) : (
-            !isReadOnly && onConnectHmrc && (
-              <Button size="sm" onClick={onConnectHmrc}>
-                <PlugZap className="h-3.5 w-3.5 mr-1.5" />{t("hmrcConnection.connect")}
-              </Button>
-            )
+          ) : null}
+          {hmrcConnection.connected && !hmrcConnection["hmrc-business-id"] && hmrcConnection["business-lookup-error"] && (
+            <p className="text-xs text-destructive">
+              {t("hmrcConnection.businessLookupError", { error: hmrcConnection["business-lookup-error"] })}
+            </p>
+          )}
+          {!hmrcConnection.connected && !isReadOnly && onConnectHmrc && (
+            <Button size="sm" onClick={onConnectHmrc}>
+              <PlugZap className="h-3.5 w-3.5 mr-1.5" />{t("hmrcConnection.connect")}
+            </Button>
           )}
         </CardContent>
       </Card>

@@ -1399,11 +1399,12 @@
                 (if-let [eid (first eids)]
                   (js-await [conn ((:pull storage) eid '*)]
                             ;; Status only — access/refresh tokens never leave the backend.
-                            {:connected         true
-                             :environment       (:uk-hmrc-connection/environment conn)
-                             :hmrc-business-id  (:uk-hmrc-connection/hmrc-business-id conn)
-                             :connected-at      (:uk-hmrc-connection/connected-at conn)
-                             :nino              (:organization/hmrc-nino org)})
+                            {:connected          true
+                             :environment        (:uk-hmrc-connection/environment conn)
+                             :hmrc-business-id   (:uk-hmrc-connection/hmrc-business-id conn)
+                             :connected-at       (:uk-hmrc-connection/connected-at conn)
+                             :nino               (:organization/hmrc-nino org)
+                             :business-lookup-error (:uk-hmrc-connection/business-lookup-error conn)})
                   {:connected false
                    :nino      (:organization/hmrc-nino org)})))))
 
@@ -2388,7 +2389,8 @@
                                                 :email (:account/email a)
                                                 :name  (:account/name a)
                                                 :plan  (get org-id->plan org-id)
-                                                :trial (when org (compute-trial org))}))
+                                                :trial (when org (compute-trial org))
+                                                :demo  (boolean (:organization/demo? org))}))
                                            accounts)})))))))
 
 (defn- handle-admin-set-plan! [storage data user]
@@ -2403,6 +2405,25 @@
                                               [{:db/id             (:membership/organization-id membership)
                                                 :organization/plan tier}] nil)]
                                           {:ok true :email email :plan tier})
+                                {:error :not-found}))
+                    {:error :not-found}))))))
+
+(defn- handle-admin-set-org-demo! [storage data user]
+  ;; Demo/sales-trial/internal-QA orgs — flagging one here means its HMRC
+  ;; integration always targets HMRC's sandbox regardless of deployment
+  ;; environment, so a demo never touches a real taxpayer's data even once
+  ;; this app is live in production. See app.worker.hmrc/resolve-environment.
+  (admin-guard user
+    (fn []
+      (let [{:keys [email demo]} data]
+        (js-await [eids ((:find-by-attr storage) :account/email email)]
+                  (if-let [account-eid (first eids)]
+                    (js-await [membership (fetch-membership storage account-eid)]
+                              (if membership
+                                (js-await [_ ((:transact! storage)
+                                              [{:db/id                 (:membership/organization-id membership)
+                                                :organization/demo?    (boolean demo)}] nil)]
+                                          {:ok true :email email :demo (boolean demo)})
                                 {:error :not-found}))
                     {:error :not-found}))))))
 
@@ -2821,6 +2842,7 @@
     :get-audit-log                   (handle-get-audit-log! storage data user)
     :admin-list-users                (handle-admin-list-users! storage user)
     :admin-set-plan                  (handle-admin-set-plan! storage data user)
+    :admin-set-org-demo              (handle-admin-set-org-demo! storage data user)
     :admin-set-password              (handle-admin-set-password! storage data user env)
     :admin-create-question           (handle-admin-create-question! storage data user)
     :admin-update-question           (handle-admin-update-question! storage data user)

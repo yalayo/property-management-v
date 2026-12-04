@@ -1039,6 +1039,8 @@
                                     :onLoad           #(re-frame/dispatch [::events/load-admin-users])
                                     :onSetPlan        (fn [email tier]
                                                         (re-frame/dispatch [::events/admin-set-plan email tier]))
+                                    :onSetOrgDemo     (fn [email demo]
+                                                        (re-frame/dispatch [::events/admin-set-org-demo email demo]))
                                     :passwordStatus   (clj->js admin-password-status)
                                     :onSetPassword    (fn [email password]
                                                         (re-frame/dispatch [::events/admin-set-password email password]))
