@@ -87,7 +87,8 @@ type Props = {
   properties?: any[];
   ukRentalIncomes?: any[];
   ukRentalExpenses?: any[];
-  hmrcConnection?: { connected: boolean; environment?: string; hmrcBusinessId?: string; connectedAt?: number };
+  hmrcConnection?: { connected: boolean; environment?: string; "hmrc-business-id"?: string; "connected-at"?: number; nino?: string };
+  onSetHmrcNino?: (nino: string) => void;
   ukObligations?: any[];
   ukMtdSubmissions?: any[];
   periodSummary?: PeriodSummary;
@@ -125,8 +126,12 @@ export default function MtdDashboard({
   onSubmitMtdFinal,
   onRefreshMtdObligations,
   onLoadPeriodSummary,
+  onSetHmrcNino,
 }: Props) {
   const { t } = useTranslation("mtd");
+  const [ninoInput, setNinoInput] = useState<string>(hmrcConnection.nino ?? "");
+  const [editingNino, setEditingNino] = useState(false);
+  useEffect(() => { setNinoInput(hmrcConnection.nino ?? ""); setEditingNino(false); }, [hmrcConnection.nino]);
   const [taxYear, setTaxYear] = useState<string>(currentUkTaxYear());
   const [propertyId, setPropertyId] = useState<string>(String(properties[0]?.id ?? ""));
 
@@ -197,6 +202,46 @@ export default function MtdDashboard({
         <CardHeader><CardTitle className="text-base">{t("hmrcConnection.title")}</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-muted-foreground">{t("hmrcConnection.sandboxNotice")}</p>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-muted-foreground">{t("hmrcConnection.ninoLabel")}</label>
+            {hmrcConnection.nino && !editingNino ? (
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-mono">{hmrcConnection.nino}</span>
+                {!isReadOnly && onSetHmrcNino && (
+                  <Button size="sm" variant="ghost" onClick={() => setEditingNino(true)}>
+                    {t("hmrcConnection.ninoEdit")}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Input
+                  autoFocus={editingNino}
+                  value={ninoInput}
+                  onChange={(e) => setNinoInput(e.target.value.toUpperCase())}
+                  placeholder={t("hmrcConnection.ninoPlaceholder")}
+                  disabled={isReadOnly}
+                  className="max-w-[220px]"
+                />
+                {!isReadOnly && onSetHmrcNino && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!ninoInput.trim() || ninoInput.trim() === (hmrcConnection.nino ?? "")}
+                    onClick={() => { onSetHmrcNino(ninoInput.trim()); setEditingNino(false); }}
+                  >
+                    {t("hmrcConnection.ninoSave")}
+                  </Button>
+                )}
+                {hmrcConnection.nino && (
+                  <Button size="sm" variant="ghost" onClick={() => { setNinoInput(hmrcConnection.nino ?? ""); setEditingNino(false); }}>
+                    {t("hmrcConnection.ninoCancel")}
+                  </Button>
+                )}
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">{t("hmrcConnection.ninoHint")}</p>
+          </div>
           {hmrcConnection.connected ? (
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-sm text-green-700">
@@ -256,7 +301,7 @@ export default function MtdDashboard({
         </div>
         {!isReadOnly && onRefreshMtdObligations && hmrcConnection.connected && (
           <Button size="sm" variant="outline"
-            onClick={() => onRefreshMtdObligations({ businessId: hmrcConnection.hmrcBusinessId, fromDate: periods[0]?.start, toDate: periods[periods.length - 1]?.end })}>
+            onClick={() => onRefreshMtdObligations({ businessId: hmrcConnection["hmrc-business-id"], fromDate: periods[0]?.start, toDate: periods[periods.length - 1]?.end })}>
             <RefreshCw className="h-3.5 w-3.5 mr-1.5" />{t("obligations.refresh")}
           </Button>
         )}
@@ -400,7 +445,7 @@ export default function MtdDashboard({
                 <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!isReady}
                   title={!isReady ? t("readiness.notReady") : undefined}
                   onClick={() => onSubmitMtdQuarterly({
-                    businessId: hmrcConnection.hmrcBusinessId, taxYear,
+                    businessId: hmrcConnection["hmrc-business-id"], taxYear,
                     periodPayload: { income: totalIncome, expenses: totalExpense, breakdown: { income, expenses } },
                     clientData: collectClientData(),
                   })}>
@@ -412,7 +457,7 @@ export default function MtdDashboard({
           {!isReadOnly && onSubmitMtdFinal && hmrcConnection.connected && (
             <Button size="sm" variant="secondary" className="mt-2" disabled={!isReady}
               title={!isReady ? t("readiness.notReady") : undefined}
-              onClick={() => onSubmitMtdFinal({ businessId: hmrcConnection.hmrcBusinessId, taxYear, clientData: collectClientData() })}>
+              onClick={() => onSubmitMtdFinal({ businessId: hmrcConnection["hmrc-business-id"], taxYear, clientData: collectClientData() })}>
               <FileCheck2 className="h-3.5 w-3.5 mr-1.5" />{t("obligations.submitFinal")}
             </Button>
           )}

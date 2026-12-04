@@ -1361,6 +1361,12 @@ const resources = {
         connected: "Connected ({{env}})",
         connect: "Connect HMRC Account",
         disconnect: "Disconnect",
+        ninoLabel: "National Insurance Number",
+        ninoPlaceholder: "e.g. AB123456C",
+        ninoSave: "Save",
+        ninoEdit: "Edit",
+        ninoCancel: "Cancel",
+        ninoHint: "Needed to look up your HMRC business ID — set this before connecting, or any time after.",
       },
       income: {
         title: "Rental Income — {{taxYear}}",
@@ -1403,6 +1409,7 @@ const resources = {
         notReady: "Not ready to submit — resolve the issues below",
         issues: {
           "not-connected": "HMRC account not connected yet.",
+          "no-nino": "Add your National Insurance Number above — it's needed to look up your HMRC business ID.",
           "no-business-id": "Connected, but HMRC hasn't returned a business ID yet — try disconnecting and reconnecting.",
           "no-properties": "No properties set up yet.",
           "missing-rent-months": "Rent payment not recorded for {{count}} tenant-month(s) in this period:",
@@ -2773,6 +2780,12 @@ const resources = {
         connected: "Verbunden ({{env}})",
         connect: "HMRC-Konto verbinden",
         disconnect: "Trennen",
+        ninoLabel: "Sozialversicherungsnummer (NINO)",
+        ninoPlaceholder: "z. B. AB123456C",
+        ninoSave: "Speichern",
+        ninoEdit: "Bearbeiten",
+        ninoCancel: "Abbrechen",
+        ninoHint: "Wird benötigt, um Ihre HMRC-Business-ID zu ermitteln — vor oder nach dem Verbinden einstellbar.",
       },
       income: {
         title: "Mieteinnahmen — {{taxYear}}",
@@ -2815,6 +2828,7 @@ const resources = {
         notReady: "Noch nicht bereit — bitte die folgenden Punkte klären",
         issues: {
           "not-connected": "HMRC-Konto noch nicht verbunden.",
+          "no-nino": "Bitte oben Ihre Sozialversicherungsnummer (NINO) eintragen — wird benötigt, um Ihre HMRC-Business-ID zu ermitteln.",
           "no-business-id": "Verbunden, aber HMRC hat noch keine Business-ID zurückgegeben — Verbindung trennen und erneut verbinden.",
           "no-properties": "Noch keine Immobilien angelegt.",
           "missing-rent-months": "Für {{count}} Mieter-Monat(e) in diesem Zeitraum wurde keine Mietzahlung erfasst:",

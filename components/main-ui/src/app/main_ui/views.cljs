@@ -557,7 +557,10 @@
                                                :on-refresh-mtd-obligations
                                                  (fn [data]
                                                    (-> (core-events/hmrc-refresh-obligations+ data)
-                                                       (.then (fn [_] (re-frame/dispatch [::tax-events/load-uk-obligations])))))}])
+                                                       (.then (fn [_] (re-frame/dispatch [::tax-events/load-uk-obligations])))))
+                                               :on-set-hmrc-nino
+                                                 (fn [nino]
+                                                   (re-frame/dispatch [::tax-events/set-hmrc-nino nino]))}])
            :expensesView       (r/as-element [expense-types-comp
                                               {:expenseTypes (clj->js expense-types)
                                                :isReadOnly   (not can-create?)

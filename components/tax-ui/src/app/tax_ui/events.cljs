@@ -394,6 +394,19 @@
  (fn [_ _]
    {:dispatch [::load-hmrc-connection]}))
 
+;; NINO is stored on the organization (not the OAuth connection) since it's
+;; needed to look up the HMRC business ID even before a connection exists —
+;; see app.controller.core/handle-set-hmrc-nino! and handle-callback+'s use
+;; of it in bases/worker/hmrc.cljs.
+(re-frame/reg-event-fx
+ ::set-hmrc-nino
+ (fn [_ [_ nino]]
+   {:dispatch [:app.core-ui.events/command
+               :set-hmrc-nino
+               {:nino nino}
+               [::hmrc-connection-changed]
+               [::mtd-error]]}))
+
 ;; Period summary — aggregates real rent-payment/cost data (plus manual
 ;; adjustments scoped to the same period) into the quarterly MTD figures, so
 ;; day-to-day data entry contributes automatically instead of requiring

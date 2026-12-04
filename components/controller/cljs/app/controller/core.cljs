@@ -1394,15 +1394,25 @@
 (defn- handle-get-hmrc-connection! [storage user]
   (with-org user
     (fn [org-id]
-      (js-await [eids ((:find-by-attr storage) :uk-hmrc-connection/organization-id org-id)]
+      (js-await [org  ((:pull storage) org-id '[*])
+                 eids ((:find-by-attr storage) :uk-hmrc-connection/organization-id org-id)]
                 (if-let [eid (first eids)]
                   (js-await [conn ((:pull storage) eid '*)]
                             ;; Status only — access/refresh tokens never leave the backend.
                             {:connected         true
                              :environment       (:uk-hmrc-connection/environment conn)
                              :hmrc-business-id  (:uk-hmrc-connection/hmrc-business-id conn)
-                             :connected-at      (:uk-hmrc-connection/connected-at conn)})
-                  {:connected false})))))
+                             :connected-at      (:uk-hmrc-connection/connected-at conn)
+                             :nino              (:organization/hmrc-nino org)})
+                  {:connected false
+                   :nino      (:organization/hmrc-nino org)})))))
+
+(defn- handle-set-hmrc-nino! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [nino (some-> (:nino data) str str/trim str/upper-case not-empty)]
+        (js-await [_ ((:transact! storage) [{:db/id org-id :organization/hmrc-nino nino}] nil)]
+                  {:ok true})))))
 
 (defn- handle-get-uk-obligations! [storage user]
   (with-org user
@@ -1463,7 +1473,8 @@
                              tax-year-start)
             tax-year-end   (js/Date. (inc (.getFullYear tax-year-start)) 3 5)
             year-days      (inc (/ (- (.getTime tax-year-end) (.getTime tax-year-start)) day-ms))]
-        (js-await [rent-eids      ((:find-by-attr storage) :rent-payment/organization-id org-id)
+        (js-await [org            ((:pull storage) org-id '[*])
+                   rent-eids      ((:find-by-attr storage) :rent-payment/organization-id org-id)
                    rent-payments  (pull-many+ storage rent-eids '[*])
                    cost-eids      ((:find-by-attr storage) :cost/organization-id org-id)
                    costs          (pull-many+ storage cost-eids '[*])
@@ -1544,7 +1555,9 @@
                         issues (cond-> []
                                  (nil? connection)
                                  (conj {:key "not-connected" :severity "error"})
-                                 (and connection (nil? (:uk-hmrc-connection/hmrc-business-id connection)))
+                                 (and connection (nil? (:organization/hmrc-nino org)))
+                                 (conj {:key "no-nino" :severity "error"})
+                                 (and connection (:organization/hmrc-nino org) (nil? (:uk-hmrc-connection/hmrc-business-id connection)))
                                  (conj {:key "no-business-id" :severity "error"})
                                  (empty? properties)
                                  (conj {:key "no-properties" :severity "error"})
@@ -2779,6 +2792,7 @@
     :update-uk-rental-expense        (handle-update-uk-rental-expense! storage data user)
     :delete-uk-rental-expense        (handle-delete-uk-rental-expense! storage data user)
     :get-hmrc-connection             (handle-get-hmrc-connection! storage user)
+    :set-hmrc-nino                   (handle-set-hmrc-nino! storage data user)
     :get-uk-obligations              (handle-get-uk-obligations! storage user)
     :get-uk-mtd-submissions          (handle-get-uk-mtd-submissions! storage user)
     :get-uk-period-summary           (handle-get-uk-period-summary! storage data user)

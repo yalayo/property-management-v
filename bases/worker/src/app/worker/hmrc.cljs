@@ -120,8 +120,20 @@
               {:ok true :correlation-id (.get (.-headers resp) "X-CorrelationId") :body body}
               {:error (aget body "message")})))
 
-(defn get-business-details+ [env access-token]
-  (api-get+ env access-token "/individuals/business/details" "1.0"))
+(defn get-business-details+
+  "Lists the taxpayer's businesses (Business Details API v2.0 — v1 was retired
+  by HMRC) and returns the `uk-property` one's businessId, if any. Requires
+  the taxpayer's NINO, which OAuth doesn't hand us — it's collected from the
+  org admin and stored on the organization entity (:organization/hmrc-nino)."
+  [env access-token nino]
+  (js-await [result (api-get+ env access-token
+                               (str "/individuals/business/details/" nino "/list")
+                               "2.0")]
+            (if (:ok result)
+              (let [businesses (array-seq (aget (:body result) "listOfBusinesses"))
+                    uk-property (first (filter #(= "uk-property" (aget % "typeOfBusiness")) businesses))]
+                {:ok true :business-id (when uk-property (aget uk-property "businessId"))})
+              result)))
 
 (defn list-obligations+ [env access-token business-id from-date to-date]
   (api-get+ env access-token
@@ -160,14 +172,19 @@
                   {:error error}
                   ;; Fetch the business ID now — without it, a submission has
                   ;; nowhere to send to (the period/declaration endpoints are
-                  ;; path-scoped by business ID). Best-effort: a connection is
-                  ;; still useful without it (shows as connected; the
-                  ;; readiness check in handle-get-uk-period-summary! flags
-                  ;; the missing ID before letting the user submit).
-                  (js-await [business-result (get-business-details+ env access-token)
-                             business-id (if (:ok business-result)
-                                           (aget (:body business-result) "businessId")
-                                           nil)
+                  ;; path-scoped by business ID). Needs the org's NINO (set by
+                  ;; the admin beforehand, see handle-set-hmrc-nino! in
+                  ;; controller/core.cljs) — HMRC's OAuth grant doesn't expose
+                  ;; it. Best-effort either way: a connection is still useful
+                  ;; without a business ID (shows as connected; the readiness
+                  ;; check in handle-get-uk-period-summary! flags what's
+                  ;; missing before letting the user submit).
+                  (js-await [org  ((:pull storage) org-id '[*])
+                             nino (:organization/hmrc-nino org)
+                             business-result (if nino
+                                               (get-business-details+ env access-token nino)
+                                               (js/Promise.resolve {:ok false}))
+                             business-id (:business-id business-result)
                              existing (find-connection+ storage org-id)]
                             (js-await [_ ((:transact! storage)
                                           [(cond-> {:db/type                           "uk-hmrc-connection"
