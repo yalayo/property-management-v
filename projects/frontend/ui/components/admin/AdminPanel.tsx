@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Shield, RefreshCw, ChevronDown, Plus, Pencil, Trash2, Check, X, UserCheck, Download, Upload, Loader2, Pause, Play, History, Clock, AlertTriangle, Flag, Settings2, Save, KeyRound, Mail, Inbox as InboxIcon, Paperclip, Send } from "lucide-react";
+import { Shield, RefreshCw, ChevronDown, Plus, Pencil, Trash2, Check, X, UserCheck, Download, Upload, Loader2, Pause, Play, History, Clock, AlertTriangle, Flag, Settings2, Save, KeyRound, Mail, Inbox as InboxIcon, Paperclip, Send, Smile } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Badge } from "../ui/badge";
@@ -89,6 +89,23 @@ type Lead = {
   "account-id"?: string | number;
 };
 
+type SatisfactionVote = {
+  id: string | number;
+  satisfied: boolean;
+  market?: string;
+  language?: string;
+  feedback?: string;
+  "created-at"?: number;
+};
+
+type SatisfactionSummary = {
+  total: number;
+  satisfied: number;
+  "satisfaction-rate"?: number;
+  "with-feedback": number;
+  "by-market": Record<string, { total: number; satisfied: number }>;
+};
+
 type LeadEmailSummary = {
   id: string;
   from: string;
@@ -162,6 +179,11 @@ type Props = {
   onLoadLeadInbox?: (leadId: string | number) => void;
   onSelectLeadInboxEmail?: (emailId: string) => void;
   onClearLeadInbox?: () => void;
+  // Satisfaction votes + written feedback
+  satisfactionVotes?: SatisfactionVote[];
+  satisfactionSummary?: SatisfactionSummary;
+  satisfactionLoading?: boolean;
+  onLoadSatisfactionVotes?: () => void;
 };
 
 function planLabel(tier?: string): string {
@@ -654,6 +676,108 @@ function LeadsManagementCard({
   );
 }
 
+function SatisfactionFeedbackCard({
+  votes,
+  summary,
+  loading,
+  onLoad,
+}: {
+  votes: SatisfactionVote[];
+  summary?: SatisfactionSummary;
+  loading: boolean;
+  onLoad?: () => void;
+}) {
+  useEffect(() => { onLoad?.(); }, []);
+
+  const rate = summary?.["satisfaction-rate"];
+  const byMarket = summary?.["by-market"] ?? {};
+  const withFeedback = votes.filter((v) => v.feedback);
+
+  return (
+    <Card className="border-emerald-200 bg-emerald-50/40">
+      <CardHeader className="flex flex-row items-center justify-between pb-3">
+        <div className="flex items-center gap-2">
+          <Smile className="h-5 w-5 text-emerald-600" />
+          <CardTitle className="text-emerald-800">Visitor Satisfaction</CardTitle>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="border-emerald-300 text-emerald-700 hover:bg-emerald-100"
+          onClick={() => onLoad?.()}
+          disabled={loading}
+        >
+          <RefreshCw className={"h-3.5 w-3.5 mr-1.5" + (loading ? " animate-spin" : "")} />
+          Refresh
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!summary || summary.total === 0 ? (
+          <p className="text-sm text-muted-foreground">No votes yet.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                <div className="text-xs text-muted-foreground">Overall satisfaction</div>
+                <div className="text-xl font-semibold text-emerald-700">
+                  {rate != null ? `${Math.round(rate * 100)}%` : "—"}
+                </div>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                <div className="text-xs text-muted-foreground">Total votes</div>
+                <div className="text-xl font-semibold">{summary.total}</div>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                <div className="text-xs text-muted-foreground">With written feedback</div>
+                <div className="text-xl font-semibold">{summary["with-feedback"]}</div>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                <div className="text-xs text-muted-foreground">By market</div>
+                <div className="text-xs font-medium space-y-0.5 mt-1">
+                  {Object.entries(byMarket).map(([market, stats]) => (
+                    <div key={market}>
+                      {market}: {stats.total > 0 ? Math.round((stats.satisfied / stats.total) * 100) : 0}% ({stats.total})
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-emerald-700 mb-2">
+                Written feedback ({withFeedback.length})
+              </div>
+              {withFeedback.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No written feedback yet.</p>
+              ) : (
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {withFeedback.map((v) => (
+                    <div key={v.id} className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Badge variant={v.satisfied ? "outline" : "destructive"} className="text-xs">
+                          {v.satisfied ? "Satisfied" : "Not satisfied"}
+                        </Badge>
+                        {v.market && <Badge variant="secondary" className="text-xs">{v.market}</Badge>}
+                        {v.language && <Badge variant="secondary" className="text-xs">{v.language}</Badge>}
+                        {v["created-at"] && (
+                          <span className="text-xs text-muted-foreground">
+                            {new Date(v["created-at"]).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-700 whitespace-pre-wrap">{v.feedback}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function LeadInboxDialog({
   open,
   onClose,
@@ -976,6 +1100,10 @@ export default function AdminPanel({
   onLoadLeadInbox,
   onSelectLeadInboxEmail,
   onClearLeadInbox,
+  satisfactionVotes = [],
+  satisfactionSummary,
+  satisfactionLoading = false,
+  onLoadSatisfactionVotes,
 }: Props) {
   const [setting, setSetting] = useState<string | null>(null);
   const [featuresEmail, setFeaturesEmail] = useState<string | null>(null);
@@ -1489,6 +1617,14 @@ export default function AdminPanel({
         emailSending={leadEmailSending}
         onSendEmail={onSendLeadEmail}
         onOpenInbox={(id) => { setInboxLeadId(id); onLoadLeadInbox?.(id); }}
+      />
+
+      {/* Satisfaction votes + written feedback section */}
+      <SatisfactionFeedbackCard
+        votes={satisfactionVotes}
+        summary={satisfactionSummary}
+        loading={satisfactionLoading}
+        onLoad={onLoadSatisfactionVotes}
       />
 
       {inboxLeadId != null && (

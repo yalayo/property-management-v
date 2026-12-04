@@ -125,6 +125,9 @@
         admin-password-status @(re-frame/subscribe [::subs/admin-password-status])
         admin-leads           @(re-frame/subscribe [::subs/admin-leads])
         admin-leads-loading?  @(re-frame/subscribe [::subs/admin-leads-loading?])
+        admin-satisfaction-votes   @(re-frame/subscribe [::subs/admin-satisfaction-votes])
+        admin-satisfaction-summary @(re-frame/subscribe [::subs/admin-satisfaction-summary])
+        admin-satisfaction-loading? @(re-frame/subscribe [::subs/admin-satisfaction-loading?])
         admin-lead-email-sending? @(re-frame/subscribe [::subs/admin-lead-email-sending?])
         admin-lead-inbox-emails  @(re-frame/subscribe [::subs/admin-lead-inbox-emails])
         admin-lead-inbox-loading? @(re-frame/subscribe [::subs/admin-lead-inbox-loading?])
@@ -1110,4 +1113,10 @@
                                                                (re-frame/dispatch [::events/admin-load-lead-inbox lead-id]))
                                     :onSelectLeadInboxEmail  (fn [email-id]
                                                                (re-frame/dispatch [::events/admin-select-lead-inbox-email email-id]))
-                                    :onClearLeadInbox        #(re-frame/dispatch [::events/admin-clear-lead-inbox])}]))}]))}]]))
+                                    :onClearLeadInbox        #(re-frame/dispatch [::events/admin-clear-lead-inbox])
+                                    ;; vote maps already come back flat from the
+                                    ;; backend (see app.controller.core/normalize-satisfaction-vote).
+                                    :satisfactionVotes       (clj->js admin-satisfaction-votes)
+                                    :satisfactionSummary     (clj->js admin-satisfaction-summary)
+                                    :satisfactionLoading     admin-satisfaction-loading?
+                                    :onLoadSatisfactionVotes #(re-frame/dispatch [::events/load-admin-satisfaction-votes])}]))}]))}]]))

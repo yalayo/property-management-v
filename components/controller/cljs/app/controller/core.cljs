@@ -1775,6 +1775,43 @@
               {:ok true})))
 
 ;; ---------------------------------------------------------------------------
+;; Satisfaction votes (landing-page thumbs up/down + optional written
+;; feedback). Anonymous by design — only a client-generated, non-identifying
+;; session-id is stored (no IP, no user-agent, no account linkage), so a
+;; visitor's free-text comment is the only potentially-identifying thing here
+;; and that's on them, same as any feedback box.
+;; ---------------------------------------------------------------------------
+
+(defn- normalize-satisfaction-vote [v]
+  {:id         (:db/id v)
+   :satisfied  (boolean (:vote/satisfied v))
+   :market     (:vote/market v)
+   :language   (:vote/language v)
+   :feedback   (:vote/feedback v)
+   :created-at (:vote/created-at v)})
+
+(defn- handle-submit-satisfaction-vote! [storage data]
+  (let [{:keys [satisfied session-id market language feedback]} data]
+    (if (nil? satisfied)
+      {:error :missing-satisfied}
+      (let [trimmed-feedback (some-> feedback str/trim)
+            feedback'        (when (seq trimmed-feedback)
+                                (if (> (count trimmed-feedback) 2000)
+                                  (subs trimmed-feedback 0 2000)
+                                  trimmed-feedback))
+            market'          (when (contains? #{"DE" "UK"} market) market)
+            language'        (when (contains? #{"en" "de"} language) language)]
+        (js-await [_ ((:transact! storage)
+                      [(cond-> {:db/type         "satisfaction-vote"
+                                :vote/satisfied   (boolean satisfied)
+                                :vote/session-id  (or session-id (str (random-uuid)))
+                                :vote/created-at  (.now js/Date)}
+                         market'   (assoc :vote/market market')
+                         language' (assoc :vote/language language')
+                         feedback' (assoc :vote/feedback feedback'))] nil)]
+                  {:ok true})))))
+
+;; ---------------------------------------------------------------------------
 ;; Property Tax Config handlers
 ;; ---------------------------------------------------------------------------
 
@@ -2125,6 +2162,27 @@
                 {:leads (->> leads
                              (remove #(= "deleted" (:lead/status %)))
                              (mapv normalize-lead))}))))
+
+(defn- handle-admin-list-satisfaction-votes! [storage user]
+  (admin-guard user
+    (fn []
+      (js-await [eids  ((:find-by-type storage) "satisfaction-vote")
+                 votes (pull-many+ storage eids '[*])]
+                (let [normalized  (->> votes (mapv normalize-satisfaction-vote)
+                                       (sort-by :created-at) reverse vec)
+                      total       (count normalized)
+                      satisfied-n (count (filter :satisfied normalized))
+                      by-market   (->> normalized
+                                        (group-by #(or (:market %) "unknown"))
+                                        (map (fn [[k vs]] [k {:total (count vs)
+                                                              :satisfied (count (filter :satisfied vs))}]))
+                                        (into {}))]
+                  {:votes   normalized
+                   :summary {:total              total
+                             :satisfied          satisfied-n
+                             :satisfaction-rate  (when (pos? total) (/ satisfied-n total))
+                             :with-feedback      (count (filter :feedback normalized))
+                             :by-market          by-market}})))))
 
 (defn- handle-admin-get-lead! [storage data user]
   (admin-guard user
@@ -2771,6 +2829,8 @@
     :admin-extend-trial              (handle-admin-extend-trial! storage data user)
     :get-survey-questions            (handle-get-survey-questions! storage data)
     :submit-survey                   (handle-submit-survey! storage data)
+    :submit-satisfaction-vote        (handle-submit-satisfaction-vote! storage data)
+    :admin-list-satisfaction-votes   (handle-admin-list-satisfaction-votes! storage user)
     :get-property-tax-configs        (handle-get-property-tax-configs! storage user)
     :upsert-property-tax-config      (handle-upsert-property-tax-config! storage data user)
     :get-property-loans              (handle-get-property-loans! storage user)

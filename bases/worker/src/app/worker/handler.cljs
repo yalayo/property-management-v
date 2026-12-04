@@ -34,6 +34,7 @@
    :admin-features        :admin-list-features
    :admin-org-features    :admin-list-org-features
    :admin-leads           :admin-list-leads
+   :admin-satisfaction-votes :admin-list-satisfaction-votes
    :survey-questions      :get-survey-questions
    :property-tax-config   :get-property-tax-configs
    :property-loan         :get-property-loans
@@ -88,6 +89,17 @@
                         (if (:error result)
                           (cf/response-edn result {:status 400})
                           (cf/response-edn result {:status 200}))))))
+
+(defn stats-satisfaction
+  "Public POST handler — saves a visitor's satisfaction vote (+ optional
+  written feedback), no auth required."
+  [_core _storage controller]
+  (fn [{:keys [request env]}]
+    (js-await [body (cf/request->edn request)]
+              (js-await [result (controller {:command :submit-satisfaction-vote :data body :user nil :env env})]
+                        (if (:error result)
+                          (cf/response-edn result {:status 400})
+                          (cf/response-edn result {:status 201}))))))
 
 (defn query
   "Returns a Reitit route handler for POST queries.

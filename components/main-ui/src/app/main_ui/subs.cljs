@@ -203,6 +203,25 @@
  (fn [db _]
    (get-in db [:admin :leads-loading?] false)))
 
+;; ---------------------------------------------------------------------------
+;; Super-admin: satisfaction votes + written feedback
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-sub
+ ::admin-satisfaction-votes
+ (fn [db _]
+   (get-in db [:admin :satisfaction-votes] [])))
+
+(re-frame/reg-sub
+ ::admin-satisfaction-summary
+ (fn [db _]
+   (get-in db [:admin :satisfaction-summary])))
+
+(re-frame/reg-sub
+ ::admin-satisfaction-loading?
+ (fn [db _]
+   (get-in db [:admin :satisfaction-loading?] false)))
+
 (re-frame/reg-sub
  ::admin-lead-email-sending?
  (fn [db _]

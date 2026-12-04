@@ -8,6 +8,7 @@
    ["/questions"        {:get  {:handler (handler/survey-questions core storage controller)}}]
    ["/public-features"  {:get  {:handler (handler/public-features  core storage controller)}}]
    ["/survey/submit"    {:post {:handler (handler/survey-submit    core storage controller)}}]
+   ["/stats/satisfaction" {:post {:handler (handler/stats-satisfaction core storage controller)}}]
    ["/fints/connect"        {:post {:handler (handler/fints-connect        core storage controller) :auth-required? true}}]
    ["/fints/tan"            {:post {:handler (handler/fints-tan            core storage controller) :auth-required? true}}]
    ["/fints/select-account" {:post {:handler (handler/fints-select-account core storage controller) :auth-required? true}}]

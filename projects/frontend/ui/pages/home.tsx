@@ -60,8 +60,12 @@ function saveGuest(guest: GuestUser) {
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
+function toEdnString(s: string): string {
+  return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "").replace(/\n/g, "\\n") + '"';
+}
+
 export default function Home(props) {
-  const { t } = useTranslation("landing");
+  const { t, i18n: i18nInstance } = useTranslation("landing");
   const { t: tHome } = useTranslation("home");
   const { t: tCommon } = useTranslation("common");
 
@@ -92,6 +96,8 @@ export default function Home(props) {
   // Satisfaction
   const [showSatisfaction, setShowSatisfaction]      = useState(false);
   const [satisfactionDone, setSatisfactionDone]      = useState(false);
+  const [pendingVote, setPendingVote]                = useState<boolean | null>(null);
+  const [feedbackText, setFeedbackText]               = useState("");
 
   // Cancel confirm dialog
   const [showCancelConfirm, setShowCancelConfirm]    = useState(false);
@@ -246,22 +252,43 @@ export default function Home(props) {
   };
 
   // ── Satisfaction handlers ─────────────────────────────────────────────────
-  const handleSatisfaction = useCallback(async (satisfied: boolean) => {
+  // Two-step flow: thumbs up/down first, then an optional written-feedback
+  // step before the vote (and any comment) is actually sent — this is the
+  // only chance we get to ask potential users what's on their mind.
+  const handleVoteClick = (satisfied: boolean) => {
+    trackCTA(satisfied ? "satisfaction_yes" : "satisfaction_no", "satisfaction_prompt");
+    setPendingVote(satisfied);
+  };
+
+  const submitSatisfaction = useCallback(async (satisfied: boolean, feedback: string) => {
     setShowSatisfaction(false);
     setSatisfactionDone(true);
+    setPendingVote(null);
+    setFeedbackText("");
     setTimeout(() => setSatisfactionDone(false), 3000);
     const todayKey = `pm-satisfaction-${new Date().toDateString()}`;
     sessionStorage.setItem(todayKey, "answered");
     let sessionId = localStorage.getItem(SESSION_ID_KEY);
     if (!sessionId) { sessionId = crypto.randomUUID(); localStorage.setItem(SESSION_ID_KEY, sessionId); }
+    const trimmedFeedback = feedback.trim();
     try {
       await fetch(`${getApiUrl()}/api/stats/satisfaction`, {
         method: "POST",
         headers: { "Content-Type": "application/edn" },
-        body: `{:satisfied ${satisfied} :session-id "${sessionId}"}`,
+        body: `{:satisfied ${satisfied} :session-id ${toEdnString(sessionId)} :market ${toEdnString(market)} :language ${toEdnString(i18nInstance.language)}${trimmedFeedback ? ` :feedback ${toEdnString(trimmedFeedback)}` : ""}}`,
       });
     } catch (_) {}
-  }, []);
+  }, [market, i18nInstance.language]);
+
+  const handleFeedbackSubmit = () => {
+    if (pendingVote === null) return;
+    submitSatisfaction(pendingVote, feedbackText);
+  };
+
+  const handleFeedbackSkip = () => {
+    if (pendingVote === null) return;
+    submitSatisfaction(pendingVote, "");
+  };
 
   return (
     <div className="min-h-screen bg-white flex flex-col font-sans">
@@ -439,7 +466,7 @@ export default function Home(props) {
                 <span className="text-xs font-semibold uppercase tracking-wide text-white/80">PropManager</span>
               </div>
               <button
-                onClick={() => setShowSatisfaction(false)}
+                onClick={() => { setShowSatisfaction(false); setPendingVote(null); setFeedbackText(""); }}
                 className="text-white/50 hover:text-white transition-colors text-lg leading-none"
                 aria-label="Dismiss"
               >
@@ -447,23 +474,53 @@ export default function Home(props) {
               </button>
             </div>
             <div className="px-5 py-5">
-              <p className="text-sm font-medium text-slate-800 mb-4">{t("satisfaction.prompt")}</p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => handleSatisfaction(true)}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
-                >
-                  <ThumbsUp className="h-3.5 w-3.5" />
-                  {t("satisfaction.yes")}
-                </button>
-                <button
-                  onClick={() => handleSatisfaction(false)}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 transition-colors"
-                >
-                  <ThumbsDown className="h-3.5 w-3.5" />
-                  {t("satisfaction.no")}
-                </button>
-              </div>
+              {pendingVote === null ? (
+                <>
+                  <p className="text-sm font-medium text-slate-800 mb-4">{t("satisfaction.prompt")}</p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => handleVoteClick(true)}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                    >
+                      <ThumbsUp className="h-3.5 w-3.5" />
+                      {t("satisfaction.yes")}
+                    </button>
+                    <button
+                      onClick={() => handleVoteClick(false)}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 transition-colors"
+                    >
+                      <ThumbsDown className="h-3.5 w-3.5" />
+                      {t("satisfaction.no")}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-slate-800 mb-3">{t("satisfaction.feedbackPrompt")}</p>
+                  <textarea
+                    autoFocus
+                    value={feedbackText}
+                    onChange={(e) => setFeedbackText(e.target.value)}
+                    placeholder={t("satisfaction.feedbackPlaceholder")}
+                    maxLength={2000}
+                    className="w-full min-h-[90px] rounded-lg border border-slate-200 px-3 py-2 text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleFeedbackSkip}
+                      className="flex-1 rounded-lg bg-slate-100 px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 transition-colors"
+                    >
+                      {t("satisfaction.skip")}
+                    </button>
+                    <button
+                      onClick={handleFeedbackSubmit}
+                      className="flex-1 rounded-lg bg-primary px-3 py-2.5 text-sm font-semibold text-white hover:bg-primary/90 transition-colors"
+                    >
+                      {t("satisfaction.send")}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

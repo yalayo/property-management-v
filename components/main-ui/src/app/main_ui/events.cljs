@@ -716,6 +716,32 @@
  (fn [{:keys [_db]} _]
    {:dispatch [::load-admin-leads]}))
 
+;; ---------------------------------------------------------------------------
+;; Super-admin: satisfaction votes + written feedback
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-event-fx
+ ::load-admin-satisfaction-votes
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:admin :satisfaction-loading?] true)
+    :dispatch [::core-events/query
+               {:entity :admin-satisfaction-votes}
+               [::admin-satisfaction-votes-loaded]
+               [::admin-satisfaction-votes-error]]}))
+
+(re-frame/reg-event-db
+ ::admin-satisfaction-votes-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:admin :satisfaction-votes]   (:votes response))
+       (assoc-in [:admin :satisfaction-summary] (:summary response))
+       (assoc-in [:admin :satisfaction-loading?] false))))
+
+(re-frame/reg-event-db
+ ::admin-satisfaction-votes-error
+ (fn [db [_ _error]]
+   (assoc-in db [:admin :satisfaction-loading?] false)))
+
 (re-frame/reg-event-fx
  ::admin-create-lead
  (fn [{:keys [_db]} [_ data]]

@@ -1121,6 +1121,10 @@ const resources = {
         yes: "Yes, very!",
         no: "Not really",
         thanks: "Thanks for your feedback!",
+        feedbackPrompt: "Anything you'd like to tell us? (optional)",
+        feedbackPlaceholder: "What's working, what's missing, what would make this better for you…",
+        send: "Send feedback",
+        skip: "Skip",
       },
       cancel: {
         dialogTitle: "Cancel Subscription",
@@ -2527,6 +2531,10 @@ const resources = {
         yes: "Ja, sehr!",
         no: "Nicht wirklich",
         thanks: "Danke für Ihr Feedback!",
+        feedbackPrompt: "Möchten Sie uns noch etwas mitteilen? (optional)",
+        feedbackPlaceholder: "Was funktioniert gut, was fehlt, was könnten wir verbessern…",
+        send: "Feedback senden",
+        skip: "Überspringen",
       },
       cancel: {
         dialogTitle: "Abonnement kündigen",
