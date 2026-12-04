@@ -24,7 +24,13 @@
 
 (defn ensure-js-response [resp]
   (if (instance? js/Response resp)
-    resp
+    ;; `js/Response.redirect` (and some other Response instances) come back
+    ;; with an immutable Headers guard, so re-wrap in a fresh mutable Headers
+    ;; object before add-cors-response tries to .set CORS headers onto it.
+    (js/Response. (.-body resp)
+                  #js {:status     (.-status resp)
+                       :statusText (.-statusText resp)
+                       :headers    (js/Headers. (.-headers resp))})
     (let [{:keys [status headers body]} resp
           js-headers (if (map? headers)
                        (clj->js headers)
