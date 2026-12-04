@@ -30,11 +30,11 @@
 (def feature->markets
   "Feature keys restricted to specific markets — an org's `:organization/market`
   (\"DE\" or \"UK\", chosen at signup). A key absent from this map is available
-  to every market. Germany-only: Nebenkosten/SEPA billing, Anlage V tax,
-  SKR04/GoBD accounting. UK-only: Making Tax Digital."
+  to every market. Germany-only: Nebenkosten/SEPA billing, Anlage V tax.
+  UK-only: Making Tax Digital. Accounting (section-accounting) is deliberately
+  NOT market-restricted — both markets get bookkeeping/journal entries."
   {"section-abrechnung" #{"DE"}
    "section-tax"        #{"DE"}
-   "section-accounting" #{"DE"}
    "section-mtd"        #{"UK"}})
 
 (defn market-allowed?

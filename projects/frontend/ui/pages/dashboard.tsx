@@ -32,6 +32,7 @@ function SidebarContent({
   onSelect,
   onLogout,
   isSuperAdmin = false,
+  isImpersonating = false,
   userRole = null,
   userSections = null,
   orgFeatures = null,
@@ -62,7 +63,11 @@ function SidebarContent({
   // gate before then. Super admins always see everything.
   const featureSet: Set<string> | null = Array.isArray(orgFeatures) ? new Set(orgFeatures) : null;
   const featureEnabled = (navId: string): boolean => {
-    if (isSuperAdmin || !featureSet) return true;
+    // A superadmin viewing their OWN dashboard sees everything (support
+    // convenience), but while impersonating a specific org the nav must
+    // reflect THAT org's actual resolved features/market — otherwise
+    // impersonation can never be used to check what a DE/UK org really sees.
+    if ((isSuperAdmin && !isImpersonating) || !featureSet) return true;
     if (navId === "admin") return true;
     if (navId === "team" || navId === "audit") return featureSet.has("team-management");
     return featureSet.has(`section-${navId}`);
@@ -85,7 +90,7 @@ function SidebarContent({
     { id: "accounting",  label: t("accounting"),  icon: BookOpen },
     ...(userRole === "admin" ? [{ id: "team", label: t("team"), icon: UserCog }] : []),
     ...(userRole === "admin" ? [{ id: "audit", label: t("auditLog"), icon: History }] : []),
-    ...(isSuperAdmin ? [{ id: "admin", label: "Admin", icon: Shield }] : []),
+    ...(isSuperAdmin && !isImpersonating ? [{ id: "admin", label: "Admin", icon: Shield }] : []),
   ];
 
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item =>
@@ -446,6 +451,7 @@ export default function Dashboard(props) {
           onSelect={handleSelect}
           onLogout={() => props.onLogout()}
           isSuperAdmin={props.isSuperAdmin}
+          isImpersonating={props.isImpersonating}
           userRole={props.userRole}
           userSections={props.userSections}
           orgFeatures={props.orgFeatures}
@@ -478,6 +484,7 @@ export default function Dashboard(props) {
             onSelect={handleSelect}
             onLogout={() => props.onLogout()}
             isSuperAdmin={props.isSuperAdmin}
+            isImpersonating={props.isImpersonating}
             userRole={props.userRole}
             userSections={props.userSections}
             orgFeatures={props.orgFeatures}

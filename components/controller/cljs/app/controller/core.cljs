@@ -2648,10 +2648,12 @@
                                   (js-await [target-org ((:pull storage) org-id '[*])]
                                             (let [plan   (:organization/plan target-org)
                                                   trial  (when (nil? plan) (compute-trial target-org))
+                                                  market (or (:organization/market target-org) "DE")
                                                   claims #js {:email           email
                                                               :user-id         target-eid
                                                               :org-id          org-id
                                                               :role            role
+                                                              :market          market
                                                               :impersonated-by (:email user)
                                                               :exp             (+ (js/Math.floor (/ (.now js/Date) 1000)) 3600)}
                                                   token  (jwt/sign claims (aget env "JWT_SECRET"))]
@@ -2661,6 +2663,7 @@
                                                                :org-id          org-id
                                                                :role            role
                                                                :plan            plan
+                                                               :market          market
                                                                :impersonated-by (:email user)}
                                                         trial (assoc :trial trial))})))))
                     {:error :not-found}))))))
