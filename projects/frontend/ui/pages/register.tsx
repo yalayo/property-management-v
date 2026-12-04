@@ -20,7 +20,7 @@ type RegisterFormValues = {
 };
 
 export default function Register(props) {
-  const { t } = useTranslation("auth");
+  const { t, i18n: i18nInstance } = useTranslation("auth");
   const { t: tCommon } = useTranslation("common");
 
   const registerSchema = z.object({
@@ -34,14 +34,12 @@ export default function Register(props) {
     return <Redirect to="/dashboard" />;
   }
 
-  const pendingCountry = (() => {
-    try {
-      const v = window.localStorage.getItem("pm-pending-country");
-      return v === "UK" ? "UK" : "DE";
-    } catch {
-      return "DE";
-    }
-  })();
+  // The country defaults to match the current UI language (English -> UK,
+  // German -> DE) — most visitors land here via "Create Account" without
+  // ever touching the landing page's market toggle, and a stale
+  // pm-pending-country value from an earlier visit shouldn't silently win
+  // over what the visitor is looking at right now.
+  const pendingCountry = i18nInstance.language === "de" ? "DE" : "UK";
 
   const form = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
@@ -86,10 +84,10 @@ export default function Register(props) {
       <div className="flex flex-1">
         <div className="hidden md:flex md:w-1/2 bg-primary/10 flex-col justify-center items-center p-10">
           <div className="max-w-md">
-            <h1 className="text-4xl font-bold mb-6 bg-gradient-to-r from-primary to-primary/70 bg-clip-text text-transparent">
+            <h1 className="text-3xl lg:text-4xl font-bold mb-6 break-words bg-gradient-to-r from-primary to-primary/70 bg-clip-text text-transparent">
               {t("register.hero.title")}
             </h1>
-            <p className="text-muted-foreground mb-4">
+            <p className="text-muted-foreground mb-4 break-words">
               {t("register.hero.subtitle")}
             </p>
             <ul className="space-y-2">
