@@ -83,8 +83,8 @@ export default function Register(props) {
       )}
       <div className="flex flex-1">
         <div className="hidden md:flex md:w-1/2 bg-primary/10 flex-col justify-center items-center p-10">
-          <div className="max-w-md">
-            <h1 className="text-3xl lg:text-4xl font-bold mb-6 break-words bg-gradient-to-r from-primary to-primary/70 bg-clip-text text-transparent">
+          <div className="max-w-md min-w-0">
+            <h1 className="text-3xl lg:text-4xl font-bold mb-6 break-all bg-gradient-to-r from-primary to-primary/70 bg-clip-text text-transparent">
               {t("register.hero.title")}
             </h1>
             <p className="text-muted-foreground mb-4 break-words">
