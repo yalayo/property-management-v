@@ -75,6 +75,12 @@ jobs:
           echo "${{ secrets.GA_SECRET }}" | npx wrangler secret put GA_SECRET --env production
           echo "${{ secrets.STRIPE_SECRET_KEY }}" | npx wrangler secret put STRIPE_SECRET_KEY --env production
           echo "${{ secrets.SUPER_ADMIN_EMAIL }}" | npx wrangler secret put SUPER_ADMIN_EMAIL --env production
+          echo "${{ secrets.FINTS_PRODUCT_ID }}" | npx wrangler secret put FINTS_PRODUCT_ID --env production
+          echo "${{ secrets.RESEND_API_KEY }}" | npx wrangler secret put RESEND_API_KEY --env production
+          echo "${{ secrets.HMRC_CLIENT_ID }}" | npx wrangler secret put HMRC_CLIENT_ID --env production
+          echo "${{ secrets.HMRC_CLIENT_SECRET }}" | npx wrangler secret put HMRC_CLIENT_SECRET --env production
+          echo "${{ secrets.HMRC_REDIRECT_URI }}" | npx wrangler secret put HMRC_REDIRECT_URI --env production
+          echo "${{ secrets.APP_URL }}" | npx wrangler secret put APP_URL --env production
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
