@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, XCircle, PlugZap, RefreshCw, Send, FileCheck2, Trash2, AlertTriangle } from "lucide-react";
+import { CheckCircle2, XCircle, PlugZap, RefreshCw, Send, FileCheck2, Trash2, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Input } from "../ui/input";
@@ -29,13 +29,23 @@ function currentUkTaxYear(): string {
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
 }
 
+/** "2026-27" -> 2026. (Previously this read taxYear.slice(0, 2), which only
+ *  ever produced "20" — every year navigated to the same quarters.) */
+function ukTaxYearStart(taxYear: string): number {
+  return parseInt(taxYear.slice(0, 4), 10);
+}
+
+function shiftUkTaxYear(taxYear: string, delta: number): string {
+  const sy = ukTaxYearStart(taxYear) + delta;
+  return `${sy}-${String((sy + 1) % 100).padStart(2, "0")}`;
+}
+
 /** The 4 standard UK tax-year quarters — used as a fallback period selector
  *  before HMRC's own Obligations API has ever been fetched (or while
  *  disconnected), so the period-summary aggregation and manual entry still
  *  work without a live HMRC connection. */
 function standardQuarters(taxYear: string): { start: string; end: string; label: string }[] {
-  const startYear = 2000 + parseInt(taxYear.slice(0, 2), 10) < 2000 ? parseInt(taxYear.slice(0, 2), 10) : parseInt("20" + taxYear.slice(0, 2), 10);
-  const sy = startYear;
+  const sy = ukTaxYearStart(taxYear);
   const ey = sy + 1;
   return [
     { start: isoDate(sy, 4, 6),  end: isoDate(sy, 7, 5),   label: "Q1 (6 Apr – 5 Jul)" },
@@ -117,23 +127,35 @@ export default function MtdDashboard({
   onLoadPeriodSummary,
 }: Props) {
   const { t } = useTranslation("mtd");
-  const taxYear = currentUkTaxYear();
+  const [taxYear, setTaxYear] = useState<string>(currentUkTaxYear());
   const [propertyId, setPropertyId] = useState<string>(String(properties[0]?.id ?? ""));
 
-  // Prefer real cached obligations (from HMRC) once available; fall back to
-  // the standard calendar quarters so the feature works before/without a
-  // live connection.
+  // Prefer real cached obligations (from HMRC) that actually fall within the
+  // selected tax year; fall back to the standard calendar quarters for that
+  // year so the feature works before/without a live connection, and so
+  // navigating to a year HMRC hasn't been asked about yet still shows
+  // something to select.
   const periods = useMemo(() => {
-    if (ukObligations.length > 0) {
-      return ukObligations.map((o: any) => ({
+    const [yearStart, yearEnd] = [`${ukTaxYearStart(taxYear)}-04-06`, `${ukTaxYearStart(taxYear) + 1}-04-05`];
+    const cached = ukObligations
+      .filter((o: any) => o["period-start"] >= yearStart && o["period-start"] <= yearEnd)
+      .map((o: any) => ({
         start: o["period-start"], end: o["period-end"],
         label: `${o["period-start"]} – ${o["period-end"]}${o.status ? ` (${o.status})` : ""}`,
       }));
-    }
-    return standardQuarters(taxYear);
+    return cached.length > 0 ? cached : standardQuarters(taxYear);
   }, [ukObligations, taxYear]);
 
   const [periodKey, setPeriodKey] = useState<string>(() => periods[0] ? `${periods[0].start}:${periods[0].end}` : "");
+  // Switching tax year replaces the whole `periods` list (different dates),
+  // so the previously-selected key never matches — jump to that year's first
+  // period instead of silently falling back with a stale label.
+  useEffect(() => {
+    if (periods.length > 0 && !periods.some(p => `${p.start}:${p.end}` === periodKey)) {
+      setPeriodKey(`${periods[0].start}:${periods[0].end}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taxYear]);
   const selectedPeriod = periods.find(p => `${p.start}:${p.end}` === periodKey) ?? periods[0];
 
   useEffect(() => {
@@ -153,6 +175,12 @@ export default function MtdDashboard({
   const manualExpensesForPeriod = useMemo(
     () => ukRentalExpenses.filter((e: any) => e["period-start"] === selectedPeriod?.start && e["period-end"] === selectedPeriod?.end),
     [ukRentalExpenses, selectedPeriod]
+  );
+  // Submissions made before tax-year was recorded (older rows) have no
+  // "tax-year" at all — show those regardless rather than hiding them.
+  const submissionsForYear = useMemo(
+    () => ukMtdSubmissions.filter((s: any) => !s["tax-year"] || s["tax-year"] === taxYear),
+    [ukMtdSubmissions, taxYear]
   );
 
   const income = periodSummary?.income ?? {};
@@ -192,6 +220,20 @@ export default function MtdDashboard({
       </Card>
 
       <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <p className="text-[10px] text-muted-foreground mb-1">{t("selectTaxYear")}</p>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setTaxYear(y => shiftUkTaxYear(y, -1))}>
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="min-w-[4.5rem] text-center text-sm font-semibold tabular-nums px-2 py-1 rounded-md border border-transparent">
+              {taxYear}
+            </span>
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setTaxYear(y => shiftUkTaxYear(y, 1))}>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
         {properties.length > 1 && (
           <div>
             <p className="text-[10px] text-muted-foreground mb-1">{t("selectProperty")}</p>
@@ -378,10 +420,10 @@ export default function MtdDashboard({
       </Card>
 
       <Card>
-        <CardHeader><CardTitle className="text-base">{t("submissions.title")}</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="text-base">{t("submissions.title", { taxYear })}</CardTitle></CardHeader>
         <CardContent className="space-y-1.5">
-          {ukMtdSubmissions.length === 0 && <p className="text-sm text-muted-foreground">{t("submissions.empty")}</p>}
-          {ukMtdSubmissions.map((s: any) => (
+          {submissionsForYear.length === 0 && <p className="text-sm text-muted-foreground">{t("submissions.empty")}</p>}
+          {submissionsForYear.map((s: any) => (
             <div key={s.id} className="flex items-center justify-between text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
               <span>{s.type} — {new Date(Number(s["submitted-at"])).toLocaleString("en-GB")}</span>
               <span className={s.status === "submitted" ? "text-green-700" : "text-destructive"}>{s.status}</span>

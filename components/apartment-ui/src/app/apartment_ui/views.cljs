@@ -31,7 +31,7 @@
                persons-changes on-add-persons-change on-delete-persons-change
                nk-settlements on-delete-nk-settlement on-add-nk-settlement
                nk-outstandings on-mark-nk-outstanding on-unmark-nk-outstanding
-               is-read-only? _on-go-back]}]
+               is-read-only? market _on-go-back]}]
     (let [apartments           @(re-frame/subscribe [::subs/apartments])
           loading?             @(re-frame/subscribe [::subs/loading?])
           saving?              @(re-frame/subscribe [::subs/saving?])
@@ -73,6 +73,7 @@
         [apartment-view
          {:apartment               (clj->js selected-apt)
           :apartments              (clj->js apartments)
+          :market                  market
           :initialTab              initial-tab
           :currentYear             current-year
           :onTabChange             (fn [tab] (re-frame/dispatch [::events/set-apartment-tab tab]))

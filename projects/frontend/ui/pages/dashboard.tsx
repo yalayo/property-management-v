@@ -648,6 +648,7 @@ export default function Dashboard(props) {
             ) : selectedProperty ? (
               <PropertyDetail
                 property={selectedProperty}
+                market={props.userMarket}
                 apartments={props.apartments}
                 tenants={props.tenants}
                 expenseTypes={props.expenseTypes}

@@ -202,11 +202,12 @@
                                   :uk-hmrc-connection/token-expiry   (+ (.now js/Date) (* 1000 expires-in))}] nil)]
                             access-token))))))
 
-(defn- record-submission+ [storage org-id type period-payload result]
+(defn- record-submission+ [storage org-id type tax-year period-payload result]
   ((:transact! storage)
    [(cond-> {:db/type                        "uk-mtd-submission"
              :uk-mtd-submission/organization-id org-id
              :uk-mtd-submission/type             type
+             :uk-mtd-submission/tax-year          tax-year
              :uk-mtd-submission/payload-snapshot (pr-str period-payload)
              :uk-mtd-submission/status           (if (:error result) "error" "submitted")
              :uk-mtd-submission/submitted-at     (.now js/Date)}
@@ -222,7 +223,7 @@
                         (if (nil? access-token)
                           (js/Promise.resolve {:error :token-refresh-failed})
                           (js-await [result (submit-quarterly-update+ env access-token business-id tax-year period-payload client-data)]
-                                    (js-await [_ (record-submission+ storage org-id "quarterly" period-payload result)]
+                                    (js-await [_ (record-submission+ storage org-id "quarterly" tax-year period-payload result)]
                                               result)))))))
 
 (defn handle-submit-final+ [storage env org-id {:keys [business-id tax-year client-data]}]
@@ -233,7 +234,7 @@
                         (if (nil? access-token)
                           (js/Promise.resolve {:error :token-refresh-failed})
                           (js-await [result (submit-final-declaration+ env access-token business-id tax-year client-data)]
-                                    (js-await [_ (record-submission+ storage org-id "final-declaration" {} result)]
+                                    (js-await [_ (record-submission+ storage org-id "final-declaration" tax-year {} result)]
                                               result)))))))
 
 (defn handle-refresh-obligations+ [storage env org-id {:keys [business-id from-date to-date]}]

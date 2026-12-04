@@ -278,6 +278,7 @@
            :apartmentsView     (r/as-element [apartment-ui/component
                                               {:properties         properties
                                                :is-read-only?      (not can-create?)
+                                               :market             (or user-market "DE")
                                                :tenants            tenants
                                                :expense-types      expense-types
                                                :all-costs          all-costs

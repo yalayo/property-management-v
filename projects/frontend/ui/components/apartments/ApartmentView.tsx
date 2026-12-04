@@ -104,6 +104,9 @@ type PersonsChange = {
 
 type Props = {
   apartment?: Apartment | null;
+  /** "DE" | "UK" — the Nebenkosten tab (German utility-cost reconciliation)
+   *  only applies to the DE market. */
+  market?: string;
   apartments?: Apartment[];
   properties?: any[];
   tenants?: Tenant[];
@@ -294,6 +297,7 @@ function tenantDateRange(tn: Tenant, openLabel: string): string {
 
 export default function ApartmentView({
   apartment,
+  market = "DE",
   apartments = [],
   properties = [],
   tenants = [],
@@ -378,7 +382,12 @@ export default function ApartmentView({
   };
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [aptEdit, setAptEdit] = useState<{ code: string; wohnflaeche: string; marketRent: string; stromZaehlerNr: string; wasserZaehlerNrn: string[] } | null>(null);
-  const [activeTab, setActiveTabState] = useState<"tenants" | "rent" | "costs" | "nebenkosten" | "settings">(initialTab ?? "tenants");
+  // A stale "nebenkosten" initialTab can be restored from a previous DE-org
+  // session sharing the same browser's navPersistence — don't land a UK org
+  // on a tab it shouldn't see at all.
+  const [activeTab, setActiveTabState] = useState<"tenants" | "rent" | "costs" | "nebenkosten" | "settings">(
+    initialTab && !(market === "UK" && initialTab === "nebenkosten") ? initialTab : "tenants"
+  );
   const setActiveTab = (tab: "tenants" | "rent" | "costs" | "nebenkosten" | "settings") => {
     setActiveTabState(tab);
     writeNavState({ apartmentTab: tab });
@@ -1384,7 +1393,9 @@ export default function ApartmentView({
 
       {/* ── Tab bar (segmented control) ── */}
       <div className="bg-muted rounded-lg p-1 flex mb-5">
-        {(["tenants", "rent", "costs", "nebenkosten", "settings"] as const).map(tab => (
+        {(["tenants", "rent", "costs", "nebenkosten", "settings"] as const)
+          .filter(tab => tab !== "nebenkosten" || market !== "UK")
+          .map(tab => (
           <button
             key={tab}
             type="button"
@@ -2289,8 +2300,8 @@ export default function ApartmentView({
           )}
       </div>)}
 
-      {/* ── Nebenkosten tab ── */}
-      {activeTab === "nebenkosten" && (
+      {/* ── Nebenkosten tab (DE market only) ── */}
+      {activeTab === "nebenkosten" && market !== "UK" && (
         <ApartmentBillingPanel
           year={year}
           property={property}

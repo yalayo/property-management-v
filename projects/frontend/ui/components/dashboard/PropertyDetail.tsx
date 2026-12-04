@@ -22,6 +22,11 @@ function formatEur(v: number) {
 
 type Props = {
   property: any;
+  /** "DE" | "UK" — Nebenkosten (the German utility-cost reconciliation tab)
+   *  only applies to the DE market; gates the tab itself, not just the
+   *  top-level nav item, since this component is reached independently of
+   *  the main nav via the property drill-down. */
+  market?: string;
   apartments?: any[];
   tenants?: any[];
   expenseTypes?: CostLine[];
@@ -500,6 +505,7 @@ function StammdatenTab({ property, t, tProps, i18nLanguage }: {
 
 export default function PropertyDetail({
   property,
+  market = "DE",
   apartments = [],
   tenants = [],
   expenseTypes = [],
@@ -539,7 +545,13 @@ export default function PropertyDetail({
     String(g["property-id"] ?? g.property_id ?? g.propertyId ?? "") === String(property.id)
   );
 
-  const [activeDetailTab, setActiveDetailTab] = useState<string>(() => readNavState().propertyDetailTab || "stammdaten");
+  const [activeDetailTab, setActiveDetailTab] = useState<string>(() => {
+    const restored = readNavState().propertyDetailTab;
+    // A stale "nebenkosten" tab can be restored from a previous DE-org
+    // session sharing the same browser's navPersistence — don't land a UK
+    // org on a tab it shouldn't see at all.
+    return restored && !(market === "UK" && restored === "nebenkosten") ? restored : "stammdaten";
+  });
   const handleDetailTabChange = (tab: string) => {
     setActiveDetailTab(tab);
     writeNavState({ propertyDetailTab: tab });
@@ -584,9 +596,11 @@ export default function PropertyDetail({
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="nebenkosten" className="flex-1">
-            {t("tabs.nebenkosten")}
-          </TabsTrigger>
+          {market !== "UK" && (
+            <TabsTrigger value="nebenkosten" className="flex-1">
+              {t("tabs.nebenkosten")}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="stammdaten" className="mt-4">
@@ -641,7 +655,7 @@ export default function PropertyDetail({
           />
         </TabsContent>
 
-        <TabsContent value="nebenkosten" className="mt-4">
+        <TabsContent value="nebenkosten" className="mt-4" hidden={market === "UK"}>
           <PropertyNebenkostenPanel
             property={property}
             expenseTypes={expenseTypes}

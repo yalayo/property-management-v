@@ -1342,9 +1342,11 @@ const resources = {
       pause: "Pause trial",
       resume: "Resume trial",
     },
-    // UK-only (never shown to DE-market orgs) — no German translation needed.
+    // UK-only (never shown to DE-market orgs), but the UI's language toggle
+    // is independent of market, so this still has a German translation below.
     mtd: {
       selectProperty: "Select property...",
+      selectTaxYear: "Tax year",
       selectPeriod: "Period",
       amount: "Amount",
       add: "Add",
@@ -1389,7 +1391,7 @@ const resources = {
         submitFinal: "Submit Final Declaration",
       },
       submissions: {
-        title: "Submission History",
+        title: "Submission History — {{taxYear}}",
         empty: "No submissions yet.",
       },
       readiness: {
@@ -2745,6 +2747,72 @@ const resources = {
       expired: "Ihr Testzeitraum ist abgelaufen. Upgraden Sie auf einen Plan, um fortzufahren.",
       pause: "Test pausieren",
       resume: "Test fortsetzen",
+    },
+    // UK-only (never shown to DE-market orgs), but the UI's language toggle
+    // is independent of market — a UK org's default language is still German
+    // unless they switch it, so this needs a real translation rather than
+    // relying on an English fallback for the whole namespace.
+    mtd: {
+      selectProperty: "Immobilie auswählen...",
+      selectTaxYear: "Steuerjahr",
+      selectPeriod: "Zeitraum",
+      amount: "Betrag",
+      add: "Hinzufügen",
+      total: "Gesamt",
+      hmrcConnection: {
+        title: "HMRC-Verbindung",
+        sandboxNotice: "Nur Testumgebung — verbunden mit der HMRC-Sandbox, nicht mit der Produktivumgebung. Der produktive Einsatz erfordert HMRCs eigenes Software-Zulassungsverfahren.",
+        connected: "Verbunden ({{env}})",
+        connect: "HMRC-Konto verbinden",
+        disconnect: "Trennen",
+      },
+      income: {
+        title: "Mieteinnahmen — {{taxYear}}",
+        autoNotice: "Bereits unter Mietzahlungen erfasste Miete zählt automatisch — fügen Sie unten alles andere hinzu (z. B. eine einmalige Prämie).",
+        fromRentPayments: "Aus Mietzahlungen (automatisch)",
+        categories: {
+          rentsReceived: "Erhaltene Mieten",
+          premiumsOfLeaseGrant: "Prämien aus Mietvertragsabschluss",
+          otherPropertyIncome: "Sonstige Immobilieneinnahmen",
+        },
+      },
+      expense: {
+        title: "Abzugsfähige Kosten — {{taxYear}}",
+        autoNotice: "Bereits erfasste Immobilienkosten (über Kostenarten) zählen automatisch, anteilig für diesen Zeitraum — fügen Sie unten alles andere hinzu.",
+        manualTag: "manuell",
+        categories: {
+          premisesRunningCosts: "Laufende Gebäudekosten",
+          repairsAndMaintenance: "Reparaturen & Instandhaltung",
+          financialCosts: "Finanzierungskosten",
+          professionalFees: "Beratungs- und Vermittlungsgebühren",
+          costOfServices: "Dienstleistungskosten",
+          travelCosts: "Reisekosten",
+          other: "Sonstiges",
+        },
+      },
+      obligations: {
+        title: "Quartalsmeldungen",
+        refresh: "Von HMRC aktualisieren",
+        empty: "Noch keine Meldungen zwischengespeichert — HMRC verbinden und aktualisieren.",
+        due: "fällig am {{date}}",
+        submit: "Meldung einreichen",
+        submitFinal: "Abschlusserklärung einreichen",
+      },
+      submissions: {
+        title: "Einreichungsverlauf — {{taxYear}}",
+        empty: "Noch keine Einreichungen.",
+      },
+      readiness: {
+        ready: "Bereit zur Einreichung",
+        notReady: "Noch nicht bereit — bitte die folgenden Punkte klären",
+        issues: {
+          "not-connected": "HMRC-Konto noch nicht verbunden.",
+          "no-business-id": "Verbunden, aber HMRC hat noch keine Business-ID zurückgegeben — Verbindung trennen und erneut verbinden.",
+          "no-properties": "Noch keine Immobilien angelegt.",
+          "missing-rent-months": "Für {{count}} Mieter-Monat(e) in diesem Zeitraum wurde keine Mietzahlung erfasst:",
+          "no-activity": "Für diesen Zeitraum wurden noch keine Einnahmen oder Ausgaben erfasst — bitte vor dem Einreichen einer Nullmeldung noch einmal prüfen.",
+        },
+      },
     },
   },
 };
