@@ -1857,6 +1857,201 @@
                               {:tx-id tx-id})))))))
 
 ;; ---------------------------------------------------------------------------
+;; Property Controlling — current-month liquidity dashboard per property.
+;; Deliberately separate from `cost` (annual-only, feeds the yearly
+;; Nebenkostenabrechnung): this reflects CURRENT status, not a
+;; recalculation from past-year data. Not market-restricted — see
+;; app.controller.features/canonical-features "section-controlling".
+;; ---------------------------------------------------------------------------
+
+(defn- normalize-recurring-expense [re]
+  {:id              (:db/id re)
+   :label           (:property-recurring-expense/label re)
+   :category        (:property-recurring-expense/category re)
+   :expected-amount (:property-recurring-expense/expected-amount re)
+   :active          (boolean (:property-recurring-expense/active re))})
+
+(defn- normalize-cashflow-entry [e]
+  {:id                   (:db/id e)
+   :type                 (:property-cashflow-entry/type e)
+   :category             (:property-cashflow-entry/category e)
+   :label                (:property-cashflow-entry/label e)
+   :amount               (:property-cashflow-entry/amount e)
+   :year                 (:property-cashflow-entry/year e)
+   :month                (:property-cashflow-entry/month e)
+   :recurring-expense-id (some-> (:property-cashflow-entry/recurring-expense-id e) str)
+   :notes                (:property-cashflow-entry/notes e)})
+
+(defn- handle-get-property-recurring-expenses! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [property-id (:property-id data)]
+        (js-await [eids    ((:q storage) {:where [['?e :property-recurring-expense/property-id     property-id]
+                                                   ['?e :property-recurring-expense/organization-id org-id]]})
+                   configs (pull-many+ storage (vec eids) '[*])]
+                  {:property-recurring-expenses (mapv normalize-recurring-expense configs)})))))
+
+(defn- handle-create-property-recurring-expense! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id label category expected-amount]} data]
+        (js-await [{:keys [tx-id entity-ids]}
+                   ((:transact! storage)
+                    [(cond-> {:db/type                                    "property-recurring-expense"
+                              :property-recurring-expense/organization-id org-id
+                              :property-recurring-expense/property-id     property-id
+                              :property-recurring-expense/label           label
+                              :property-recurring-expense/category        category
+                              :property-recurring-expense/active          true
+                              :property-recurring-expense/created-at      (.now js/Date)}
+                       expected-amount (assoc :property-recurring-expense/expected-amount expected-amount))] nil)]
+                  {:tx-id tx-id :id (first entity-ids)})))))
+
+(defn- handle-update-property-recurring-expense! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:property-recurring-expense/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id]}
+                               ((:transact! storage)
+                                [(cond-> {:db/id eid}
+                                   (some? (:label data))           (assoc :property-recurring-expense/label (:label data))
+                                   (some? (:category data))        (assoc :property-recurring-expense/category (:category data))
+                                   (some? (:expected-amount data)) (assoc :property-recurring-expense/expected-amount (:expected-amount data))
+                                   (contains? data :active)        (assoc :property-recurring-expense/active (boolean (:active data))))] nil)]
+                              {:tx-id tx-id})))))))
+
+(defn- handle-delete-property-recurring-expense! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:property-recurring-expense/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-get-property-cashflow-entries! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id year]} data]
+        (js-await [eids    ((:q storage) {:where [['?e :property-cashflow-entry/property-id     property-id]
+                                                   ['?e :property-cashflow-entry/organization-id org-id]
+                                                   ['?e :property-cashflow-entry/year             year]]})
+                   entries (pull-many+ storage (vec eids) '[*])]
+                  {:property-cashflow-entries (mapv normalize-cashflow-entry entries)})))))
+
+(defn- handle-create-property-cashflow-entry! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id type category label amount year month recurring-expense-id notes]} data]
+        (js-await [{:keys [tx-id entity-ids]}
+                   ((:transact! storage)
+                    [(cond-> {:db/type                                 "property-cashflow-entry"
+                              :property-cashflow-entry/organization-id org-id
+                              :property-cashflow-entry/property-id     property-id
+                              :property-cashflow-entry/type            type
+                              :property-cashflow-entry/category        category
+                              :property-cashflow-entry/amount          amount
+                              :property-cashflow-entry/year            year
+                              :property-cashflow-entry/month           month
+                              :property-cashflow-entry/created-at      (.now js/Date)}
+                       label                 (assoc :property-cashflow-entry/label label)
+                       recurring-expense-id  (assoc :property-cashflow-entry/recurring-expense-id recurring-expense-id)
+                       notes                 (assoc :property-cashflow-entry/notes notes))] nil)]
+                  {:tx-id tx-id :id (first entity-ids)})))))
+
+(defn- handle-delete-property-cashflow-entry! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:property-cashflow-entry/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- prev-year-month [y m] (if (= m 1) [(dec y) 12] [y (dec m)]))
+
+(defn- months-missing-count
+  "Counts consecutive months immediately BEFORE (year, month) — i.e.
+  already fully elapsed — with no payment in `paid-year-months` (a set of
+  [y m] pairs) for one recurring expense. The viewed month itself is never
+  counted as missing, since it may simply not have posted yet. Capped at 24
+  so a never-paid, long-lived config doesn't loop indefinitely."
+  [year month paid-year-months]
+  (loop [[y m] (prev-year-month year month) n 0]
+    (if (or (>= n 24) (contains? paid-year-months [y m]))
+      n
+      (recur (prev-year-month y m) (inc n)))))
+
+(defn- soll-ist-issues
+  "Flags each active recurring expense that's gone 2+ fully-elapsed months
+  without a matching booking (matched by recurring-expense-id, not label
+  text, so renaming a config doesn't break the check)."
+  [recurring-expenses cashflow-entries year month]
+  (let [entries-by-recurring-id (group-by :property-cashflow-entry/recurring-expense-id cashflow-entries)]
+    (->> recurring-expenses
+         (filter :property-recurring-expense/active)
+         (keep (fn [re]
+                 (let [paid (->> (get entries-by-recurring-id (:db/id re))
+                                 (map (fn [e] [(:property-cashflow-entry/year e) (:property-cashflow-entry/month e)]))
+                                 set)
+                       missing (months-missing-count year month paid)]
+                   (when (>= missing 2)
+                     {:recurring-expense-id (str (:db/id re))
+                      :label                (:property-recurring-expense/label re)
+                      :category             (:property-recurring-expense/category re)
+                      :months-missing       missing}))))
+         vec)))
+
+(defn- handle-get-property-monthly-overview! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id year month]} data]
+        (js-await [apt-eids          ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+                   apartments        (pull-many+ storage (vec apt-eids) '[*])
+                   rent-eids         ((:find-by-attr storage) :rent-payment/organization-id org-id)
+                   rent-payments     (pull-many+ storage rent-eids '[*])
+                   cf-eids           ((:q storage) {:where [['?e :property-cashflow-entry/property-id     property-id]
+                                                             ['?e :property-cashflow-entry/organization-id org-id]]})
+                   cashflow-entries  (pull-many+ storage (vec cf-eids) '[*])
+                   re-eids           ((:q storage) {:where [['?e :property-recurring-expense/property-id     property-id]
+                                                             ['?e :property-recurring-expense/organization-id org-id]]})
+                   recurring-expenses (pull-many+ storage (vec re-eids) '[*])]
+                  (let [apt-ids (set (map #(str (:db/id %)) apartments))
+                        month-rent-payments (filter (fn [rp]
+                                                       (and (contains? apt-ids (str (:rent-payment/apartment-id rp)))
+                                                            (= (:rent-payment/year rp) year)
+                                                            (= (:rent-payment/month rp) month)
+                                                            (not (:rent-payment/not-paid rp))))
+                                                     rent-payments)
+                        from-kaltmiete   (reduce + 0 (map #(or (:rent-payment/kaltmiete %) 0) month-rent-payments))
+                        from-nebenkosten (reduce + 0 (map #(or (:rent-payment/nebenkosten-warm %) 0) month-rent-payments))
+                        month-entries    (filter (fn [e] (and (= (:property-cashflow-entry/year e) year)
+                                                               (= (:property-cashflow-entry/month e) month)))
+                                                  cashflow-entries)
+                        other-income     (reduce + 0 (->> month-entries
+                                                           (filter #(= "income" (:property-cashflow-entry/type %)))
+                                                           (map #(or (:property-cashflow-entry/amount %) 0))))
+                        expenses-by-category (reduce (fn [acc e] (update acc (:property-cashflow-entry/category e) (fnil + 0)
+                                                                          (or (:property-cashflow-entry/amount e) 0)))
+                                                      {}
+                                                      (filter #(= "expense" (:property-cashflow-entry/type %)) month-entries))
+                        total-income   (+ from-kaltmiete from-nebenkosten other-income)
+                        total-expenses (reduce + 0 (vals expenses-by-category))]
+                    {:income             {:from-kaltmiete   from-kaltmiete
+                                           :from-nebenkosten from-nebenkosten
+                                           :other-income     other-income
+                                           :total            total-income}
+                     :expenses           (assoc expenses-by-category :total total-expenses)
+                     :surplus            (- total-income total-expenses)
+                     :recurring-expenses (mapv normalize-recurring-expense recurring-expenses)
+                     :soll-ist-issues    (soll-ist-issues recurring-expenses cashflow-entries year month)}))))))
+
+;; ---------------------------------------------------------------------------
 ;; Property Loan handlers
 ;; ---------------------------------------------------------------------------
 
@@ -2873,6 +3068,14 @@
     :admin-list-satisfaction-votes   (handle-admin-list-satisfaction-votes! storage user)
     :get-property-tax-configs        (handle-get-property-tax-configs! storage user)
     :upsert-property-tax-config      (handle-upsert-property-tax-config! storage data user)
+    :get-property-recurring-expenses    (handle-get-property-recurring-expenses! storage data user)
+    :create-property-recurring-expense  (handle-create-property-recurring-expense! storage data user)
+    :update-property-recurring-expense  (handle-update-property-recurring-expense! storage data user)
+    :delete-property-recurring-expense  (handle-delete-property-recurring-expense! storage data user)
+    :get-property-cashflow-entries      (handle-get-property-cashflow-entries! storage data user)
+    :create-property-cashflow-entry     (handle-create-property-cashflow-entry! storage data user)
+    :delete-property-cashflow-entry     (handle-delete-property-cashflow-entry! storage data user)
+    :get-property-monthly-overview      (handle-get-property-monthly-overview! storage data user)
     :get-property-loans              (handle-get-property-loans! storage user)
     :create-property-loan            (handle-create-property-loan! storage data user)
     :update-property-loan            (handle-update-property-loan! storage data user)

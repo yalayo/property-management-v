@@ -12,6 +12,7 @@ import AddApartment from "../apartments/AddApartment";
 import AddGarage from "../apartments/AddGarage";
 import { getApartmentsForProperty, getTenantsForPropertyApartments, getApartmentCode } from "../../lib/propertyUtils";
 import PropertyNebenkostenPanel from "../billing/PropertyNebenkostenPanel";
+import PropertyControllingPanel from "./PropertyControllingPanel";
 import { readNavState, writeNavState } from "../../lib/navPersistence";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
@@ -53,6 +54,20 @@ type Props = {
   garagesSaving?: boolean;
   onAddGarage?: (propertyId: string, data: { code: string; flaeche?: string; monthlyRent?: string; tenantId?: string }) => void;
   onViewGarage?: (garageId: string) => void;
+  /** Objekt-Controlling — current-month liquidity dashboard. Not market-
+   *  restricted; gated purely by the "section-controlling" feature flag. */
+  controllingEnabled?: boolean;
+  recurringExpenses?: any[];
+  cashflowEntries?: any[];
+  monthlyOverview?: any;
+  controllingSaving?: boolean;
+  onLoadRecurringExpenses?: (propertyId: string) => void;
+  onCreateRecurringExpense?: (data: { propertyId: string; label: string; category: string; expectedAmount?: number }) => void;
+  onDeleteRecurringExpense?: (id: string | number) => void;
+  onLoadCashflowEntries?: (propertyId: string, year: number) => void;
+  onCreateCashflowEntry?: (data: any) => void;
+  onDeleteCashflowEntry?: (id: string | number, propertyId: string, year: number) => void;
+  onLoadMonthlyOverview?: (propertyId: string, year: number, month: number) => void;
 };
 
 // ── Apartments tab ────────────────────────────────────────────────────────────
@@ -532,6 +547,18 @@ export default function PropertyDetail({
   garagesSaving,
   onAddGarage,
   onViewGarage,
+  controllingEnabled = false,
+  recurringExpenses,
+  cashflowEntries,
+  monthlyOverview,
+  controllingSaving,
+  onLoadRecurringExpenses,
+  onCreateRecurringExpense,
+  onDeleteRecurringExpense,
+  onLoadCashflowEntries,
+  onCreateCashflowEntry,
+  onDeleteCashflowEntry,
+  onLoadMonthlyOverview,
 }: Props) {
   const { t, i18n } = useTranslation("costs");
   const { t: tCommon } = useTranslation("common");
@@ -547,10 +574,12 @@ export default function PropertyDetail({
 
   const [activeDetailTab, setActiveDetailTab] = useState<string>(() => {
     const restored = readNavState().propertyDetailTab;
-    // A stale "nebenkosten" tab can be restored from a previous DE-org
-    // session sharing the same browser's navPersistence — don't land a UK
-    // org on a tab it shouldn't see at all.
-    return restored && !(market === "UK" && restored === "nebenkosten") ? restored : "stammdaten";
+    // A stale "nebenkosten"/"controlling" tab can be restored from a
+    // previous session sharing the same browser's navPersistence — don't
+    // land on a tab that's hidden for this market or feature-disabled.
+    const hidden = (restored === "nebenkosten" && market === "UK")
+      || (restored === "controlling" && !controllingEnabled);
+    return restored && !hidden ? restored : "stammdaten";
   });
   const handleDetailTabChange = (tab: string) => {
     setActiveDetailTab(tab);
@@ -599,6 +628,11 @@ export default function PropertyDetail({
           {market !== "UK" && (
             <TabsTrigger value="nebenkosten" className="flex-1">
               {t("tabs.nebenkosten")}
+            </TabsTrigger>
+          )}
+          {controllingEnabled && (
+            <TabsTrigger value="controlling" className="flex-1">
+              {t("tabs.controlling")}
             </TabsTrigger>
           )}
         </TabsList>
@@ -673,6 +707,26 @@ export default function PropertyDetail({
             onSetMandatoryKeys={onSetMandatoryExpenseKeys}
           />
         </TabsContent>
+
+        {controllingEnabled && (
+          <TabsContent value="controlling" className="mt-4">
+            <PropertyControllingPanel
+              propertyId={String(property.id)}
+              recurringExpenses={recurringExpenses}
+              cashflowEntries={cashflowEntries}
+              overview={monthlyOverview}
+              isSaving={controllingSaving}
+              isReadOnly={isReadOnly}
+              onLoadRecurringExpenses={onLoadRecurringExpenses}
+              onCreateRecurringExpense={onCreateRecurringExpense}
+              onDeleteRecurringExpense={onDeleteRecurringExpense}
+              onLoadCashflowEntries={onLoadCashflowEntries}
+              onCreateCashflowEntry={onCreateCashflowEntry}
+              onDeleteCashflowEntry={onDeleteCashflowEntry}
+              onLoadMonthlyOverview={onLoadMonthlyOverview}
+            />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

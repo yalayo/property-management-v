@@ -20,6 +20,7 @@
    {:key "section-accounting"  :name "Buchhaltung"          :category "section" :description "Buchhaltung"}
    {:key "section-inbox"       :name "Postfach"             :category "section" :description "E-Mail-Posteingang"}
    {:key "section-mtd"         :name "Making Tax Digital"   :category "section" :description "UK Making Tax Digital for Income Tax (HMRC)"}
+   {:key "section-controlling" :name "Objekt-Controlling"   :category "section" :description "Monatliche Liquiditätsübersicht je Immobilie + Soll-/Ist-Check wiederkehrender Zahlungen"}
    {:key "landing-page"        :name "Landing-Page"         :category "module"  :description "Öffentliche Landing-Page. Deaktiviert: Besucher sehen zuerst den Login."}
    {:key "team-management"     :name "Teamverwaltung"       :category "module"  :description "Teammitglieder einladen und verwalten"}
    {:key "trial-system"        :name "Testphase"            :category "module"  :description "Kostenlose Testphase (Pausieren/Fortsetzen)"}
@@ -144,6 +145,14 @@
    :create-journal-entry           "section-accounting"
    :storno-journal-entry           "section-accounting"
    :complete-accounting-onboarding "section-accounting"
+   ;; section-controlling (property-level liquidity dashboard — current
+   ;; status only, deliberately separate from the annual Nebenkosten `cost`
+   ;; entity; see handle-get-property-monthly-overview! in core.cljs)
+   :create-property-recurring-expense "section-controlling"
+   :update-property-recurring-expense "section-controlling"
+   :delete-property-recurring-expense "section-controlling"
+   :create-property-cashflow-entry    "section-controlling"
+   :delete-property-cashflow-entry    "section-controlling"
    ;; section-bank
    :create-bank-account            "section-bank"
    :update-bank-account            "section-bank"

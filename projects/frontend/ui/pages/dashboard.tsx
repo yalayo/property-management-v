@@ -182,6 +182,13 @@ export default function Dashboard(props) {
   const [propertyNebenkostenView, setPropertyNebenkostenView] = useState<{ property: any; year: number } | null>(null);
   const [tasksYear, setTasksYear] = useState(() => new Date().getFullYear() - 1);
 
+  // Same bypass semantics as SidebarContent's featureEnabled: superadmin's
+  // own dashboard sees everything (but NOT while impersonating — otherwise
+  // impersonation could never show what the impersonated org actually
+  // sees), null orgFeatures = visible-until-loaded.
+  const controllingEnabled = (props.isSuperAdmin && !props.isImpersonating) || !Array.isArray(props.orgFeatures)
+    || props.orgFeatures.includes("section-controlling");
+
   const handleToggleNavMode = () => {
     const next = navMode === "list" ? "tree" : "list";
     setNavMode(next);
@@ -691,6 +698,18 @@ export default function Dashboard(props) {
                 garagesSaving={props.aptsSaving}
                 onAddGarage={props.onAddGarage}
                 onViewGarage={(garageId) => { setReturnToProperty(selectedProperty); props.onSelectGarageInline?.(garageId); }}
+                controllingEnabled={controllingEnabled}
+                recurringExpenses={props.propertyRecurringExpenses}
+                cashflowEntries={props.propertyCashflowEntries}
+                monthlyOverview={props.propertyMonthlyOverview}
+                controllingSaving={props.controllingSaving}
+                onLoadRecurringExpenses={props.onLoadRecurringExpenses}
+                onCreateRecurringExpense={props.onCreateRecurringExpense}
+                onDeleteRecurringExpense={props.onDeleteRecurringExpense}
+                onLoadCashflowEntries={props.onLoadCashflowEntries}
+                onCreateCashflowEntry={props.onCreateCashflowEntry}
+                onDeleteCashflowEntry={props.onDeleteCashflowEntry}
+                onLoadMonthlyOverview={props.onLoadMonthlyOverview}
               />
             ) : (
               <PropertyList

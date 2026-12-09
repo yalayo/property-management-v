@@ -1,0 +1,106 @@
+(ns app.controller.property-controlling-test
+  "Integration tests for Objekt-Controlling (property-level current-month
+  liquidity dashboard + Soll/Ist recurring-payment check), driven through
+  the real controller/dispatch against the in-memory storage. Exercises
+  handle-get-property-monthly-overview! and its Soll/Ist logic together
+  since they're private helpers inside core.cljs rather than a separate
+  pure-logic namespace (unlike app.controller.features)."
+  (:require [clojure.test :refer [deftest is async]]
+            [integrant.core :as ig]
+            [app.storage.interface :as storage-iface]
+            [app.controller.core :as controller]))
+
+(def ^:private org-user       {:org-id "org-1" :email "user@test.local" :plan "done_by_you"})
+(def ^:private other-org-user {:org-id "org-2" :email "other@test.local" :plan "done_by_you"})
+
+(def ^:private seed-tx
+  [{:db/id "org-1" :db/type "organization" :organization/plan "done_by_you"}
+   {:db/id "org-2" :db/type "organization" :organization/plan "done_by_you"}
+   {:db/id "prop-1" :db/type "property"
+    :property/organization-id "org-1" :property/name "Holunderweg 4"}
+   {:db/id "apt-1" :db/type "apartment"
+    :apartment/organization-id "org-1" :apartment/property-id "prop-1" :apartment/code "WE1"}
+   {:db/id "rp-1" :db/type "rent-payment"
+    :rent-payment/organization-id "org-1" :rent-payment/apartment-id "apt-1"
+    :rent-payment/year 2026 :rent-payment/month 11
+    :rent-payment/kaltmiete 900 :rent-payment/nebenkosten-warm 150}])
+
+(defn- dispatch!
+  [storage command data user]
+  (js/Promise.resolve
+   (controller/dispatch {:core nil :storage storage :command command
+                         :data data :env nil :user user})))
+
+(deftest monthly-overview-derives-rent-income-and-sums-expenses
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]
+      (-> (dispatch! storage :create-property-cashflow-entry
+                     {:property-id "prop-1" :type "expense" :category "heating-operating-costs"
+                      :amount 200 :year 2026 :month 11}
+                     org-user)
+          (.then (fn [_] (dispatch! storage :get-property-monthly-overview
+                                     {:property-id "prop-1" :year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   (is (= 900 (get-in overview [:income :from-kaltmiete])))
+                   (is (= 150 (get-in overview [:income :from-nebenkosten])))
+                   (is (= 1050 (get-in overview [:income :total])))
+                   (is (= 200 (get-in overview [:expenses "heating-operating-costs"])))
+                   (is (= 200 (get-in overview [:expenses :total])))
+                   (is (= 850 (:surplus overview)))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest soll-ist-flags-recurring-payment-missing-two-months
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]
+      (-> (dispatch! storage :create-property-recurring-expense
+                     {:property-id "prop-1" :label "Stadtwerke München" :category "utility-provider-costs"}
+                     org-user)
+          (.then (fn [{:keys [id]}]
+                   ;; Last paid in August; viewed month is November, so
+                   ;; September and October are fully-elapsed and missing.
+                   (dispatch! storage :create-property-cashflow-entry
+                              {:property-id "prop-1" :type "expense" :category "utility-provider-costs"
+                               :amount 95 :year 2026 :month 8 :recurring-expense-id id}
+                              org-user)))
+          (.then (fn [_] (dispatch! storage :get-property-monthly-overview
+                                     {:property-id "prop-1" :year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   (let [issues (:soll-ist-issues overview)]
+                     (is (= 1 (count issues)))
+                     (is (= 2 (:months-missing (first issues))))
+                     (is (= "Stadtwerke München" (:label (first issues)))))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest soll-ist-does-not-flag-recently-paid-recurring-expense
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]
+      (-> (dispatch! storage :create-property-recurring-expense
+                     {:property-id "prop-1" :label "Gebäudeversicherung" :category "heating-operating-costs"}
+                     org-user)
+          (.then (fn [{:keys [id]}]
+                   ;; Paid last month (October) — November (viewed) itself
+                   ;; is never counted as missing, so this is 0 months behind.
+                   (dispatch! storage :create-property-cashflow-entry
+                              {:property-id "prop-1" :type "expense" :category "heating-operating-costs"
+                               :amount 60 :year 2026 :month 10 :recurring-expense-id id}
+                              org-user)))
+          (.then (fn [_] (dispatch! storage :get-property-monthly-overview
+                                     {:property-id "prop-1" :year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   (is (empty? (:soll-ist-issues overview)))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest property-controlling-is-org-scoped
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]
+      (-> (dispatch! storage :create-property-recurring-expense
+                     {:property-id "prop-1" :label "Stadtwerke München" :category "utility-provider-costs"}
+                     org-user)
+          (.then (fn [_] (dispatch! storage :get-property-recurring-expenses {:property-id "prop-1"} other-org-user)))
+          (.then (fn [{:keys [property-recurring-expenses]}]
+                   (is (empty? property-recurring-expenses) "other org sees no recurring expenses")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))

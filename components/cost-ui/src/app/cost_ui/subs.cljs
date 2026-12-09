@@ -107,6 +107,26 @@
    (get-in db [:bank-accounts :saving?] false)))
 
 (re-frame/reg-sub
+ ::property-recurring-expenses
+ (fn [db _]
+   (get-in db [:property-controlling :recurring-expenses :list] [])))
+
+(re-frame/reg-sub
+ ::property-cashflow-entries
+ (fn [db _]
+   (get-in db [:property-controlling :cashflow-entries :list] [])))
+
+(re-frame/reg-sub
+ ::property-monthly-overview
+ (fn [db _]
+   (get-in db [:property-controlling :overview :data])))
+
+(re-frame/reg-sub
+ ::property-controlling-saving?
+ (fn [db _]
+   (get-in db [:property-controlling :saving?] false)))
+
+(re-frame/reg-sub
  ::nebenkosten-settlements
  (fn [db _]
    (get-in db [:nk-settlements :list] [])))

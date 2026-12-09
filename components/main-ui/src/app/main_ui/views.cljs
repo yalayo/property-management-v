@@ -93,6 +93,10 @@
         mandatory-expense-configs    @(re-frame/subscribe [::cost-subs/mandatory-expense-configs])
         mandatory-expense-saving?    @(re-frame/subscribe [::cost-subs/mandatory-expense-configs-saving?])
         all-mandatory-expense-configs @(re-frame/subscribe [::cost-subs/all-mandatory-expense-configs])
+        property-recurring-expenses  @(re-frame/subscribe [::cost-subs/property-recurring-expenses])
+        property-cashflow-entries    @(re-frame/subscribe [::cost-subs/property-cashflow-entries])
+        property-monthly-overview    @(re-frame/subscribe [::cost-subs/property-monthly-overview])
+        property-controlling-saving? @(re-frame/subscribe [::cost-subs/property-controlling-saving?])
         rent-payments        @(re-frame/subscribe [::rent-subs/rent-payments])
         rent-loading?        @(re-frame/subscribe [::rent-subs/loading?])
         rent-saving?         @(re-frame/subscribe [::rent-subs/saving?])
@@ -868,6 +872,43 @@
                                           (re-frame/dispatch
                                            [::cost-events/set-mandatory-expense-configs
                                             property-id (js->clj keys)]))
+           ;; Objekt-Controlling — current-month liquidity dashboard, kept
+           ;; separate from the cost/mandatory-expense state above (see
+           ;; app.cost-ui.events's "Property Controlling" section).
+           :propertyRecurringExpenses (clj->js property-recurring-expenses)
+           :propertyCashflowEntries   (clj->js property-cashflow-entries)
+           :propertyMonthlyOverview   (clj->js property-monthly-overview)
+           :controllingSaving         property-controlling-saving?
+           :onLoadRecurringExpenses   (fn [property-id]
+                                        (re-frame/dispatch [::cost-events/load-property-recurring-expenses property-id]))
+           :onCreateRecurringExpense  (fn [data]
+                                        (let [d (js->clj data :keywordize-keys true)]
+                                          (re-frame/dispatch
+                                           [::cost-events/create-property-recurring-expense
+                                            (cond-> {:property-id (:propertyId d)
+                                                     :label       (:label d)
+                                                     :category    (:category d)}
+                                              (:expectedAmount d) (assoc :expected-amount (:expectedAmount d)))])))
+           :onDeleteRecurringExpense  (fn [id]
+                                        (re-frame/dispatch [::cost-events/delete-property-recurring-expense id]))
+           :onLoadCashflowEntries     (fn [property-id year]
+                                        (re-frame/dispatch [::cost-events/load-property-cashflow-entries property-id year]))
+           :onCreateCashflowEntry     (fn [data]
+                                        (let [d (js->clj data :keywordize-keys true)]
+                                          (re-frame/dispatch
+                                           [::cost-events/create-property-cashflow-entry
+                                            (cond-> {:property-id (:propertyId d)
+                                                     :type        (:type d)
+                                                     :category    (:category d)
+                                                     :amount      (:amount d)
+                                                     :year        (:year d)
+                                                     :month       (:month d)}
+                                              (:label d)              (assoc :label (:label d))
+                                              (:recurringExpenseId d) (assoc :recurring-expense-id (:recurringExpenseId d)))])))
+           :onDeleteCashflowEntry     (fn [id property-id year]
+                                        (re-frame/dispatch [::cost-events/delete-property-cashflow-entry id property-id year]))
+           :onLoadMonthlyOverview     (fn [property-id year month]
+                                        (re-frame/dispatch [::cost-events/load-property-monthly-overview property-id year month]))
            :allMandatoryExpenseConfigs (clj->js all-mandatory-expense-configs)
            :allCosts           (clj->js all-costs)
            :allAptCosts        (clj->js all-apt-costs)
