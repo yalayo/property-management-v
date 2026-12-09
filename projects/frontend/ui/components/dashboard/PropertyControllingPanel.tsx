@@ -112,13 +112,6 @@ export default function PropertyControllingPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [propertyId, year, month]);
 
-  const shiftMonth = (delta: number) => {
-    let m = month + delta, y = year;
-    if (m < 1) { m = 12; y -= 1; }
-    if (m > 12) { m = 1; y += 1; }
-    setMonth(m); setYear(y);
-  };
-
   const [recurringForm, setRecurringForm] = useState({ label: "", category: EXPENSE_CATEGORIES[0] as string, expectedAmount: "" });
   const [entryForm, setEntryForm] = useState({ type: "expense" as "income" | "expense", category: EXPENSE_CATEGORIES[0] as string, label: "", amount: "", recurringExpenseId: "" });
 
@@ -176,11 +169,18 @@ export default function PropertyControllingPanel({
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">{t("intro")}</p>
 
-      {/* Month navigation */}
-      <div className="flex items-center justify-center gap-3">
-        <Button variant="ghost" size="icon" onClick={() => shiftMonth(-1)}><ChevronLeft className="h-4 w-4" /></Button>
-        <span className="font-semibold text-sm w-28 text-center">{MONTH_NAMES_DE[month - 1]} {year}</span>
-        <Button variant="ghost" size="icon" onClick={() => shiftMonth(1)}><ChevronRight className="h-4 w-4" /></Button>
+      {/* Year / month navigation */}
+      <div className="flex items-center justify-center gap-4">
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setYear(y => y - 1)}><ChevronLeft className="h-4 w-4" /></Button>
+          <span className="text-sm font-semibold w-12 text-center">{year}</span>
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setYear(y => y + 1)}><ChevronRight className="h-4 w-4" /></Button>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setMonth(m => (m === 1 ? 12 : m - 1))}><ChevronLeft className="h-4 w-4" /></Button>
+          <span className="text-sm font-semibold w-10 text-center">{MONTH_NAMES_DE[month - 1]}</span>
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setMonth(m => (m === 12 ? 1 : m + 1))}><ChevronRight className="h-4 w-4" /></Button>
+        </div>
       </div>
 
       {/* Summary cards */}
