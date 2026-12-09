@@ -2051,6 +2051,71 @@
                      :recurring-expenses (mapv normalize-recurring-expense recurring-expenses)
                      :soll-ist-issues    (soll-ist-issues recurring-expenses cashflow-entries year month)}))))))
 
+(defn- handle-get-org-monthly-controlling-overview!
+  "Org-wide rollup of handle-get-property-monthly-overview!'s per-property
+  figures, for Übersicht/Analysen — surfaces the same current-month
+  liquidity view without requiring the user to open each property
+  individually. Reuses soll-ist-issues directly rather than duplicating
+  that logic in the frontend."
+  [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [year month]} data]
+        (js-await [prop-eids         ((:find-by-attr storage) :property/organization-id org-id)
+                   properties        (pull-many+ storage prop-eids '[*])
+                   apt-eids          ((:find-by-attr storage) :apartment/organization-id org-id)
+                   apartments        (pull-many+ storage apt-eids '[*])
+                   rent-eids         ((:find-by-attr storage) :rent-payment/organization-id org-id)
+                   rent-payments     (pull-many+ storage rent-eids '[*])
+                   cf-eids           ((:find-by-attr storage) :property-cashflow-entry/organization-id org-id)
+                   cashflow-entries  (pull-many+ storage cf-eids '[*])
+                   re-eids           ((:find-by-attr storage) :property-recurring-expense/organization-id org-id)
+                   recurring-expenses (pull-many+ storage re-eids '[*])]
+                  (let [apt-by-property (group-by #(str (:apartment/property-id %)) apartments)
+                        cf-by-property  (group-by #(str (:property-cashflow-entry/property-id %)) cashflow-entries)
+                        re-by-property  (group-by #(str (:property-recurring-expense/property-id %)) recurring-expenses)
+                        by-property
+                        (mapv (fn [prop]
+                                (let [pid          (str (:db/id prop))
+                                      pname        (:property/name prop)
+                                      prop-apt-ids (set (map #(str (:db/id %)) (get apt-by-property pid)))
+                                      prop-cf      (get cf-by-property pid)
+                                      prop-re      (get re-by-property pid)
+                                      month-rent   (filter (fn [rp]
+                                                              (and (contains? prop-apt-ids (str (:rent-payment/apartment-id rp)))
+                                                                   (= (:rent-payment/year rp) year)
+                                                                   (= (:rent-payment/month rp) month)
+                                                                   (not (:rent-payment/not-paid rp))))
+                                                            rent-payments)
+                                      kaltmiete    (reduce + 0 (map #(or (:rent-payment/kaltmiete %) 0) month-rent))
+                                      nebenkosten  (reduce + 0 (map #(or (:rent-payment/nebenkosten-warm %) 0) month-rent))
+                                      month-entries (filter (fn [e] (and (= (:property-cashflow-entry/year e) year)
+                                                                          (= (:property-cashflow-entry/month e) month)))
+                                                             prop-cf)
+                                      other-income (reduce + 0 (->> month-entries
+                                                                     (filter #(= "income" (:property-cashflow-entry/type %)))
+                                                                     (map #(or (:property-cashflow-entry/amount %) 0))))
+                                      expenses     (reduce + 0 (->> month-entries
+                                                                     (filter #(= "expense" (:property-cashflow-entry/type %)))
+                                                                     (map #(or (:property-cashflow-entry/amount %) 0))))
+                                      income       (+ kaltmiete nebenkosten other-income)
+                                      issues       (->> (soll-ist-issues prop-re prop-cf year month)
+                                                         (mapv #(assoc % :property-id pid :property-name pname)))]
+                                  {:property-id       pid
+                                   :property-name     pname
+                                   :income            income
+                                   :expenses          expenses
+                                   :surplus           (- income expenses)
+                                   :soll-ist-issues   issues}))
+                              properties)]
+                    {:year               year
+                     :month              month
+                     :total-income       (reduce + 0 (map :income by-property))
+                     :total-expenses     (reduce + 0 (map :expenses by-property))
+                     :surplus            (reduce + 0 (map :surplus by-property))
+                     :by-property        (mapv #(dissoc % :soll-ist-issues) by-property)
+                     :soll-ist-issues    (vec (mapcat :soll-ist-issues by-property))}))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Property Loan handlers
 ;; ---------------------------------------------------------------------------
@@ -3076,6 +3141,7 @@
     :create-property-cashflow-entry     (handle-create-property-cashflow-entry! storage data user)
     :delete-property-cashflow-entry     (handle-delete-property-cashflow-entry! storage data user)
     :get-property-monthly-overview      (handle-get-property-monthly-overview! storage data user)
+    :get-org-monthly-controlling-overview (handle-get-org-monthly-controlling-overview! storage data user)
     :get-property-loans              (handle-get-property-loans! storage user)
     :create-property-loan            (handle-create-property-loan! storage data user)
     :update-property-loan            (handle-update-property-loan! storage data user)

@@ -59,7 +59,8 @@
    :audit-log             :get-audit-log
    :property-recurring-expense :get-property-recurring-expenses
    :property-cashflow-entry    :get-property-cashflow-entries
-   :property-monthly-overview  :get-property-monthly-overview})
+   :property-monthly-overview  :get-property-monthly-overview
+   :org-monthly-controlling-overview :get-org-monthly-controlling-overview})
 
 (defn survey-questions
   "Public GET handler — returns survey questions for the visitor's chosen

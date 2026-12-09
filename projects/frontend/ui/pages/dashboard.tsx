@@ -15,6 +15,7 @@ import TenantPayments from "../components/dashboard/TenantPayments";
 import FileUpload from "../components/dashboard/FileUpload";
 import UserAnalytics from "../components/dashboard/UserAnalytics";
 import DashboardSummary from "../components/dashboard/DashboardSummary";
+import ControllingAnnouncementBanner from "../components/dashboard/ControllingAnnouncementBanner";
 import LanguageSwitcher from "../components/common/LanguageSwitcher";
 import BankStatement from "../components/bank/BankStatement";
 import NebenkostenAbrechnung from "../components/billing/NebenkostenAbrechnung";
@@ -570,6 +571,7 @@ export default function Dashboard(props) {
           )}
           {activeTab === "overview" && (
             <div className="space-y-6">
+              {controllingEnabled && <ControllingAnnouncementBanner />}
               {/* Year navigator for Aufgaben — defaults to the previous year
                   (what's needed to generate letters), but any year can be
                   browsed independently. */}
@@ -629,6 +631,9 @@ export default function Dashboard(props) {
                 tenantsLoading={props.tenantsLoading}
                 allRentPayments={props.allRentPayments}
                 paymentsLoading={props.paymentsLoading}
+                controllingEnabled={controllingEnabled}
+                controllingOverview={props.orgControllingOverview}
+                onLoadControllingOverview={props.onLoadOrgControllingOverview}
               />
             </div>
           )}
@@ -792,6 +797,9 @@ export default function Dashboard(props) {
               allCosts={props.allCosts}
               allAptCosts={props.allAptCosts}
               allRentPayments={props.allRentPayments}
+              controllingEnabled={controllingEnabled}
+              controllingOverview={props.orgControllingOverview}
+              onLoadOrgControllingOverview={props.onLoadOrgControllingOverview}
             />
           )}
           {activeTab === "tax" && props.taxView}

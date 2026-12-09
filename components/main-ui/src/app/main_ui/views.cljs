@@ -97,6 +97,7 @@
         property-cashflow-entries    @(re-frame/subscribe [::cost-subs/property-cashflow-entries])
         property-monthly-overview    @(re-frame/subscribe [::cost-subs/property-monthly-overview])
         property-controlling-saving? @(re-frame/subscribe [::cost-subs/property-controlling-saving?])
+        org-controlling-overview     @(re-frame/subscribe [::cost-subs/org-monthly-controlling-overview])
         rent-payments        @(re-frame/subscribe [::rent-subs/rent-payments])
         rent-loading?        @(re-frame/subscribe [::rent-subs/loading?])
         rent-saving?         @(re-frame/subscribe [::rent-subs/saving?])
@@ -909,6 +910,9 @@
                                         (re-frame/dispatch [::cost-events/delete-property-cashflow-entry id property-id year]))
            :onLoadMonthlyOverview     (fn [property-id year month]
                                         (re-frame/dispatch [::cost-events/load-property-monthly-overview property-id year month]))
+           :orgControllingOverview    (clj->js org-controlling-overview)
+           :onLoadOrgControllingOverview (fn [year month]
+                                           (re-frame/dispatch [::cost-events/load-org-monthly-controlling-overview year month]))
            :allMandatoryExpenseConfigs (clj->js all-mandatory-expense-configs)
            :allCosts           (clj->js all-costs)
            :allAptCosts        (clj->js all-apt-costs)

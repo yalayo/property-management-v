@@ -1,15 +1,18 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   ResponsiveContainer, PieChart, Pie, Cell, ComposedChart, Line,
   AreaChart, Area, ReferenceLine,
 } from "recharts";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Button } from "../ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Badge } from "../ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+
+const MONTH_NAMES_DE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 const MONTH_KEYS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
 const PIE_COLORS  = ["#0088FE","#00C49F","#FFBB28","#FF8042","#8884D8","#82ca9d","#ffc658","#ff7300"];
@@ -44,6 +47,9 @@ type Props = {
   allCosts?: any[];
   allAptCosts?: any[];
   allRentPayments?: any[];
+  controllingEnabled?: boolean;
+  controllingOverview?: any;
+  onLoadOrgControllingOverview?: (year: number, month: number) => void;
 };
 
 export default function UserAnalytics({
@@ -53,13 +59,53 @@ export default function UserAnalytics({
   allCosts = [],
   allAptCosts = [],
   allRentPayments = [],
+  controllingEnabled = false,
+  controllingOverview,
+  onLoadOrgControllingOverview,
 }: Props) {
   const { t } = useTranslation("analytics");
+  const { t: tc } = useTranslation("controlling");
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [selectedPropertyId, setSelectedPropertyId] = useState<any>(null);
   const [hoveredExpIdx, setHoveredExpIdx] = useState<number | null>(null);
   const [hoveredPropExpIdx, setHoveredPropExpIdx] = useState<number | null>(null);
+
+  // ── Objekt-Controlling tab: current-status month nav, independent of the
+  // ── year-based nav above (deliberately separate data source — see
+  // ── PropertyControllingPanel.tsx / handle-get-org-monthly-controlling-overview!)
+  const now = new Date();
+  const [cMonth, setCMonth] = useState(now.getMonth() + 1);
+  const [cYear, setCYear] = useState(now.getFullYear());
+  const [controllingAptPropertyId, setControllingAptPropertyId] = useState<any>(null);
+
+  useEffect(() => {
+    if (controllingEnabled) onLoadOrgControllingOverview?.(cYear, cMonth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controllingEnabled, cYear, cMonth]);
+
+  const shiftControllingMonth = (delta: number) => {
+    let m = cMonth + delta, y = cYear;
+    if (m < 1) { m = 12; y -= 1; }
+    if (m > 12) { m = 1; y += 1; }
+    setCMonth(m); setCYear(y);
+  };
+
+  const controllingByProperty: any[] = controllingOverview?.["by-property"] ?? [];
+  const controllingIssues: any[] = controllingOverview?.["soll-ist-issues"] ?? [];
+  const controllingAptPropId = controllingAptPropertyId ?? properties[0]?.id ?? null;
+  const controllingAptRows = useMemo(() => {
+    const propApartments = apartments.filter(a => (a.propertyId ?? a["property-id"]) === controllingAptPropId);
+    return propApartments.map(apt => {
+      const pmts = allRentPayments.filter(p =>
+        Number(p.year) === cYear && Number(p.month) === cMonth &&
+        (p.apartmentId ?? p["apartment-id"]) === apt.id && !p["not-paid"]
+      );
+      const kaltmiete = pmts.reduce((s, p) => s + Number(p.kaltmiete || 0), 0);
+      const nkWarm = pmts.reduce((s, p) => s + Number(p["nebenkosten-warm"] || 0), 0);
+      return { id: apt.id, code: apt.code, kaltmiete, nkWarm, total: kaltmiete + nkWarm };
+    });
+  }, [apartments, allRentPayments, controllingAptPropId, cYear, cMonth]);
 
   // ── Business totals ───────────────────────────────────────────────────────
 
@@ -250,6 +296,9 @@ export default function UserAnalytics({
         <TabsList>
           <TabsTrigger value="business">{t("tabs.business")}</TabsTrigger>
           <TabsTrigger value="property">{t("tabs.perProperty")}</TabsTrigger>
+          {controllingEnabled && (
+            <TabsTrigger value="controlling">{tc("tabLabel")}</TabsTrigger>
+          )}
         </TabsList>
 
         {/* ── BUSINESS OVERVIEW ──────────────────────────────────────────── */}
@@ -655,6 +704,112 @@ export default function UserAnalytics({
             </>
           )}
         </TabsContent>
+
+        {/* ── OBJEKT-CONTROLLING (current status — not derived from allCosts) ── */}
+        {controllingEnabled && (
+          <TabsContent value="controlling" className="space-y-6 pt-4">
+            <p className="text-xs text-muted-foreground">{tc("intro")}</p>
+
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="icon" onClick={() => shiftControllingMonth(-1)}>
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-lg font-semibold w-32 text-center">{MONTH_NAMES_DE[cMonth - 1]} {cYear}</span>
+              <Button variant="ghost" size="icon" onClick={() => shiftControllingMonth(1)}>
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              <KpiCard label={tc("income.title")}   value={fmt(controllingOverview?.["total-income"] ?? 0)}   valueClass="text-green-600" />
+              <KpiCard label={tc("expenses.title")} value={fmt(controllingOverview?.["total-expenses"] ?? 0)} valueClass="text-red-600" />
+              <KpiCard label={tc("surplus.title")}  value={fmt(controllingOverview?.surplus ?? 0)}             valueClass={netClass(controllingOverview?.surplus ?? 0)} />
+            </div>
+
+            {controllingIssues.length > 0 && (
+              <Card className="border-amber-200">
+                <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-amber-600" />{tc("sollIst.title")}</CardTitle></CardHeader>
+                <CardContent className="space-y-1.5">
+                  {controllingIssues.map((issue, i) => (
+                    <p key={i} className="text-sm text-amber-800">
+                      <span className="font-medium">{issue["property-name"]}</span> — {issue.label}: {tc("sollIst.missing", { count: issue["months-missing"] })}
+                    </p>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
+
+            {controllingByProperty.length > 0 && (
+              <Card>
+                <CardHeader><CardTitle>{t("perProperty")}</CardTitle></CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b text-muted-foreground">
+                          <th className="text-left py-2 pr-4">{t("property")}</th>
+                          <th className="text-right py-2 px-4">{tc("income.title")}</th>
+                          <th className="text-right py-2 px-4">{tc("expenses.title")}</th>
+                          <th className="text-right py-2 pl-4">{tc("surplus.title")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {controllingByProperty.map(row => (
+                          <tr key={row["property-id"]} className="border-b last:border-0">
+                            <td className="py-2 pr-4 font-medium">{row["property-name"]}</td>
+                            <td className="text-right py-2 px-4 text-green-600">{fmt(row.income)}</td>
+                            <td className="text-right py-2 px-4 text-red-600">{fmt(row.expenses)}</td>
+                            <td className={`text-right py-2 pl-4 font-semibold ${netClass(row.surplus)}`}>{fmt(row.surplus)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {properties.length > 0 && (
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-3">
+                  <CardTitle>{tc("entries.title")} — {t("perApartment")}</CardTitle>
+                  {properties.length > 1 && (
+                    <Select value={String(controllingAptPropId ?? "")} onValueChange={(v) => setControllingAptPropertyId(v)}>
+                      <SelectTrigger className="w-56 h-8 text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {properties.map(p => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b text-muted-foreground">
+                          <th className="text-left py-2 pr-3">{t("apartment")}</th>
+                          <th className="text-right py-2 px-3">{tc("income.kaltmiete")}</th>
+                          <th className="text-right py-2 px-3">{tc("income.nebenkosten")}</th>
+                          <th className="text-right py-2 pl-3">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {controllingAptRows.map(row => (
+                          <tr key={row.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3 font-medium">{row.code}</td>
+                            <td className="text-right py-2 px-3 text-blue-600">{row.kaltmiete > 0 ? fmt(row.kaltmiete) : "—"}</td>
+                            <td className="text-right py-2 px-3 text-amber-600">{row.nkWarm > 0 ? fmt(row.nkWarm) : "—"}</td>
+                            <td className="text-right py-2 pl-3 font-medium text-green-600">{row.total > 0 ? fmt(row.total) : "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

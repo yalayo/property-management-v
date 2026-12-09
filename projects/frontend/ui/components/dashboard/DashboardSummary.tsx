@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Progress } from "../ui/progress";
@@ -6,11 +6,34 @@ import {
   Home,
   Users,
   CreditCard,
-  TrendingUp
+  TrendingUp,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
+import { Button } from "../ui/button";
+
+const MONTH_NAMES_DE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+
+function formatEur(v?: number) {
+  return (v ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 export default function DashboardSummary(props) {
   const { t } = useTranslation("dashboard");
+  const { t: tc } = useTranslation("controlling");
+
+  const controllingEnabled = !!props.controllingEnabled;
+  const overview = props.controllingOverview;
+  const byProperty: any[] = overview?.["by-property"] ?? [];
+
+  const nowForDefaults = new Date();
+  const [cYear, setCYear] = useState(nowForDefaults.getFullYear());
+  const [cMonth, setCMonth] = useState(nowForDefaults.getMonth() + 1);
+
+  useEffect(() => {
+    if (controllingEnabled) props.onLoadControllingOverview?.(cYear, cMonth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controllingEnabled, cYear, cMonth]);
 
   const properties: any[]      = props.properties      || [];
   const apartments: any[]      = props.apartments       || [];
@@ -73,6 +96,84 @@ export default function DashboardSummary(props) {
         </div>
       ) : (
         <>
+        {controllingEnabled ? (
+          properties.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <h3 className="text-base font-semibold">{t("propertyOverview")}</h3>
+                <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCYear(y => y - 1)}>
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <span className="text-sm font-semibold w-12 text-center">{cYear}</span>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCYear(y => y + 1)}>
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCMonth(m => (m === 1 ? 12 : m - 1))}>
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <span className="text-sm font-semibold w-10 text-center">{MONTH_NAMES_DE[cMonth - 1]}</span>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCMonth(m => (m === 12 ? 1 : m + 1))}>
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {properties.map((property: any) => {
+                  const propApts = apartments.filter((a: any) => a["property-id"] === property.id);
+                  const occupied = propApts.filter((a: any) => a.occupied).length;
+                  const total    = propApts.length;
+                  const pct      = total > 0 ? Math.round((occupied / total) * 100) : 0;
+                  const p        = byProperty.find((bp: any) => String(bp["property-id"]) === String(property.id));
+                  return (
+                    <Card key={property.id} className={p && (p.surplus ?? 0) < 0 ? "border-red-200" : ""}>
+                      <CardContent className="pt-4">
+                        <p className="font-medium truncate">{property.name}</p>
+                        <p className="text-sm text-muted-foreground mb-2 truncate">{property.address}</p>
+                        {total > 0 ? (
+                          <>
+                            <div className="flex justify-between text-sm mb-1">
+                              <span className="text-muted-foreground">{occupied}/{total}</span>
+                              <span className={`font-medium ${pct === 100 ? "text-green-600" : pct > 50 ? "text-blue-600" : "text-amber-500"}`}>
+                                {pct}%
+                              </span>
+                            </div>
+                            <Progress value={pct} className="h-1.5" />
+                          </>
+                        ) : (
+                          <p className="text-sm text-muted-foreground">{t("noApartmentsRecorded")}</p>
+                        )}
+                        {p && (
+                          <div className="mt-2 pt-2 border-t space-y-0.5 text-sm">
+                            <div className="flex justify-between">
+                              <span className="text-muted-foreground">{tc("income.title")}</span>
+                              <span className="text-green-600 tabular-nums">€ {formatEur(p.income)}</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-muted-foreground">{tc("expenses.title")}</span>
+                              <span className="text-red-600 tabular-nums">€ {formatEur(p.expenses)}</span>
+                            </div>
+                            <div className="flex justify-between font-semibold">
+                              <span>{tc("surplus.title")}</span>
+                              <span className={`tabular-nums ${(p.surplus ?? 0) >= 0 ? "text-green-700" : "text-red-700"}`}>
+                                € {formatEur(p.surplus)}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        ) : null}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -129,7 +230,7 @@ export default function DashboardSummary(props) {
           </Card>
         </div>
 
-        {properties.length > 0 && (
+        {!controllingEnabled && properties.length > 0 && (
           <div className="space-y-3">
             <h3 className="text-base font-semibold">{t("propertyOccupancy")}</h3>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

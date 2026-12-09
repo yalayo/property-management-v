@@ -127,6 +127,11 @@
    (get-in db [:property-controlling :saving?] false)))
 
 (re-frame/reg-sub
+ ::org-monthly-controlling-overview
+ (fn [db _]
+   (get-in db [:org-controlling :data])))
+
+(re-frame/reg-sub
  ::nebenkosten-settlements
  (fn [db _]
    (get-in db [:nk-settlements :list] [])))

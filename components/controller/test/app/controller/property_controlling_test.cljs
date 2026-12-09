@@ -93,6 +93,49 @@
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 
+(def ^:private multi-property-seed-tx
+  (conj seed-tx
+        {:db/id "prop-2" :db/type "property"
+         :property/organization-id "org-1" :property/name "Birkenallee 2"}
+        {:db/id "apt-2" :db/type "apartment"
+         :apartment/organization-id "org-1" :apartment/property-id "prop-2" :apartment/code "WE1"}
+        {:db/id "rp-2" :db/type "rent-payment"
+         :rent-payment/organization-id "org-1" :rent-payment/apartment-id "apt-2"
+         :rent-payment/year 2026 :rent-payment/month 11
+         :rent-payment/kaltmiete 700 :rent-payment/nebenkosten-warm 100}))
+
+(deftest org-monthly-controlling-overview-sums-across-properties
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data multi-property-seed-tx})]
+      (-> (dispatch! storage :create-property-recurring-expense
+                     {:property-id "prop-2" :label "Gebäudeversicherung" :category "heating-operating-costs"}
+                     org-user)
+          (.then (fn [{:keys [id]}]
+                   ;; Last paid in August for prop-2; by November that's 2 fully-elapsed months missing.
+                   (dispatch! storage :create-property-cashflow-entry
+                              {:property-id "prop-2" :type "expense" :category "heating-operating-costs"
+                               :amount 50 :year 2026 :month 8 :recurring-expense-id id}
+                              org-user)))
+          (.then (fn [_] (dispatch! storage :create-property-cashflow-entry
+                                     {:property-id "prop-1" :type "expense" :category "heating-operating-costs"
+                                      :amount 200 :year 2026 :month 11}
+                                     org-user)))
+          (.then (fn [_] (dispatch! storage :get-org-monthly-controlling-overview
+                                     {:year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   ;; prop-1: 900+150 income, 200 expense -> surplus 850
+                   ;; prop-2: 700+100 income, 0 expense this month -> surplus 800
+                   (is (= 1850 (:total-income overview)))
+                   (is (= 200 (:total-expenses overview)))
+                   (is (= 1650 (:surplus overview)))
+                   (is (= 2 (count (:by-property overview))))
+                   (let [issues (:soll-ist-issues overview)]
+                     (is (= 1 (count issues)))
+                     (is (= "Birkenallee 2" (:property-name (first issues))))
+                     (is (= 2 (:months-missing (first issues)))))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
 (deftest property-controlling-is-org-scoped
   (async done
     (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]

@@ -573,6 +573,29 @@
  (fn [db _]
    (assoc-in db [:property-controlling :overview :loading?] false)))
 
+;; -- Org-wide rollup (Übersicht / Analysen) --
+
+(re-frame/reg-event-fx
+ ::load-org-monthly-controlling-overview
+ (fn [{:keys [db]} [_ year month]]
+   {:db       (assoc-in db [:org-controlling :loading?] true)
+    :dispatch [:app.core-ui.events/query
+               {:entity :org-monthly-controlling-overview :year year :month month}
+               [::org-monthly-controlling-overview-loaded]
+               [::org-monthly-controlling-overview-error]]}))
+
+(re-frame/reg-event-db
+ ::org-monthly-controlling-overview-loaded
+ (fn [db [_ overview]]
+   (-> db
+       (assoc-in [:org-controlling :data] overview)
+       (assoc-in [:org-controlling :loading?] false))))
+
+(re-frame/reg-event-db
+ ::org-monthly-controlling-overview-error
+ (fn [db _]
+   (assoc-in db [:org-controlling :loading?] false)))
+
 ;; ── Nebenkosten settlements ───────────────────────────────────────────────
 
 (re-frame/reg-event-fx

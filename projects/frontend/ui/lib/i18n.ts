@@ -355,6 +355,7 @@ const resources = {
         skip: "Start Fresh",
       },
       propertyOccupancy: "Property Occupancy",
+      propertyOverview: "Properties",
       noApartmentsRecorded: "No apartments recorded",
       tasksYear: {
         previous: "Previous year",
@@ -1426,6 +1427,14 @@ const resources = {
     },
     controlling: {
       intro: "Current status for this property this month — not a recalculation of the annual Nebenkostenabrechnung.",
+      perPropertyThisMonth: "Liquidity by property (this month)",
+      tabLabel: "Objekt-Controlling",
+      month: "Month",
+      allProperties: "All properties",
+      announcement: {
+        title: "New: Objekt-Controlling",
+        body: "See each property's current-month income, expenses and available liquidity at a glance — plus an early warning if a recurring payment (e.g. a utility provider) stops showing up. Find it in Übersicht, Analysen, and on each property's own Controlling tab. This shows live status, not a recalculation of your annual Nebenkostenabrechnung.",
+      },
       income: {
         title: "Income",
         kaltmiete: "Base rent (Kaltmiete)",
@@ -1823,6 +1832,7 @@ const resources = {
         skip: "Neu beginnen",
       },
       propertyOccupancy: "Belegung nach Immobilien",
+      propertyOverview: "Immobilien",
       noApartmentsRecorded: "Keine Wohnungen erfasst",
       tasksYear: {
         previous: "Vorheriges Jahr",
@@ -2896,6 +2906,14 @@ const resources = {
     },
     controlling: {
       intro: "Aktueller Status dieser Immobilie für diesen Monat — keine Neuberechnung der jährlichen Nebenkostenabrechnung.",
+      perPropertyThisMonth: "Liquidität je Objekt (dieser Monat)",
+      tabLabel: "Objekt-Controlling",
+      month: "Monat",
+      allProperties: "Alle Immobilien",
+      announcement: {
+        title: "Neu: Objekt-Controlling",
+        body: "Sehen Sie auf einen Blick, was jede Immobilie diesen Monat eingenommen und ausgegeben hat und wie viel Liquidität übrig bleibt — inklusive Frühwarnung, wenn eine wiederkehrende Zahlung (z. B. ein Versorger) ausbleibt. Zu finden in Übersicht, Analysen und im Controlling-Tab jeder Immobilie. Das zeigt den aktuellen Status, keine Neuberechnung Ihrer jährlichen Nebenkostenabrechnung.",
+      },
       income: {
         title: "Einnahmen",
         kaltmiete: "Kaltmiete",
