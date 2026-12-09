@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   Home as HomeIcon, LogIn, UserPlus, ArrowRight,
   Star, Plus, ThumbsUp, ThumbsDown, Building2,
-  ChevronRight,
+  ChevronRight, HelpCircle,
 } from "lucide-react";
 
 import { Button } from "../components/ui/button";
@@ -25,6 +25,7 @@ import BottomCTA from "../components/landing/BottomCTA";
 import Footer from "../components/landing/Footer";
 import GuestDashboard, { type GuestUser, type GuestProperty } from "../components/landing/GuestDashboard";
 import FloatingLanguageSwitcher from "../components/common/FloatingLanguageSwitcher";
+import HelpPanel from "../components/help/HelpPanel";
 import { usePageTracking } from "../hooks/use-page-tracking";
 
 // ── API URL helper ────────────────────────────────────────────────────────────
@@ -80,6 +81,7 @@ export default function Home(props) {
   const { trackCTA } = usePageTracking(tracker);
 
   // ── State ──────────────────────────────────────────────────────────────────
+  const [helpOpen, setHelpOpen]                     = useState(false);
   const [stats, setStats]                           = useState<PlatformStats | null>(null);
   const [guestUser, setGuestUser]                   = useState<GuestUser | null>(null);
 
@@ -291,7 +293,7 @@ export default function Home(props) {
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col font-sans">
+    <div className={`min-h-screen bg-white flex flex-col font-sans transition-all duration-300 ease-in-out ${helpOpen ? "lg:pr-[420px]" : ""}`}>
 
       {/* ── Sign in / sign up + language, floating top-right, visible from the start ── */}
       <div className="fixed top-4 right-4 sm:top-6 sm:right-6 z-50 flex flex-wrap justify-end items-center gap-2 max-w-[calc(100vw-2rem)]">
@@ -308,8 +310,18 @@ export default function Home(props) {
           <UserPlus className="h-3.5 w-3.5 mr-1.5" />
           {tHome("createAccount")}
         </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="bg-white/95 backdrop-blur shadow-lg ring-1 ring-slate-200 hover:bg-white"
+          onClick={() => setHelpOpen(true)}
+          aria-label="Help"
+        >
+          <HelpCircle className="h-4 w-4 text-slate-700" />
+        </Button>
         <FloatingLanguageSwitcher />
       </div>
+      <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} />
 
       {/* ── Guest profile modal ────────────────────────────────────────────── */}
       <Dialog open={showGuestModal} onOpenChange={setShowGuestModal}>

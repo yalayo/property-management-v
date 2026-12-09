@@ -1425,6 +1425,11 @@ const resources = {
         },
       },
     },
+    help: {
+      title: "Help & Documentation",
+      searchPlaceholder: "Search help topics...",
+      noResults: "No matching topics found.",
+    },
     controlling: {
       intro: "Current status for this property this month — not a recalculation of the annual Nebenkostenabrechnung.",
       perPropertyThisMonth: "Liquidity by property (this month)",
@@ -2903,6 +2908,11 @@ const resources = {
           enterIncomeExpenses: "Einnahmen/Ausgaben eingeben",
         },
       },
+    },
+    help: {
+      title: "Hilfe & Dokumentation",
+      searchPlaceholder: "Hilfethemen durchsuchen...",
+      noResults: "Keine passenden Themen gefunden.",
     },
     controlling: {
       intro: "Aktueller Status dieser Immobilie für diesen Monat — keine Neuberechnung der jährlichen Nebenkostenabrechnung.",

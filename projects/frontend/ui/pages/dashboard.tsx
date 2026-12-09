@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -16,6 +16,7 @@ import FileUpload from "../components/dashboard/FileUpload";
 import UserAnalytics from "../components/dashboard/UserAnalytics";
 import DashboardSummary from "../components/dashboard/DashboardSummary";
 import ControllingAnnouncementBanner from "../components/dashboard/ControllingAnnouncementBanner";
+import HelpPanel from "../components/help/HelpPanel";
 import LanguageSwitcher from "../components/common/LanguageSwitcher";
 import BankStatement from "../components/bank/BankStatement";
 import NebenkostenAbrechnung from "../components/billing/NebenkostenAbrechnung";
@@ -173,6 +174,7 @@ export default function Dashboard(props) {
   const restoredNavRef = useRef(false);
   const [activeTab, setActiveTab] = useState<string>(() => initialNav.activeTab || props.activeTab || "overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [selectedProperty, setSelectedProperty] = useState<any | null>(null);
   const [pendingMigration, setPendingMigration] = useState<any | null>(null);
   const [navContext, setNavContext] = useState<{ propertyId?: string; aptId?: string; nonce: number } | null>(null);
@@ -516,7 +518,7 @@ export default function Dashboard(props) {
       </Sheet>
 
       {/* Main column */}
-      <div className="lg:pl-64 flex flex-col flex-1 min-w-0">
+      <div className={`lg:pl-64 flex flex-col flex-1 min-w-0 transition-all duration-300 ease-in-out ${helpOpen ? "lg:pr-[420px]" : ""}`}>
         {props.isImpersonating && (
           <div className="flex items-center justify-between bg-amber-950 px-4 py-2 text-sm font-semibold text-amber-100 shrink-0">
             <div className="flex items-center gap-2">
@@ -543,6 +545,9 @@ export default function Dashboard(props) {
             <span className="sr-only">{t("openMenu")}</span>
           </Button>
           <span className="font-semibold text-slate-700 flex-1">{activeLabel}</span>
+          <Button variant="ghost" size="icon" onClick={() => setHelpOpen(true)} aria-label="Help">
+            <HelpCircle className="h-5 w-5 text-slate-600" />
+          </Button>
           <LanguageSwitcher />
         </header>
 
@@ -846,6 +851,7 @@ export default function Dashboard(props) {
           {activeTab === "admin" && props.isSuperAdmin && props.adminPanel}
         </main>
       </div>
+      <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} isSuperAdmin={props.isSuperAdmin} />
     </div>
   );
 }
