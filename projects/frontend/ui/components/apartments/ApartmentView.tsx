@@ -512,17 +512,19 @@ export default function ApartmentView({
       let anteil       = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
       const inheritedValue = inherited ? String(inherited.value) : "";
       const override = specialOverrideFor(expType["distribution-method"]);
+      const specialConsumed = isSpecialConsumedLine(expType["distribution-method"]);
       if (override) { verteiler = override.verteiler; anteil = override.anteil; }
       // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
       // euro amount was computed against *last* year's total and goes stale as soon as
       // this year's property cost differs, even though Verteiler/Anteil are unchanged.
-      const calcValue      = calculateShare(lineKey, verteiler, anteil);
+      // Special-apartment Verbrauch lines are entered manually — never computed.
+      const calcValue      = specialConsumed ? "" : calculateShare(lineKey, verteiler, anteil);
       toOpen[lineKey] = {
         value:      calcValue || inheritedValue,
         verteiler,
         schluessel,
         anteil,
-        fixedValue: false,
+        fixedValue: specialConsumed,
       };
     });
 
@@ -649,13 +651,20 @@ export default function ApartmentView({
   // Besondersverteilungsschlüssel — so the generic Gesamtkosten × Anteil ÷ Verteiler
   // formula in calculateShare naturally yields Gesamtkosten × Besondersverteilungsschlüssel ÷ 100.
   // Schlüssel is left untouched — it keeps showing the line's normal distribution basis.
+  // For Verbrauch (consumed) lines, both Verteiler and Anteil are fixed at 100 instead —
+  // these are display-only (see isSpecialConsumedLine below): the euro amount for a
+  // special apartment's consumption cost is always entered directly, never computed.
   const specialOverrideFor = (method?: string): { verteiler: string; anteil: string } | null => {
-    if (!apartment?.special || method === "consumed") return null;
+    if (!apartment?.special) return null;
+    if (method === "consumed") return { verteiler: "100", anteil: "100" };
     return {
       verteiler: "100",
       anteil: apartment?.["special-key"] != null ? String(apartment["special-key"]) : "",
     };
   };
+
+  const isSpecialConsumedLine = (method?: string): boolean =>
+    !!apartment?.special && method === "consumed";
 
   // Prorate by the selected tenant's occupied days — area/special-key-based costs
   // need this; person-based already encodes days in the anteil (residents × days),
@@ -768,7 +777,7 @@ export default function ApartmentView({
     if (!e) return sum;
     const line = costLines.find(l => l.key === k);
     const override = specialOverrideFor(line?.["distribution-method"]);
-    const val = override
+    const val = (override && !isSpecialConsumedLine(line?.["distribution-method"]))
       ? parseFloat(calculateShare(k, override.verteiler, override.anteil))
       : Number(e.value);
     return sum + (isNaN(val) ? 0 : val);
@@ -783,16 +792,20 @@ export default function ApartmentView({
     let defaultVert     = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
     let defaultAnteil   = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
     const override = specialOverrideFor(line["distribution-method"]);
+    const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
     if (override) { defaultVert = override.verteiler; defaultAnteil = override.anteil; }
     // Same staleness issue as the auto-populate effect above: prefer a fresh
     // calculation against this year's Gesamtkosten over last year's saved euro amount.
-    const defaultValue  = calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
+    // Special-apartment Verbrauch lines are entered manually — never computed.
+    const defaultValue  = specialConsumed
+      ? (inherited ? String(inherited.value) : "")
+      : (calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : ""));
     openCostEdit(line.key, {
       value:      defaultValue,
       verteiler:  defaultVert,
       schluessel,
       anteil:     defaultAnteil,
-      fixedValue: false,
+      fixedValue: specialConsumed,
     });
     setAddLineOpen(false);
   };
@@ -802,21 +815,23 @@ export default function ApartmentView({
       const prev = inheritedCostFor(line.key);
       if (prev) {
         const override = specialOverrideFor(line["distribution-method"]);
+        const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
         const verteiler  = override ? Number(override.verteiler) : (prev.verteiler != null ? Number(prev.verteiler) : undefined);
         const anteil     = override ? (override.anteil ? Number(override.anteil) : undefined) : (prev.anteil != null ? Number(prev.anteil) : undefined);
         const schluessel = cleanSchluessel(prev.schluessel, line["distribution-method"]);
         // A special apartment's stored Anteil/Verteiler/Betrag may predate the
         // special flag — recompute the € amount from the current formula instead
-        // of blindly copying last year's (now stale) value.
-        const recalculated = override
+        // of blindly copying last year's (now stale) value. Verbrauch lines are
+        // entered manually, so their euro amount just carries forward as-is.
+        const recalculated = (override && !specialConsumed)
           ? calculateShare(line.key, verteiler != null ? String(verteiler) : "", anteil != null ? String(anteil) : "")
           : "";
         onAddAptCost?.({
           apartmentId: String(apartment.id), line: line.key,
           name: costLineName(line, i18n.language), year,
           value:      recalculated ? parseFloat(recalculated) : Number(prev.value),
-          verteiler,
-          anteil,
+          verteiler:  specialConsumed ? undefined : verteiler,
+          anteil:     specialConsumed ? undefined : anteil,
           schluessel,
           ...(selectedTenantId ? { tenantId: selectedTenantId } : {}),
         });
@@ -1221,6 +1236,7 @@ export default function ApartmentView({
     }
 
     const override = entry ? specialOverrideFor(line["distribution-method"]) : null;
+    const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
     // A special apartment's stored Verteiler/Anteil/Betrag may predate the special
     // flag (or the property's Gesamtkosten may have changed since) — always show the
     // live value instead of the possibly-stale one that was persisted. Schlüssel is
@@ -1228,14 +1244,23 @@ export default function ApartmentView({
     // when the stored value is a leftover "Besondere Verteilung" from an earlier
     // version of this feature, which is self-healed back to the method's real label.
     const displayVerteiler  = entry ? (override ? override.verteiler : entry.verteiler) : null;
-    const displaySchluessel = entry ? cleanSchluessel(entry.schluessel, line["distribution-method"]) : null;
+    // Special-apartment Verbrauch entries don't store a Schlüssel (fixed-value mode
+    // discards it on save) — always show "Verbraucht" for them instead of "—".
+    const displaySchluessel = entry
+      ? (specialConsumed ? schluesselForMethod(line["distribution-method"]) : cleanSchluessel(entry.schluessel, line["distribution-method"]))
+      : null;
     const displayAnteil     = entry ? (override ? (override.anteil || null) : entry.anteil) : null;
-    const recalculated = entry && override && displayAnteil != null
+    const recalculated = entry && override && !specialConsumed && displayAnteil != null
       ? calculateShare(line.key, String(displayVerteiler ?? ""), String(displayAnteil))
       : "";
-    // Without a Besondersanteil set, there is nothing valid to recompute from — show
-    // "—" rather than the stale euro amount persisted under a now-replaced formula.
-    const displayValue = entry ? (override ? (recalculated ? parseFloat(recalculated) : null) : Number(entry.value)) : null;
+    // Without a Besondersverteilungsschlüssel set, there is nothing valid to recompute
+    // from — show "—" rather than the stale euro amount persisted under a now-replaced
+    // formula. Verbrauch lines are entered manually, so always show the stored amount.
+    const displayValue = entry
+      ? (specialConsumed
+          ? Number(entry.value)
+          : (override ? (recalculated ? parseFloat(recalculated) : null) : Number(entry.value)))
+      : null;
 
     return (
       <div className="flex items-center gap-2 px-4 py-2.5 text-sm border-b last:border-b-0">
@@ -1253,7 +1278,7 @@ export default function ApartmentView({
                 verteiler:  displayVerteiler != null ? String(displayVerteiler) : "",
                 schluessel: String(displaySchluessel || "Wohnfläche"),
                 anteil:     displayAnteil != null ? String(displayAnteil) : "",
-                fixedValue: false,
+                fixedValue: specialConsumed,
               })}>
               <Pencil className="h-3.5 w-3.5" />
             </Button>

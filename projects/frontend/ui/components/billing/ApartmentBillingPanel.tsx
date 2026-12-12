@@ -226,11 +226,13 @@ export default function ApartmentBillingPanel({
         const anteil     = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const share = (() => {
           if (method === "consumed") return value;
-          // A "special" apartment replaces the Verteiler/Anteil proration with a
-          // fixed Besondersverteilungsschlüssel percentage of its own Anteil.
+          // A "special" apartment fixes Verteiler at 100 and Anteil at the
+          // apartment's own (live) Besondersverteilungsschlüssel — same formula
+          // as the Kosten tab, using the current value rather than a possibly
+          // stale stored anteil.
           if (apartment?.special) {
             const specialKey = Number(apartment["special-key"]);
-            if (!isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
+            return (!isNaN(specialKey) && propTotal > 0) ? propTotal * specialKey / 100 * ratio : 0;
           }
           if (propTotal > 0 && verteiler > 0 && anteil > 0) {
             return propTotal * anteil / verteiler * ratio;
@@ -300,7 +302,9 @@ export default function ApartmentBillingPanel({
       const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
       const specialKey = Number(apartment?.["special-key"]);
       if (method === "consumed") prorated += value;
-      else if (apartment?.special && !isNaN(specialKey) && anteil > 0) prorated += anteil * (specialKey / 100) * ratio;
+      else if (apartment?.special) {
+        if (!isNaN(specialKey) && propTotal > 0) prorated += propTotal * specialKey / 100 * ratio;
+      }
       else if (propTotal > 0 && verteiler > 0 && anteil > 0) prorated += propTotal * anteil / verteiler * ratio;
       else prorated += value * ratio;
     }
@@ -427,7 +431,9 @@ export default function ApartmentBillingPanel({
         const specialKey = Number(apartment?.["special-key"]);
         const share = (() => {
           if (method === "consumed") return fullShare;
-          if (apartment?.special && !isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
+          if (apartment?.special) {
+            return (!isNaN(specialKey) && propTotal > 0) ? propTotal * specialKey / 100 * ratio : 0;
+          }
           if (propTotal > 0 && verteiler > 0 && anteil > 0) return propTotal * anteil / verteiler * ratio;
           return fullShare * ratio;
         })();
