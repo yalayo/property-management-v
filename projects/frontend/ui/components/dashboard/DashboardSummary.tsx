@@ -96,6 +96,62 @@ export default function DashboardSummary(props) {
         </div>
       ) : (
         <>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{t("summary.properties")}</CardTitle>
+              <Home className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{propertyCount}</div>
+              <p className="text-xs text-muted-foreground">{t("summary.propertiesDesc")}</p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{t("summary.tenants")}</CardTitle>
+              <Users className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{tenantCount}</div>
+              <p className="text-xs text-muted-foreground">{t("summary.tenantsDesc")}</p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{t("summary.occupancy")}</CardTitle>
+              <TrendingUp className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{occupancyRate}%</div>
+              <Progress value={occupancyRate} className="h-2 mt-2" />
+              <p className="text-xs text-muted-foreground mt-2">
+                {t("summary.occupancyDesc", { occupied: occupiedUnits, total: totalUnits })}
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">{t("summary.payments")}</CardTitle>
+              <CreditCard className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-baseline gap-1.5">
+                <div className={`text-2xl font-bold ${kontoauszugCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : ""}`}>
+                  {kontoauszugCount}
+                </div>
+                <span className="text-sm text-muted-foreground">von {activeAptCount}</span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                via Kontoauszug · {prevMonthName}
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
         {controllingEnabled ? (
           properties.length > 0 && (
             <div className="space-y-3">
@@ -173,62 +229,6 @@ export default function DashboardSummary(props) {
             </div>
           )
         ) : null}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.properties")}</CardTitle>
-              <Home className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{propertyCount}</div>
-              <p className="text-xs text-muted-foreground">{t("summary.propertiesDesc")}</p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.tenants")}</CardTitle>
-              <Users className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{tenantCount}</div>
-              <p className="text-xs text-muted-foreground">{t("summary.tenantsDesc")}</p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.occupancy")}</CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{occupancyRate}%</div>
-              <Progress value={occupancyRate} className="h-2 mt-2" />
-              <p className="text-xs text-muted-foreground mt-2">
-                {t("summary.occupancyDesc", { occupied: occupiedUnits, total: totalUnits })}
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.payments")}</CardTitle>
-              <CreditCard className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-baseline gap-1.5">
-                <div className={`text-2xl font-bold ${kontoauszugCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : ""}`}>
-                  {kontoauszugCount}
-                </div>
-                <span className="text-sm text-muted-foreground">von {activeAptCount}</span>
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                via Kontoauszug · {prevMonthName}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
 
         {!controllingEnabled && properties.length > 0 && (
           <div className="space-y-3">
