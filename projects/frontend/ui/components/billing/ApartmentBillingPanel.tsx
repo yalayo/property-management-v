@@ -169,6 +169,19 @@ export default function ApartmentBillingPanel({
   const lineName   = (key: string) => expenseTypeMap[key]       ?? key;
   const lineMethod = (key: string) => expenseTypeMethodMap[key] ?? "living-area";
 
+  // For a "special" apartment, displayed Verteiler/Schlüssel are overridden the same
+  // way as the Kosten tab: Verteiler is fixed at 100 for non-Verbrauch lines, and
+  // Schlüssel always reads "Wohnfläche" there (Verbrauch lines keep "Verbraucht" and
+  // their own manually-entered Verteiler/value). Non-special apartments are untouched.
+  const displayVerteilerFor = (method: string, rawVerteiler: any): string | number | null => {
+    if (apartment?.special && method !== "consumed") return "100";
+    return rawVerteiler ?? null;
+  };
+  const displaySchluesselFor = (method: string, rawSchluessel: any): string | null => {
+    if (apartment?.special) return method === "consumed" ? "Verbraucht" : "Wohnfläche";
+    return rawSchluessel ?? null;
+  };
+
   // Tenants for this apartment active in this year
   const tenantsForApt = useMemo(() => {
     if (!apartment) return [] as any[];
@@ -441,8 +454,8 @@ export default function ApartmentBillingPanel({
           name:       lineName(key),
           total:      propTotal > 0 ? propTotal : null,
           share,
-          verteiler:  aptEntry?.verteiler ?? null,
-          schluessel: aptEntry?.schluessel ?? null,
+          verteiler:  displayVerteilerFor(method, aptEntry?.verteiler),
+          schluessel: displaySchluesselFor(method, aptEntry?.schluessel),
           anteil:     aptEntry?.anteil ?? null,
         };
       });
@@ -681,6 +694,7 @@ export default function ApartmentBillingPanel({
             activeCostLines.map(key => {
               const propTotal = effectiveCostVal(propertyCosts, key, year);
               const aptEntry  = costEntryForYear(aptCosts, key, year);
+              const method    = lineMethod(key);
               const tenantShare = selectedInfo?.costBreakdown.find(b => b.key === key)?.share ?? null;
               return (
                 <div key={key} className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] text-sm px-4 py-2 border-b last:border-b-0 gap-2 items-center">
@@ -688,9 +702,9 @@ export default function ApartmentBillingPanel({
                   <span className="text-right tabular-nums text-muted-foreground">
                     {propTotal != null ? `€ ${formatEur(propTotal)}` : "—"}
                   </span>
-                  <span className="text-right tabular-nums text-muted-foreground">{aptEntry?.verteiler ?? "—"}</span>
+                  <span className="text-right tabular-nums text-muted-foreground">{displayVerteilerFor(method, aptEntry?.verteiler) ?? "—"}</span>
                   <span className="text-right tabular-nums text-muted-foreground">{aptEntry?.anteil ?? "—"}</span>
-                  <span className="text-center text-muted-foreground leading-tight">{aptEntry?.schluessel ?? "—"}</span>
+                  <span className="text-center text-muted-foreground leading-tight">{displaySchluesselFor(method, aptEntry?.schluessel) ?? "—"}</span>
                   <span className="text-right tabular-nums">
                     {tenantShare != null ? `€ ${formatEur(tenantShare)}` : "—"}
                   </span>
