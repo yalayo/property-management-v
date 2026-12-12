@@ -6,6 +6,11 @@ import { Card, CardContent } from "../ui/card";
 import { Input } from "../ui/input";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
+import {
+  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue,
+  calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
+  computeTenantYearNet, tenantDisplayName, fmtGermanDate,
+} from "../../lib/nebenkostenCalc";
 
 // Which year/property/apartment/tenant was selected, persisted independently
 // from the CLJS app-db's own localStorage dump (that one serializes the
@@ -82,57 +87,6 @@ function formatEur(v: number) {
 
 function costEntryFor(costs: any[], lineKey: string, year: number) {
   return costs.find((c: any) => c.line === lineKey && Number(c.year) === year) ?? null;
-}
-
-function inheritedCostFor(costs: any[], lineKey: string, year: number) {
-  return [...costs]
-    .filter((c: any) => c.line === lineKey && Number(c.year) < year)
-    .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
-}
-
-function effectiveCostValue(costs: any[], lineKey: string, year: number): number | null {
-  const exact = costEntryFor(costs, lineKey, year);
-  if (exact) return Number(exact.value);
-  const inherited = inheritedCostFor(costs, lineKey, year);
-  return inherited ? Number(inherited.value) : null;
-}
-
-function isLeapYear(y: number): boolean {
-  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-}
-
-/** Days the tenant occupied the apartment within the given year (clamped to Jan 1 – Dec 31). */
-function tenantDaysInYear(tenant: any, year: number): number {
-  const yearStart = new Date(year, 0, 1);
-  const yearEnd   = new Date(year, 11, 31);
-  const start = tenant["start-date"] ? new Date(tenant["start-date"] + "T00:00:00") : yearStart;
-  const end   = tenant["end-date"]   ? new Date(tenant["end-date"]   + "T00:00:00") : yearEnd;
-  const effStart = start < yearStart ? yearStart : start;
-  const effEnd   = end   > yearEnd   ? yearEnd   : end;
-  return Math.max(0, Math.round((effEnd.getTime() - effStart.getTime()) / 86400000) + 1);
-}
-
-/** Months (1-12) in which the tenant was present at least one day in the given year. */
-function tenantActiveMonthsFor(tenant: any, year: number): number[] {
-  const start = tenant["start-date"] ? new Date(tenant["start-date"] + "T00:00:00") : null;
-  const end   = tenant["end-date"]   ? new Date(tenant["end-date"]   + "T00:00:00") : null;
-  const months: number[] = [];
-  for (let m = 1; m <= 12; m++) {
-    const mStart  = new Date(year, m - 1, 1);
-    const mEnd    = new Date(year, m, 0);
-    const effStart = start ?? new Date(year, 0, 1);
-    const effEnd   = end   ?? new Date(9999, 11, 31);
-    if (effStart <= mEnd && effEnd >= mStart) months.push(m);
-  }
-  return months;
-}
-
-function fmtGermanDate(d: Date): string {
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
-}
-
-function tenantDisplayName(t: any): string {
-  return [t["first-name"], t["last-name"]].filter(Boolean).join(" ") || t.name || "Mieter";
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -370,20 +324,10 @@ export default function NebenkostenAbrechnung({
         const propTotal = effectiveCostValue(propertyCosts, key, year) ?? 0;
         const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
         const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-        const share = (() => {
-          if (method === "consumed") return value;
-          // A "special" apartment replaces the Verteiler/Anteil proration with a
-          // fixed Besondersverteilungsschlüssel percentage of its own Anteil.
-          if (selectedApt?.special) {
-            const specialKey = Number(selectedApt["special-key"]);
-            if (!isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
-          }
-          // person and living-area: prorate annual apt share by tenant days
-          if (propTotal > 0 && verteiler > 0 && anteil > 0) {
-            return Math.min(propTotal * anteil / verteiler, propTotal) * ratio;
-          }
-          return value * ratio;
-        })();
+        const share = calcLineShare({
+          method, propTotal, verteiler, anteil, value, ratio,
+          isSpecial: !!selectedApt?.special, specialKey: Number(selectedApt?.["special-key"]),
+        });
         return { key, name: lineName(key), method, aptValue: value, share };
       });
 
@@ -408,48 +352,8 @@ export default function NebenkostenAbrechnung({
   // Recomputes each prior year's net (same share logic as perTenantInfo) and
   // subtracts recorded settlement payments; only positive remainders count.
 
-  const computeTenantNetForYear = (tenant: any, y: number): number | null => {
-    const days = tenantDaysInYear(tenant, y);
-    if (days <= 0) return null;
-    const yearDays = isLeapYear(y) ? 366 : 365;
-    const ratio = days / yearDays;
-    const tenantId = String(tenant.id);
-
-    const lineKeys = new Set<string>();
-    propertyCosts.forEach((c: any) => { if (Number(c.year) <= y) lineKeys.add(c.line); });
-    if (lineKeys.size === 0) return null;
-
-    let prorated = 0;
-    for (const key of lineKeys) {
-      const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === y && String(c["tenant-id"]) === tenantId) ?? null;
-      const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === y && c["tenant-id"] == null) ?? null;
-      const entry       = tenantEntry ?? baseEntry ?? null;
-      const value     = Number(entry?.value ?? 0);
-      const method    = lineMethod(key);
-      const propTotal = effectiveCostValue(propertyCosts, key, y) ?? 0;
-      const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-      const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-      const specialKey = Number(selectedApt?.["special-key"]);
-      if (method === "consumed") prorated += value;
-      else if (selectedApt?.special && !isNaN(specialKey) && anteil > 0) prorated += anteil * (specialKey / 100) * ratio;
-      else if (propTotal > 0 && verteiler > 0 && anteil > 0) prorated += Math.min(propTotal * anteil / verteiler, propTotal) * ratio;
-      else prorated += value * ratio;
-    }
-
-    const paidInY = new Set(
-      rentPayments
-        .filter((r: any) => Number(r.year) === y && (!selectedAptId || String(r["apartment-id"]) === selectedAptId))
-        .map((r: any) => Number(r.month))
-    );
-    const prepayment = tenantActiveMonthsFor(tenant, y)
-      .filter(m => paidInY.has(m))
-      .reduce((sum, m) => {
-        const pmt = rentPayments.find((r: any) => Number(r.year) === y && Number(r.month) === m);
-        if (pmt?.["not-paid"]) return sum;
-        return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
-      }, 0);
-    return prorated - prepayment;
-  };
+  const computeTenantNetForYear = (tenant: any, y: number): number | null =>
+    computeTenantYearNet({ tenant, apartment: selectedApt, year: y, propertyCosts, aptCosts, rentPayments, lineMethod });
 
   /** tenantId → [{year, pending}] for prior years with an unpaid Nachzahlung.
    *  An explicit nk-outstanding marker fixes the amount at marking time and
@@ -573,20 +477,19 @@ export default function NebenkostenAbrechnung({
         const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
         const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const fullShare = Number(aptEntry?.value ?? 0);
-        const specialKey = Number(selectedApt?.["special-key"]);
-        const share = (() => {
-          if (method === "consumed") return fullShare;
-          if (selectedApt?.special && !isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
-          if (propTotal > 0 && verteiler > 0 && anteil > 0) return Math.min(propTotal * anteil / verteiler, propTotal) * ratio;
-          return fullShare * ratio;
-        })();
+        const isSpecialApt = !!selectedApt?.special;
+        const specialKeyVal = selectedApt?.["special-key"];
+        const share = calcLineShare({
+          method, propTotal, verteiler, anteil, value: fullShare, ratio,
+          isSpecial: isSpecialApt, specialKey: Number(specialKeyVal),
+        });
         return {
           name:       lineName(key),
           total:      propTotal > 0 ? propTotal : null,
           share,
-          verteiler:  aptEntry?.verteiler ?? null,
-          schluessel: aptEntry?.schluessel ?? null,
-          anteil:     aptEntry?.anteil ?? null,
+          verteiler:  displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler),
+          schluessel: displaySchluesselFor(isSpecialApt, method, aptEntry?.schluessel),
+          anteil:     displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, specialKeyVal),
         };
       });
 
@@ -915,16 +818,13 @@ export default function NebenkostenAbrechnung({
     const aptEntry  = costEntryFor(aptCosts, key, year);
     if (!aptEntry) return null;
     const method    = lineMethod(key);
-    const propTotal = effectiveCostValue(propertyCosts, key, year);
+    const propTotal = effectiveCostValue(propertyCosts, key, year) ?? 0;
     const v = Number(aptEntry.verteiler ?? 0);
     const a = Number(aptEntry.anteil   ?? 0);
-    if (method === "consumed") return Number(aptEntry.value);
-    if (selectedApt?.special) {
-      const specialKey = Number(selectedApt["special-key"]);
-      if (!isNaN(specialKey) && a > 0) return a * (specialKey / 100);
-    }
-    if (propTotal != null && v > 0 && a > 0) return Math.min(propTotal * a / v, propTotal);
-    return Number(aptEntry.value);
+    return calcLineShare({
+      method, propTotal, verteiler: v, anteil: a, value: Number(aptEntry.value ?? 0), ratio: 1,
+      isSpecial: !!selectedApt?.special, specialKey: Number(selectedApt?.["special-key"]),
+    });
   };
 
   const totalAnnualShare = activeCostLines.reduce((sum, key) => {
@@ -1067,9 +967,11 @@ export default function NebenkostenAbrechnung({
                   const propTotal  = effectiveCostValue(propertyCosts, key, year);
                   const aptEntry   = costEntryFor(aptCosts, key, year);
                   const aptShare   = computeAptShare(key);
-                  const verteiler  = aptEntry?.verteiler ?? "—";
-                  const anteil     = aptEntry?.anteil ?? "—";
-                  const schluessel = aptEntry?.schluessel ?? "—";
+                  const method     = lineMethod(key);
+                  const isSpecialApt = !!selectedApt?.special;
+                  const verteiler  = displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler) ?? "—";
+                  const anteil     = displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, selectedApt?.["special-key"]) ?? "—";
+                  const schluessel = displaySchluesselFor(isSpecialApt, method, aptEntry?.schluessel) ?? "—";
                   return (
                     <div key={key} className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] text-sm px-4 py-2 border-b last:border-b-0 gap-2 items-center">
                       <span>{lineName(key)}</span>

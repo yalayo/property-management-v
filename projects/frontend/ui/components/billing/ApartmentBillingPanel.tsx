@@ -7,8 +7,13 @@ import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
+import {
+  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal,
+  calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
+  computeTenantYearNet, tenantDisplayName, fmtGermanDate,
+} from "../../lib/nebenkostenCalc";
 
-// ── Helpers (mirrored from NebenkostenAbrechnung for component isolation) ──────
+// ── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatEur(v: number) {
   return v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16,51 +21,6 @@ function formatEur(v: number) {
 
 function costEntryForYear(costs: any[], lineKey: string, year: number) {
   return costs.find((c: any) => c.line === lineKey && Number(c.year) === year) ?? null;
-}
-
-function effectiveCostVal(costs: any[], lineKey: string, year: number): number | null {
-  const exact = costEntryForYear(costs, lineKey, year);
-  if (exact) return Number(exact.value);
-  const inherited = [...costs]
-    .filter((c: any) => c.line === lineKey && Number(c.year) < year)
-    .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0];
-  return inherited ? Number(inherited.value) : null;
-}
-
-function isLeapYear(y: number) {
-  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-}
-
-function tenantDaysInYear(tenant: any, year: number): number {
-  const yearStart = new Date(year, 0, 1);
-  const yearEnd   = new Date(year, 11, 31);
-  const start = tenant["start-date"] ? new Date(tenant["start-date"] + "T00:00:00") : yearStart;
-  const end   = tenant["end-date"]   ? new Date(tenant["end-date"]   + "T00:00:00") : yearEnd;
-  const effStart = start < yearStart ? yearStart : start;
-  const effEnd   = end   > yearEnd   ? yearEnd   : end;
-  return Math.max(0, Math.round((effEnd.getTime() - effStart.getTime()) / 86400000) + 1);
-}
-
-function tenantActiveMonthsFor(tenant: any, year: number): number[] {
-  const start = tenant["start-date"] ? new Date(tenant["start-date"] + "T00:00:00") : null;
-  const end   = tenant["end-date"]   ? new Date(tenant["end-date"]   + "T00:00:00") : null;
-  const months: number[] = [];
-  for (let m = 1; m <= 12; m++) {
-    const mStart   = new Date(year, m - 1, 1);
-    const mEnd     = new Date(year, m, 0);
-    const effStart = start ?? new Date(year, 0, 1);
-    const effEnd   = end   ?? new Date(9999, 11, 31);
-    if (effStart <= mEnd && effEnd >= mStart) months.push(m);
-  }
-  return months;
-}
-
-function fmtGermanDate(d: Date): string {
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
-}
-
-function tenantDisplayName(t: any): string {
-  return [t["first-name"], t["last-name"]].filter(Boolean).join(" ") || t.name || "Mieter";
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -169,18 +129,8 @@ export default function ApartmentBillingPanel({
   const lineName   = (key: string) => expenseTypeMap[key]       ?? key;
   const lineMethod = (key: string) => expenseTypeMethodMap[key] ?? "living-area";
 
-  // For a "special" apartment, displayed Verteiler/Schlüssel are overridden the same
-  // way as the Kosten tab: Verteiler is fixed at 100 for non-Verbrauch lines, and
-  // Schlüssel always reads "Wohnfläche" there (Verbrauch lines keep "Verbraucht" and
-  // their own manually-entered Verteiler/value). Non-special apartments are untouched.
-  const displayVerteilerFor = (method: string, rawVerteiler: any): string | number | null => {
-    if (apartment?.special && method !== "consumed") return "100";
-    return rawVerteiler ?? null;
-  };
-  const displaySchluesselFor = (method: string, rawSchluessel: any): string | null => {
-    if (apartment?.special) return method === "consumed" ? "Verbraucht" : "Wohnfläche";
-    return rawSchluessel ?? null;
-  };
+  const isSpecialApt = !!apartment?.special;
+  const specialKeyVal = apartment?.["special-key"];
 
   // Tenants for this apartment active in this year
   const tenantsForApt = useMemo(() => {
@@ -237,21 +187,10 @@ export default function ApartmentBillingPanel({
         const propTotal  = effectiveCostVal(propertyCosts, key, year) ?? 0;
         const verteiler  = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
         const anteil     = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-        const share = (() => {
-          if (method === "consumed") return value;
-          // A "special" apartment fixes Verteiler at 100 and Anteil at the
-          // apartment's own (live) Besondersverteilungsschlüssel — same formula
-          // as the Kosten tab, using the current value rather than a possibly
-          // stale stored anteil.
-          if (apartment?.special) {
-            const specialKey = Number(apartment["special-key"]);
-            return (!isNaN(specialKey) && propTotal > 0) ? propTotal * specialKey / 100 * ratio : 0;
-          }
-          if (propTotal > 0 && verteiler > 0 && anteil > 0) {
-            return propTotal * anteil / verteiler * ratio;
-          }
-          return value * ratio;
-        })();
+        const share = calcLineShare({
+          method, propTotal, verteiler, anteil, value, ratio,
+          isSpecial: isSpecialApt, specialKey: Number(specialKeyVal),
+        });
         return { key, name: lineName(key), method, aptValue: value, share };
       });
       const proratedTotal = costBreakdown.reduce((sum, { share }) => sum + share, 0);
@@ -292,48 +231,8 @@ export default function ApartmentBillingPanel({
   // An explicit nk-outstanding marker fixes the amount at marking time and
   // takes precedence over the recomputed net.
 
-  const computeTenantNetForYear = (tenant: any, y: number): number | null => {
-    const days = tenantDaysInYear(tenant, y);
-    if (days <= 0) return null;
-    const yearDays = isLeapYear(y) ? 366 : 365;
-    const ratio = days / yearDays;
-    const tenantId = String(tenant.id);
-
-    const lineKeys = new Set<string>();
-    propertyCosts.forEach((c: any) => { if (Number(c.year) <= y) lineKeys.add(c.line); });
-    if (lineKeys.size === 0) return null;
-
-    let prorated = 0;
-    for (const key of lineKeys) {
-      const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === y && String(c["tenant-id"]) === tenantId) ?? null;
-      const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === y && c["tenant-id"] == null) ?? null;
-      const entry     = tenantEntry ?? baseEntry ?? null;
-      const value     = Number(entry?.value ?? 0);
-      const method    = lineMethod(key);
-      const propTotal = effectiveCostVal(propertyCosts, key, y) ?? 0;
-      const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-      const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-      const specialKey = Number(apartment?.["special-key"]);
-      if (method === "consumed") prorated += value;
-      else if (apartment?.special) {
-        if (!isNaN(specialKey) && propTotal > 0) prorated += propTotal * specialKey / 100 * ratio;
-      }
-      else if (propTotal > 0 && verteiler > 0 && anteil > 0) prorated += propTotal * anteil / verteiler * ratio;
-      else prorated += value * ratio;
-    }
-
-    const paidInY = new Set(
-      rentPayments.filter((r: any) => Number(r.year) === y).map((r: any) => Number(r.month))
-    );
-    const prepaymentY = tenantActiveMonthsFor(tenant, y)
-      .filter(m => paidInY.has(m))
-      .reduce((sum, m) => {
-        const pmt = rentPayments.find((r: any) => Number(r.year) === y && Number(r.month) === m);
-        if (pmt?.["not-paid"]) return sum;
-        return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
-      }, 0);
-    return prorated - prepaymentY;
-  };
+  const computeTenantNetForYear = (tenant: any, y: number): number | null =>
+    computeTenantYearNet({ tenant, apartment, year: y, propertyCosts, aptCosts, rentPayments, lineMethod });
 
   /** tenantId → [{year, pending}] for prior years with an unpaid Nachzahlung. */
   const pendingPriorByTenant = useMemo(() => {
@@ -441,22 +340,17 @@ export default function ApartmentBillingPanel({
         const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
         const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const fullShare = Number(aptEntry?.value ?? 0);
-        const specialKey = Number(apartment?.["special-key"]);
-        const share = (() => {
-          if (method === "consumed") return fullShare;
-          if (apartment?.special) {
-            return (!isNaN(specialKey) && propTotal > 0) ? propTotal * specialKey / 100 * ratio : 0;
-          }
-          if (propTotal > 0 && verteiler > 0 && anteil > 0) return propTotal * anteil / verteiler * ratio;
-          return fullShare * ratio;
-        })();
+        const share = calcLineShare({
+          method, propTotal, verteiler, anteil, value: fullShare, ratio,
+          isSpecial: isSpecialApt, specialKey: Number(specialKeyVal),
+        });
         return {
           name:       lineName(key),
           total:      propTotal > 0 ? propTotal : null,
           share,
-          verteiler:  displayVerteilerFor(method, aptEntry?.verteiler),
-          schluessel: displaySchluesselFor(method, aptEntry?.schluessel),
-          anteil:     aptEntry?.anteil ?? null,
+          verteiler:  displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler),
+          schluessel: displaySchluesselFor(isSpecialApt, method, aptEntry?.schluessel),
+          anteil:     displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, specialKeyVal),
         };
       });
 
@@ -702,9 +596,9 @@ export default function ApartmentBillingPanel({
                   <span className="text-right tabular-nums text-muted-foreground">
                     {propTotal != null ? `€ ${formatEur(propTotal)}` : "—"}
                   </span>
-                  <span className="text-right tabular-nums text-muted-foreground">{displayVerteilerFor(method, aptEntry?.verteiler) ?? "—"}</span>
-                  <span className="text-right tabular-nums text-muted-foreground">{aptEntry?.anteil ?? "—"}</span>
-                  <span className="text-center text-muted-foreground leading-tight">{displaySchluesselFor(method, aptEntry?.schluessel) ?? "—"}</span>
+                  <span className="text-right tabular-nums text-muted-foreground">{displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler) ?? "—"}</span>
+                  <span className="text-right tabular-nums text-muted-foreground">{displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, specialKeyVal) ?? "—"}</span>
+                  <span className="text-center text-muted-foreground leading-tight">{displaySchluesselFor(isSpecialApt, method, aptEntry?.schluessel) ?? "—"}</span>
                   <span className="text-right tabular-nums">
                     {tenantShare != null ? `€ ${formatEur(tenantShare)}` : "—"}
                   </span>

@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -20,6 +20,7 @@ import HelpPanel from "../components/help/HelpPanel";
 import LanguageSwitcher from "../components/common/LanguageSwitcher";
 import BankStatement from "../components/bank/BankStatement";
 import NebenkostenAbrechnung from "../components/billing/NebenkostenAbrechnung";
+import NebenkostenZahlungen from "../components/billing/NebenkostenZahlungen";
 import PendingTasksWidget from "../components/dashboard/PendingTasksWidget";
 import TrialBanner from "../components/trial/TrialBanner";
 import TreeNav from "../components/nav/TreeNav";
@@ -72,6 +73,10 @@ function SidebarContent({
     if ((isSuperAdmin && !isImpersonating) || !featureSet) return true;
     if (navId === "admin") return true;
     if (navId === "team" || navId === "audit") return featureSet.has("team-management");
+    // Tenant-centric NK payments view is part of the same Nebenkostenabrechnung
+    // capability — it reuses the same nk-settlement/nk-outstanding commands,
+    // which are already gated under "section-abrechnung".
+    if (navId === "nkPayments") return featureSet.has("section-abrechnung");
     return featureSet.has(`section-${navId}`);
   };
 
@@ -82,6 +87,7 @@ function SidebarContent({
     { id: "tenants",     label: t("tenants"),     icon: Users },
     { id: "bank",        label: t("bank"),        icon: Landmark },
     { id: "abrechnung",  label: t("abrechnung"),  icon: Receipt },
+    { id: "nkPayments",  label: t("nkPayments"),  icon: Banknote },
     { id: "expenses",    label: t("expenses"),    icon: Tags },
     { id: "documents",   label: t("documents"),   icon: FileText },
     { id: "inbox",       label: t("inbox"),       icon: Mail },
@@ -97,7 +103,9 @@ function SidebarContent({
 
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item =>
     featureEnabled(item.id) &&
-    (!allowedSections || allowedSections.has(item.id) || item.id === "team" || item.id === "audit" || item.id === "admin"));
+    (!allowedSections || allowedSections.has(item.id) ||
+      (item.id === "nkPayments" && allowedSections.has("abrechnung")) ||
+      item.id === "team" || item.id === "audit" || item.id === "admin"));
 
   return (
     <div className="flex flex-col h-full bg-white">
@@ -800,6 +808,21 @@ export default function Dashboard(props) {
               onMarkNkOutstanding={props.onMarkNkOutstanding}
               onUnmarkNkOutstanding={props.onUnmarkNkOutstanding}
               navContext={navContext}
+            />
+          )}
+          {activeTab === "nkPayments" && (
+            <NebenkostenZahlungen
+              tenants={props.tenants}
+              apartments={props.apartments}
+              properties={props.properties}
+              costs={props.allCosts}
+              aptCosts={props.allAptCosts}
+              rentPayments={props.allRentPayments}
+              expenseTypes={props.expenseTypes}
+              nebenkostenSettlements={props.nebenkostenSettlements}
+              nkOutstandings={props.nkOutstandings}
+              onAddNebenkostenSettlement={props.onAddNebenkostenSettlement}
+              onDeleteNebenkostenSettlement={props.onDeleteNebenkostenSettlement}
             />
           )}
           {activeTab === "expenses" && props.expensesView}
