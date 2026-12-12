@@ -177,7 +177,7 @@ export default function Dashboard(props) {
   const [helpOpen, setHelpOpen] = useState(false);
   const [selectedProperty, setSelectedProperty] = useState<any | null>(null);
   const [pendingMigration, setPendingMigration] = useState<any | null>(null);
-  const [navContext, setNavContext] = useState<{ propertyId?: string; aptId?: string; tenantId?: string; nonce: number } | null>(null);
+  const [navContext, setNavContext] = useState<{ propertyId?: string; aptId?: string; nonce: number } | null>(null);
   const [returnToProperty, setReturnToProperty] = useState<any | null>(null);
   const [navMode, setNavMode] = useState<"list" | "tree">(() =>
     (localStorage.getItem("pm-nav-mode") as "list" | "tree") ?? "list"
@@ -722,7 +722,14 @@ export default function Dashboard(props) {
                 onLoadMonthlyOverview={props.onLoadMonthlyOverview}
                 allAptCosts={props.allAptCosts}
                 allRentPayments={props.allRentPayments}
-                onOpenAbrechnung={(aptId, tenantId) => handleSelect("abrechnung", { propertyId: String(selectedProperty.id), aptId, tenantId })}
+                nebenkostenSettlements={props.nebenkostenSettlements}
+                nkOutstandings={props.nkOutstandings}
+                propertySaving={props.isSaving}
+                onEditProperty={props.onEditProperty}
+                onAddNebenkostenSettlement={props.onAddNebenkostenSettlement}
+                onDeleteNebenkostenSettlement={props.onDeleteNebenkostenSettlement}
+                onMarkNkOutstanding={props.onMarkNkOutstanding}
+                onUnmarkNkOutstanding={props.onUnmarkNkOutstanding}
               />
             ) : (
               <PropertyList

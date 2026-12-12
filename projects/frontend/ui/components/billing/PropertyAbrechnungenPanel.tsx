@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, FileText, CheckCircle2, XCircle, ArrowUpRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, CheckCircle2, XCircle, ArrowUpRight, Pencil } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent } from "../ui/card";
 import { Badge } from "../ui/badge";
+import { Input } from "../ui/input";
+import ApartmentBillingPanel from "./ApartmentBillingPanel";
 
 // ── Date helpers (kept local/duplicated from NebenkostenAbrechnung.tsx on
-// purpose: they're small, stable date-range calculations, and this panel
+// purpose: they're small, stable date-range calculations, and the list view
 // only needs readiness, not the full proration math that lives there). ────
 
 function tenantActiveMonthsFor(tenant: any, year: number): number[] {
@@ -28,13 +30,14 @@ function tenantDisplayName(t: any): string {
 }
 
 type Row = {
-  key: string;
+  aptId: string;
   apt: any;
-  tenant: any | null;
+  tenantNames: string[];
   ready: boolean;
+  missingTenant: boolean;
   missingIban: boolean;
-  missingCostLines: number;
-  missingRentMonths: number;
+  missingCostLines: boolean;
+  missingRentMonths: boolean;
 };
 
 type Props = {
@@ -44,9 +47,17 @@ type Props = {
   costs?: any[];
   aptCosts?: any[];
   rentPayments?: any[];
+  expenseTypes?: any[];
+  nebenkostenSettlements?: any[];
+  nkOutstandings?: any[];
   isLoading?: boolean;
+  propertySaving?: boolean;
   onLoadCosts?: (propertyId: string) => void;
-  onOpen?: (aptId: string, tenantId?: string) => void;
+  onEditProperty?: (id: string, data: any) => void;
+  onAddNebenkostenSettlement?: (data: any) => void;
+  onDeleteNebenkostenSettlement?: (id: string) => void;
+  onMarkNkOutstanding?: (data: any) => void;
+  onUnmarkNkOutstanding?: (id: string) => void;
 };
 
 export default function PropertyAbrechnungenPanel({
@@ -56,9 +67,17 @@ export default function PropertyAbrechnungenPanel({
   costs = [],
   aptCosts = [],
   rentPayments = [],
+  expenseTypes = [],
+  nebenkostenSettlements = [],
+  nkOutstandings = [],
   isLoading,
+  propertySaving,
   onLoadCosts,
-  onOpen,
+  onEditProperty,
+  onAddNebenkostenSettlement,
+  onDeleteNebenkostenSettlement,
+  onMarkNkOutstanding,
+  onUnmarkNkOutstanding,
 }: Props) {
   const { t } = useTranslation("abrechnung");
   const { t: tCosts } = useTranslation("costs");
@@ -74,6 +93,47 @@ export default function PropertyAbrechnungenPanel({
   const defaultYear = currentYear - 1;
   const [year, setYear] = useState(defaultYear);
 
+  // Opening an apartment stays local to this tab — "back" always returns here,
+  // never to a different part of the app.
+  const [selectedAptId, setSelectedAptId] = useState<string | null>(null);
+
+  // ── Bankdaten card (mirrors the property-level card in NebenkostenAbrechnung) ──
+  const [editingBankInfo, setEditingBankInfo] = useState(false);
+  const [ibanInput, setIbanInput] = useState("");
+  const [bankNameInput, setBankNameInput] = useState("");
+  const [landlordNameInput, setLandlordNameInput] = useState("");
+  const [landlordStreetInput, setLandlordStreetInput] = useState("");
+  const [landlordPostalCityInput, setLandlordPostalCityInput] = useState("");
+
+  useEffect(() => {
+    setIbanInput(property?.iban ?? "");
+    setBankNameInput(property?.["bank-name"] ?? "");
+    setLandlordNameInput(property?.["landlord-name"] ?? "");
+    setLandlordStreetInput(property?.["landlord-street"] ?? "");
+    setLandlordPostalCityInput(property?.["landlord-postal-city"] ?? "");
+    setEditingBankInfo(false);
+  }, [property?.id]);
+
+  const handleSaveBankInfo = () => {
+    if (!property) return;
+    onEditProperty?.(String(property.id), {
+      name:               property.name,
+      address:            property.address,
+      city:               property.city,
+      postalCode:         property["postal-code"],
+      country:            property.country,
+      units:              property.units,
+      purchasePrice:      property["purchase-price"],
+      currentValue:       property["current-value"],
+      iban:               ibanInput.trim(),
+      bankName:           bankNameInput.trim(),
+      landlordName:       landlordNameInput.trim(),
+      landlordStreet:     landlordStreetInput.trim(),
+      landlordPostalCity: landlordPostalCityInput.trim(),
+    });
+    setEditingBankInfo(false);
+  };
+
   const hasIban = !!property?.iban;
 
   const activeCostLines = useMemo(() => {
@@ -85,9 +145,8 @@ export default function PropertyAbrechnungenPanel({
   const rows: Row[] = useMemo(() => {
     const yearStart = new Date(year, 0, 1);
     const yearEnd   = new Date(year, 11, 31);
-    const result: Row[] = [];
 
-    apartments.forEach((apt: any) => {
+    return apartments.map((apt: any) => {
       const aptId = String(apt.id ?? apt["db/id"]);
       const aptTenantsInYear = tenants.filter((tn: any) => {
         if (String(tn["apartment-id"]) !== aptId) return false;
@@ -97,10 +156,14 @@ export default function PropertyAbrechnungenPanel({
       });
 
       if (aptTenantsInYear.length === 0) {
-        result.push({ key: aptId, apt, tenant: null, ready: false, missingIban: !hasIban, missingCostLines: 0, missingRentMonths: 0 });
-        return;
+        return {
+          aptId, apt, tenantNames: [], ready: false,
+          missingTenant: true, missingIban: !hasIban, missingCostLines: false, missingRentMonths: false,
+        };
       }
 
+      let anyMissingCost = false;
+      let anyMissingRent = false;
       aptTenantsInYear.forEach((tenant: any) => {
         const tenantId = String(tenant.id ?? tenant["db/id"]);
         const months = tenantActiveMonthsFor(tenant, year);
@@ -109,7 +172,7 @@ export default function PropertyAbrechnungenPanel({
             .filter((r: any) => Number(r.year) === year && String(r["apartment-id"]) === aptId)
             .map((r: any) => Number(r.month))
         );
-        const missingRentMonths = months.filter(m => !paidMonths.has(m)).length;
+        if (months.some(m => !paidMonths.has(m))) anyMissingRent = true;
 
         const missingCostLines = activeCostLines.filter(key => {
           const hasTenantEntry = aptCosts.some((c: any) =>
@@ -117,27 +180,81 @@ export default function PropertyAbrechnungenPanel({
           const hasBaseEntry = aptCosts.some((c: any) =>
             c.line === key && Number(c.year) === year && String(c["apartment-id"]) === aptId && c["tenant-id"] == null);
           return !hasTenantEntry && !hasBaseEntry;
-        }).length;
-
-        const ready = hasIban && activeCostLines.length > 0 && missingCostLines === 0 && missingRentMonths === 0;
-
-        result.push({
-          key: `${aptId}-${tenantId}`,
-          apt,
-          tenant,
-          ready,
-          missingIban: !hasIban,
-          missingCostLines,
-          missingRentMonths,
         });
+        if (missingCostLines.length > 0) anyMissingCost = true;
       });
-    });
 
-    return result;
+      const ready = hasIban && activeCostLines.length > 0 && !anyMissingCost && !anyMissingRent;
+
+      return {
+        aptId, apt, tenantNames: aptTenantsInYear.map(tenantDisplayName), ready,
+        missingTenant: false, missingIban: !hasIban, missingCostLines: anyMissingCost, missingRentMonths: anyMissingRent,
+      };
+    });
   }, [apartments, tenants, aptCosts, rentPayments, activeCostLines, hasIban, year]);
 
   const isOffDefaultYear = year !== defaultYear;
 
+  const YearNav = () => (
+    <div className="flex items-center gap-1">
+      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setYear(y => y - 1)}>
+        <ChevronLeft className="h-4 w-4" />
+      </Button>
+      <span className={`min-w-[3.5rem] text-center text-sm font-semibold tabular-nums px-2 py-0.5 rounded-md border ${
+        isOffDefaultYear
+          ? "border-amber-400 bg-amber-50 text-amber-800"
+          : "border-transparent text-foreground"
+      }`}>{year}</span>
+      <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setYear(y => y + 1)} disabled={year >= currentYear}>
+        <ChevronRight className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+
+  // ── Detail view: a specific apartment's Abrechnung, same component used
+  // from the apartment's own "Abrechnung" tab. Back always returns to the
+  // list above, never somewhere else in the app. ─────────────────────────
+  if (selectedAptId) {
+    const apt = apartments.find((a: any) => String(a.id ?? a["db/id"]) === selectedAptId);
+    const aptCostsForApt = aptCosts.filter((c: any) => String(c["apartment-id"]) === selectedAptId);
+    const rentPaymentsForApt = rentPayments.filter((r: any) => String(r["apartment-id"]) === selectedAptId);
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Button variant="ghost" size="sm" onClick={() => setSelectedAptId(null)}>
+              <ChevronLeft className="h-4 w-4 mr-1" />
+              {t("backToApartments")}
+            </Button>
+            <h3 className="font-semibold">{apt?.["apartment/code"] ?? apt?.code ?? "—"}</h3>
+          </div>
+          <YearNav />
+        </div>
+        <ApartmentBillingPanel
+          year={year}
+          property={property}
+          apartment={apt}
+          tenants={tenants}
+          aptCosts={aptCostsForApt}
+          propertyCosts={costs}
+          expenseTypes={expenseTypes}
+          rentPayments={rentPaymentsForApt}
+          isLoading={isLoading}
+          propertySaving={propertySaving}
+          onEditProperty={onEditProperty}
+          nebenkostenSettlements={nebenkostenSettlements}
+          onAddNebenkostenSettlement={onAddNebenkostenSettlement}
+          onDeleteNebenkostenSettlement={onDeleteNebenkostenSettlement}
+          nkOutstandings={nkOutstandings}
+          onMarkNkOutstanding={onMarkNkOutstanding}
+          onUnmarkNkOutstanding={onUnmarkNkOutstanding}
+        />
+      </div>
+    );
+  }
+
+  // ── List view ────────────────────────────────────────────────────────────
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -145,21 +262,105 @@ export default function PropertyAbrechnungenPanel({
           <FileText className="h-4 w-4 text-muted-foreground" />
           <span className="text-sm font-semibold">{t("title")}</span>
         </div>
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setYear(y => y - 1)}>
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <span className={`min-w-[3.5rem] text-center text-sm font-semibold tabular-nums px-2 py-0.5 rounded-md border ${
-            isOffDefaultYear
-              ? "border-amber-400 bg-amber-50 text-amber-800"
-              : "border-transparent text-foreground"
-          }`}>{year}</span>
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setYear(y => y + 1)} disabled={year >= currentYear}>
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
+        <YearNav />
       </div>
 
+      {/* Bank info card */}
+      <Card>
+        <CardContent className="pt-4 pb-4">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-sm font-semibold">{t("bankInfo")}</p>
+            {!editingBankInfo && (
+              <Button variant="ghost" size="sm" className="h-7 gap-1" onClick={() => setEditingBankInfo(true)}>
+                <Pencil className="h-3.5 w-3.5" />
+                {t("editBankInfo")}
+              </Button>
+            )}
+          </div>
+          {editingBankInfo ? (
+            <div className="space-y-2">
+              <div className="flex gap-2 items-center">
+                <span className="text-xs w-20 text-muted-foreground">{t("iban")}</span>
+                <Input
+                  value={ibanInput}
+                  onChange={e => setIbanInput(e.target.value)}
+                  placeholder={t("ibanPlaceholder")}
+                  className="h-7 text-sm flex-1"
+                />
+              </div>
+              <div className="flex gap-2 items-center">
+                <span className="text-xs w-20 text-muted-foreground">{t("bankName")}</span>
+                <Input
+                  value={bankNameInput}
+                  onChange={e => setBankNameInput(e.target.value)}
+                  placeholder={t("bankNamePlaceholder")}
+                  className="h-7 text-sm flex-1"
+                />
+              </div>
+              <div className="flex gap-2 items-center">
+                <span className="text-xs w-20 text-muted-foreground">{t("landlordName")}</span>
+                <Input
+                  value={landlordNameInput}
+                  onChange={e => setLandlordNameInput(e.target.value)}
+                  placeholder={t("landlordNamePlaceholder")}
+                  className="h-7 text-sm flex-1"
+                />
+              </div>
+              <div className="flex gap-2 items-center">
+                <span className="text-xs w-20 text-muted-foreground">{t("landlordStreet")}</span>
+                <Input
+                  value={landlordStreetInput}
+                  onChange={e => setLandlordStreetInput(e.target.value)}
+                  placeholder={t("landlordStreetPlaceholder")}
+                  className="h-7 text-sm flex-1"
+                />
+              </div>
+              <div className="flex gap-2 items-center">
+                <span className="text-xs w-20 text-muted-foreground">{t("landlordPostalCity")}</span>
+                <Input
+                  value={landlordPostalCityInput}
+                  onChange={e => setLandlordPostalCityInput(e.target.value)}
+                  placeholder={t("landlordPostalCityPlaceholder")}
+                  className="h-7 text-sm flex-1"
+                />
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button size="sm" className="h-7 px-3" disabled={propertySaving} onClick={handleSaveBankInfo}>
+                  {t("saveBankInfo")}
+                </Button>
+                <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => setEditingBankInfo(false)}>
+                  {t("cancelEdit")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <div>
+                <p className="text-xs text-muted-foreground">{t("iban")}</p>
+                <p className="font-mono">{property?.iban || "—"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">{t("bankName")}</p>
+                <p>{property?.["bank-name"] || "—"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">{t("landlordName")}</p>
+                <p>{property?.["landlord-name"] || "—"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">{t("landlordStreet")}</p>
+                <p>{property?.["landlord-street"] || "—"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">{t("landlordPostalCity")}</p>
+                <p>{property?.["landlord-postal-city"] || "—"}</p>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Apartments list */}
       {isLoading ? (
         <p className="text-sm text-muted-foreground">{tCosts("loading", { defaultValue: "Laden..." })}</p>
       ) : apartments.length === 0 ? (
@@ -169,52 +370,48 @@ export default function PropertyAbrechnungenPanel({
       ) : (
         <Card>
           <CardContent className="p-0">
-            {rows.map((row) => {
-              const aptId = String(row.apt.id ?? row.apt["db/id"]);
-              const aptCode = row.apt["apartment/code"] ?? row.apt.code ?? "—";
-              const tenantId = row.tenant ? String(row.tenant.id ?? row.tenant["db/id"]) : undefined;
-              return (
-                <div
-                  key={row.key}
-                  className="flex items-center gap-3 px-4 py-3 border-b last:border-b-0"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold">
-                      {aptCode}{row.tenant ? ` — ${tenantDisplayName(row.tenant)}` : ""}
-                    </p>
-                    {!row.ready && (
-                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
-                        {!row.tenant && (
-                          <span className="text-xs text-muted-foreground">{t("missingTenant")}</span>
-                        )}
-                        {row.missingIban && (
-                          <span className="text-xs text-amber-600">{t("missingIban")}</span>
-                        )}
-                        {row.missingCostLines > 0 && (
-                          <span className="text-xs text-amber-600">{t("missingShare")}</span>
-                        )}
-                        {row.missingRentMonths > 0 && (
-                          <span className="text-xs text-amber-600">{t("missingRentMonth")}</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <Badge variant={row.ready ? "default" : "secondary"} className="text-xs shrink-0 gap-1">
-                    {row.ready ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                    {row.ready ? t("ready") : t("notReady")}
-                  </Badge>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1.5 shrink-0"
-                    onClick={() => onOpen?.(aptId, tenantId)}
-                  >
-                    {t("open")}
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </Button>
+            {rows.map((row) => (
+              <div
+                key={row.aptId}
+                className="flex items-center gap-3 px-4 py-3 border-b last:border-b-0"
+              >
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold">
+                    {row.apt["apartment/code"] ?? row.apt.code ?? "—"}
+                    {row.tenantNames.length > 0 ? ` — ${row.tenantNames.join(", ")}` : ""}
+                  </p>
+                  {!row.ready && (
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                      {row.missingTenant && (
+                        <span className="text-xs text-muted-foreground">{t("missingTenant")}</span>
+                      )}
+                      {row.missingIban && (
+                        <span className="text-xs text-amber-600">{t("missingIban")}</span>
+                      )}
+                      {row.missingCostLines && (
+                        <span className="text-xs text-amber-600">{t("missingShare")}</span>
+                      )}
+                      {row.missingRentMonths && (
+                        <span className="text-xs text-amber-600">{t("missingRentMonth")}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
-              );
-            })}
+                <Badge variant={row.ready ? "default" : "secondary"} className="text-xs shrink-0 gap-1">
+                  {row.ready ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                  {row.ready ? t("ready") : t("notReady")}
+                </Badge>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1.5 shrink-0"
+                  onClick={() => setSelectedAptId(row.aptId)}
+                >
+                  {t("open")}
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ))}
           </CardContent>
         </Card>
       )}

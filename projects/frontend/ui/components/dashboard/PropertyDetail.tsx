@@ -48,7 +48,14 @@ type Props = {
    *  across the whole org; filtered down to this property's apartments. */
   allAptCosts?: any[];
   allRentPayments?: any[];
-  onOpenAbrechnung?: (aptId: string, tenantId?: string) => void;
+  nebenkostenSettlements?: any[];
+  nkOutstandings?: any[];
+  propertySaving?: boolean;
+  onEditProperty?: (id: string, data: any) => void;
+  onAddNebenkostenSettlement?: (data: any) => void;
+  onDeleteNebenkostenSettlement?: (id: string) => void;
+  onMarkNkOutstanding?: (data: any) => void;
+  onUnmarkNkOutstanding?: (id: string) => void;
   onBack: () => void;
   onViewApartment?: (aptId: any) => void;
   onViewTenant?: (tenantId: any) => void;
@@ -554,7 +561,14 @@ export default function PropertyDetail({
   onSetMandatoryExpenseKeys,
   allAptCosts = [],
   allRentPayments = [],
-  onOpenAbrechnung,
+  nebenkostenSettlements = [],
+  nkOutstandings = [],
+  propertySaving,
+  onEditProperty,
+  onAddNebenkostenSettlement,
+  onDeleteNebenkostenSettlement,
+  onMarkNkOutstanding,
+  onUnmarkNkOutstanding,
   onBack,
   onViewApartment,
   onViewTenant,
@@ -743,9 +757,17 @@ export default function PropertyDetail({
               propertyApartments.some((a: any) => String(a.id ?? a["db/id"]) === String(c["apartment-id"])))}
             rentPayments={allRentPayments.filter((r: any) =>
               propertyApartments.some((a: any) => String(a.id ?? a["db/id"]) === String(r["apartment-id"])))}
+            expenseTypes={expenseTypes}
+            nebenkostenSettlements={nebenkostenSettlements}
+            nkOutstandings={nkOutstandings}
             isLoading={costsLoading}
+            propertySaving={propertySaving}
             onLoadCosts={onLoadCosts}
-            onOpen={onOpenAbrechnung}
+            onEditProperty={onEditProperty}
+            onAddNebenkostenSettlement={onAddNebenkostenSettlement}
+            onDeleteNebenkostenSettlement={onDeleteNebenkostenSettlement}
+            onMarkNkOutstanding={onMarkNkOutstanding}
+            onUnmarkNkOutstanding={onUnmarkNkOutstanding}
           />
         </TabsContent>
 

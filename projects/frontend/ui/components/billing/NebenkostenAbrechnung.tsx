@@ -71,7 +71,7 @@ type Props = {
   nkOutstandings?: any[];
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
-  navContext?: { propertyId?: string; aptId?: string; tenantId?: string; nonce?: number } | null;
+  navContext?: { propertyId?: string; aptId?: string; nonce?: number } | null;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -234,7 +234,7 @@ export default function NebenkostenAbrechnung({
     if (!navContext?.nonce) return;
     if (navContext.propertyId) {
       pendingAptId.current = navContext.aptId ?? null;
-      pendingTenantId.current = navContext.tenantId ?? null;
+      pendingTenantId.current = null;
       setSelectedPropertyId(navContext.propertyId);
       setSelectedTenantId(null);
     }
