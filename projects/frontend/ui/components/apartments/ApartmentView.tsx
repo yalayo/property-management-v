@@ -36,6 +36,7 @@ type Apartment = {
   "wasser-zaehler-nrn"?: string[] | null;
   special?: boolean | null;
   "special-key"?: number | string | null;
+  "special-anteil"?: number | string | null;
 };
 
 type OnboardingStatus = {
@@ -153,7 +154,7 @@ type Props = {
   mieteSaving?: boolean;
   onUpsertTenantMiete?: (data: { tenantId: string; year: number; kaltmiete: number; nebenkostenWarm: number }) => void;
   onDeleteTenantMiete?: (id: string) => void;
-  onUpdateApartment?: (id: string, data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: number }) => void;
+  onUpdateApartment?: (id: string, data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: number; specialAnteil?: number }) => void;
   onLoadCosts?: (propertyId: string) => void;
   onEditProperty?: (id: string, data: any) => void;
   propertySaving?: boolean;
@@ -383,7 +384,7 @@ export default function ApartmentView({
     });
   };
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [aptEdit, setAptEdit] = useState<{ code: string; wohnflaeche: string; marketRent: string; stromZaehlerNr: string; wasserZaehlerNrn: string[]; special: boolean; specialKey: string } | null>(null);
+  const [aptEdit, setAptEdit] = useState<{ code: string; wohnflaeche: string; marketRent: string; stromZaehlerNr: string; wasserZaehlerNrn: string[]; special: boolean; specialKey: string; specialAnteil: string } | null>(null);
   // A stale "nebenkosten" initialTab can be restored from a previous DE-org
   // session sharing the same browser's navPersistence — don't land a UK org
   // on a tab it shouldn't see at all.
@@ -509,10 +510,10 @@ export default function ApartmentView({
       let schluessel = String(inherited?.schluessel ?? schluesselForMethod(expType["distribution-method"]));
       const auto       = defaultsForSchluessel(schluessel);
       let verteiler    = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
-      const anteil     = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
+      let anteil       = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
       const inheritedValue = inherited ? String(inherited.value) : "";
       const override = specialOverrideFor(expType["distribution-method"]);
-      if (override) { schluessel = override.schluessel; verteiler = override.verteiler || verteiler; }
+      if (override) { schluessel = override.schluessel; verteiler = override.verteiler; anteil = override.anteil; }
       // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
       // euro amount was computed against *last* year's total and goes stale as soon as
       // this year's property cost differs, even though Verteiler/Anteil are unchanged.
@@ -639,15 +640,16 @@ export default function ApartmentView({
     return { verteiler: "", anteil: "" };
   };
 
-  // For a "special" apartment, Verteiler/Schlüssel shown for non-Verbrauch lines are
-  // overridden to reflect the Besondersverteilungsschlüssel (Anteil keeps its normal
-  // per-line meaning/value — only the Verteiler/Schlüssel display changes), so the
-  // table is self-consistent with the Anteil × (Schlüssel ÷ 100) formula in calculateShare.
-  const specialOverrideFor = (method?: string): { schluessel: string; verteiler: string } | null => {
+  // For a "special" apartment, Verteiler/Schlüssel/Anteil shown for non-Verbrauch
+  // lines are overridden: Verteiler is fixed at 100 and Anteil comes from the
+  // apartment's own Besondersanteil — so the generic Gesamtkosten × Anteil ÷
+  // Verteiler formula in calculateShare naturally yields Gesamtkosten × Besondersanteil ÷ 100.
+  const specialOverrideFor = (method?: string): { schluessel: string; verteiler: string; anteil: string } | null => {
     if (!apartment?.special || method === "consumed") return null;
     return {
       schluessel: "Besondere Verteilung",
-      verteiler: apartment?.["special-key"] != null ? String(apartment["special-key"]) : "",
+      verteiler: "100",
+      anteil: apartment?.["special-anteil"] != null ? String(apartment["special-anteil"]) : "",
     };
   };
 
@@ -666,17 +668,6 @@ export default function ApartmentView({
   const calculateShare = (lineKey: string, verteilerStr: string, anteilStr: string): string => {
     const a = parseFloat(anteilStr.replace(",", "."));
     const method = expenseTypes.find((l: any) => l.key === lineKey)?.["distribution-method"] ?? "living-area";
-
-    // A "special" apartment replaces the Wohnfläche/Personenzahl-based proration
-    // (Gesamtkosten × Anteil ÷ Verteiler) with a fixed Besondersverteilungsschlüssel
-    // percentage of its own Anteil — Verbrauch (consumed) costs are unaffected.
-    if (apartment?.special && method !== "consumed") {
-      const specialKey = parseFloat(String(apartment["special-key"] ?? "").replace(",", "."));
-      if (!isNaN(specialKey) && !isNaN(a) && a !== 0) {
-        return prorateByTenantDays(a * (specialKey / 100), method);
-      }
-    }
-
     const propTotal = getPropertyCostTotal(lineKey);
     const v = parseFloat(verteilerStr.replace(",", "."));
     if (propTotal == null || isNaN(v) || v === 0 || isNaN(a) || a === 0) return "";
@@ -772,9 +763,9 @@ export default function ApartmentView({
     const e = costEntryFor(k);
     if (!e) return sum;
     const line = costLines.find(l => l.key === k);
-    const isSpecialLine = apartment?.special && line?.["distribution-method"] !== "consumed";
-    const val = isSpecialLine && e.verteiler != null && e.anteil != null
-      ? parseFloat(calculateShare(k, String(e.verteiler), String(e.anteil)))
+    const override = specialOverrideFor(line?.["distribution-method"]);
+    const val = override
+      ? parseFloat(calculateShare(k, override.verteiler, override.anteil || String(e.anteil ?? "")))
       : Number(e.value);
     return sum + (isNaN(val) ? 0 : val);
   }, 0);
@@ -786,9 +777,9 @@ export default function ApartmentView({
     let schluessel      = String(inherited?.schluessel ?? schluesselForMethod(line["distribution-method"]));
     const auto          = defaultsForSchluessel(schluessel);
     let defaultVert     = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
-    const defaultAnteil = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
+    let defaultAnteil   = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
     const override = specialOverrideFor(line["distribution-method"]);
-    if (override) { schluessel = override.schluessel; defaultVert = override.verteiler || defaultVert; }
+    if (override) { schluessel = override.schluessel; defaultVert = override.verteiler; defaultAnteil = override.anteil; }
     // Same staleness issue as the auto-populate effect above: prefer a fresh
     // calculation against this year's Gesamtkosten over last year's saved euro amount.
     const defaultValue  = calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
@@ -807,8 +798,8 @@ export default function ApartmentView({
       const prev = inheritedCostFor(line.key);
       if (prev) {
         const override = specialOverrideFor(line["distribution-method"]);
-        const verteiler  = override ? (override.verteiler ? Number(override.verteiler) : undefined) : (prev.verteiler != null ? Number(prev.verteiler) : undefined);
-        const anteil     = prev.anteil != null ? Number(prev.anteil) : undefined;
+        const verteiler  = override ? Number(override.verteiler) : (prev.verteiler != null ? Number(prev.verteiler) : undefined);
+        const anteil     = override ? (override.anteil ? Number(override.anteil) : undefined) : (prev.anteil != null ? Number(prev.anteil) : undefined);
         const schluessel = override ? override.schluessel : (prev.schluessel || undefined);
         // A special apartment's stored Anteil/Verteiler/Betrag may predate the
         // special flag — recompute the € amount from the current formula instead
@@ -1226,13 +1217,14 @@ export default function ApartmentView({
     }
 
     const override = entry ? specialOverrideFor(line["distribution-method"]) : null;
-    // A special apartment's stored Verteiler/Schlüssel/Betrag may predate the special
-    // flag (or the property's Gesamtkosten may have changed since) — always show the
-    // live value instead of the possibly-stale one that was persisted.
-    const displayVerteiler  = entry ? (override ? override.verteiler || entry.verteiler : entry.verteiler) : null;
+    // A special apartment's stored Verteiler/Schlüssel/Anteil/Betrag may predate the
+    // special flag (or the property's Gesamtkosten may have changed since) — always
+    // show the live value instead of the possibly-stale one that was persisted.
+    const displayVerteiler  = entry ? (override ? override.verteiler : entry.verteiler) : null;
     const displaySchluessel = entry ? (override ? override.schluessel : entry.schluessel) : null;
-    const recalculated = entry && override && entry.anteil != null
-      ? calculateShare(line.key, String(displayVerteiler ?? ""), String(entry.anteil))
+    const displayAnteil     = entry ? (override ? override.anteil || entry.anteil : entry.anteil) : null;
+    const recalculated = entry && override && displayAnteil != null
+      ? calculateShare(line.key, String(displayVerteiler ?? ""), String(displayAnteil))
       : "";
     const displayValue = entry ? (recalculated ? parseFloat(recalculated) : Number(entry.value)) : null;
 
@@ -1244,14 +1236,14 @@ export default function ApartmentView({
             <span className="tabular-nums text-right w-24 shrink-0">€{formatEur(displayValue ?? 0)}</span>
             <span className="tabular-nums text-right w-10 shrink-0 text-muted-foreground text-xs">{displayVerteiler ?? "—"}</span>
             <span className="w-20 shrink-0 text-muted-foreground text-xs truncate">{displaySchluessel ?? "—"}</span>
-            <span className="tabular-nums text-right w-10 shrink-0 text-xs font-medium">{entry.anteil ?? "—"}</span>
+            <span className="tabular-nums text-right w-10 shrink-0 text-xs font-medium">{displayAnteil ?? "—"}</span>
             <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
               disabled={aptCostsSaving}
               onClick={() => openCostEdit(line.key, {
                 value:      String(displayValue ?? entry.value),
                 verteiler:  displayVerteiler != null ? String(displayVerteiler) : "",
                 schluessel: String(displaySchluessel || "Wohnfläche"),
-                anteil:     entry.anteil != null ? String(entry.anteil) : "",
+                anteil:     displayAnteil != null ? String(displayAnteil) : "",
                 fixedValue: false,
               })}>
               <Pencil className="h-3.5 w-3.5" />
@@ -2049,6 +2041,26 @@ export default function ApartmentView({
                     <CardContent className="p-0 max-h-[480px] overflow-y-auto">
                       {visibleMonths.map(m => <React.Fragment key={m}>{RentRow({ month: m })}</React.Fragment>)}
                     </CardContent>
+                    {(() => {
+                      let total = 0, paidCount = 0;
+                      for (const m of visibleMonths) {
+                        const entry = rentEntryFor(m);
+                        if (!entry || entry["not-paid"]) continue;
+                        total += Number(entry.value) || 0;
+                        paidCount++;
+                      }
+                      if (paidCount === 0) return null;
+                      return (
+                        <div className="flex items-center justify-between px-4 py-2 border-t bg-muted/20 text-sm font-medium">
+                          <span className="text-muted-foreground">
+                            {tCosts("rentSummary", { paid: paidCount, total: visibleMonths.length })}
+                          </span>
+                          <span className="tabular-nums">
+                            € {total.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </Card>
                 )}
               </div>
@@ -2404,6 +2416,7 @@ export default function ApartmentView({
                     wasserZaehlerNrn: Array.isArray(apartment?.["wasser-zaehler-nrn"]) ? apartment!["wasser-zaehler-nrn"]! : [],
                     special: !!apartment?.special,
                     specialKey: apartment?.["special-key"] != null ? String(apartment["special-key"]) : "",
+                    specialAnteil: apartment?.["special-anteil"] != null ? String(apartment["special-anteil"]) : "",
                   })}
                   disabled={isSaving}
                 >
@@ -2457,22 +2470,44 @@ export default function ApartmentView({
                       </Label>
                     </div>
                     {aptEdit.special && (
-                      <div className="pl-6 space-y-1">
-                        <Label htmlFor="apt-special-key-edit">
-                          {t("fields.specialKey", { defaultValue: "Besondersverteilungsschlüssel" })}
-                          <span className="text-xs text-muted-foreground ml-1">(%)</span>
-                        </Label>
-                        <Input
-                          id="apt-special-key-edit"
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          max="100"
-                          step="0.01"
-                          value={aptEdit.specialKey}
-                          onChange={(e) => setAptEdit((f) => f ? { ...f, specialKey: e.target.value } : f)}
-                          disabled={isSaving}
-                        />
+                      <div className="pl-6 space-y-3">
+                        <div className="space-y-1">
+                          <Label htmlFor="apt-special-key-edit">
+                            {t("fields.specialKey", { defaultValue: "Besondersverteilungsschlüssel" })}
+                            <span className="text-xs text-muted-foreground ml-1">(%)</span>
+                          </Label>
+                          <Input
+                            id="apt-special-key-edit"
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            value={aptEdit.specialKey}
+                            onChange={(e) => setAptEdit((f) => f ? { ...f, specialKey: e.target.value } : f)}
+                            disabled={isSaving}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="apt-special-anteil-edit">
+                            {t("fields.specialAnteil", { defaultValue: "Besondersanteil" })}
+                            <span className="text-xs text-muted-foreground ml-1">(%)</span>
+                          </Label>
+                          <Input
+                            id="apt-special-anteil-edit"
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            value={aptEdit.specialAnteil}
+                            onChange={(e) => setAptEdit((f) => f ? { ...f, specialAnteil: e.target.value } : f)}
+                            disabled={isSaving}
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            {t("fields.specialAnteilHint", { defaultValue: "Anteil der Kostenverteilung bei Verteiler = 100 (nicht für Verbrauchskosten)." })}
+                          </p>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -2556,7 +2591,7 @@ export default function ApartmentView({
                     size="sm"
                     disabled={isSaving || !aptEdit.code.trim()}
                     onClick={() => {
-                      const data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: number } = {};
+                      const data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: number; specialAnteil?: number } = {};
                       if (aptEdit.code.trim()) data.code = aptEdit.code.trim();
                       const w = parseFloat(aptEdit.wohnflaeche);
                       if (!isNaN(w)) {
@@ -2571,6 +2606,8 @@ export default function ApartmentView({
                       data.special = aptEdit.special;
                       const sk = parseFloat(aptEdit.specialKey);
                       if (aptEdit.special && !isNaN(sk)) data.specialKey = sk;
+                      const sa = parseFloat(aptEdit.specialAnteil);
+                      if (aptEdit.special && !isNaN(sa)) data.specialAnteil = sa;
                       onUpdateApartment?.(String(apartment!.id), data);
                       setAptEdit(null);
                     }}
@@ -2601,11 +2638,25 @@ export default function ApartmentView({
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">{t("fields.special", { defaultValue: "Besondere Verteilung" })}</span>
                   <span className="font-medium">
-                    {apartment?.special
-                      ? `${t("yes", { defaultValue: "Ja" })} (${apartment?.["special-key"] != null ? parseFloat(String(apartment["special-key"])).toLocaleString("de-DE") : "—"} %)`
-                      : t("no", { defaultValue: "Nein" })}
+                    {apartment?.special ? t("yes", { defaultValue: "Ja" }) : t("no", { defaultValue: "Nein" })}
                   </span>
                 </div>
+                {apartment?.special && (
+                  <>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">{t("fields.specialKey", { defaultValue: "Besondersverteilungsschlüssel" })}</span>
+                      <span className="font-medium">
+                        {apartment?.["special-key"] != null ? `${parseFloat(String(apartment["special-key"])).toLocaleString("de-DE")} %` : "—"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">{t("fields.specialAnteil", { defaultValue: "Besondersanteil" })}</span>
+                      <span className="font-medium">
+                        {apartment?.["special-anteil"] != null ? `${parseFloat(String(apartment["special-anteil"])).toLocaleString("de-DE")} %` : "—"}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">{t("fields.marketRent", { defaultValue: "Ortsübliche Miete" })}</span>
                   <span className="font-medium">

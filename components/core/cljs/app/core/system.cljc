@@ -87,7 +87,8 @@
                   :strom-zaehler-nr  (get data :strom-zaehler-nr)
                   :wasser-zaehler-nrn (get data :wasser-zaehler-nrn)
                   :special           (get data :special)
-                  :special-key       (get data :special-key)}}))
+                  :special-key       (get data :special-key)
+                  :special-anteil    (get data :special-anteil)}}))
 
     :update-apartment
     {:action  :update-apartment
@@ -99,7 +100,8 @@
                :wasser-zaehler-nrn (get data :wasser-zaehler-nrn)
                :leerstand         (get data :leerstand)
                :special           (get data :special)
-               :special-key       (get data :special-key)}}
+               :special-key       (get data :special-key)
+               :special-anteil    (get data :special-anteil)}}
 
     :create-tenant
     (let [{:keys [first-name last-name]} data]

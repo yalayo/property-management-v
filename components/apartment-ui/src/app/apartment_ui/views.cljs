@@ -48,6 +48,7 @@
           new-wasser           @(re-frame/subscribe [::subs/new-apartment-wasser-zaehler-nrn])
           new-special?         @(re-frame/subscribe [::subs/new-apartment-special?])
           new-special-key      @(re-frame/subscribe [::subs/new-apartment-special-key])
+          new-special-anteil   @(re-frame/subscribe [::subs/new-apartment-special-anteil])
           apt-save-error       @(re-frame/subscribe [::subs/apartment-save-error])
           assign-apt-id        @(re-frame/subscribe [::subs/assign-apt-id])
           assign-error         @(re-frame/subscribe [::subs/assign-error])
@@ -247,6 +248,7 @@
               :wasserZaehlerNrn                (clj->js (or new-wasser []))
               :special                         new-special?
               :specialKey                      (or new-special-key "")
+              :specialAnteil                   (or new-special-anteil "")
               :onChangeAddApartmentDialogClose #(re-frame/dispatch [::events/close-add-dialog])
               :onChangeCode                    (fn [e]
                                                 (re-frame/dispatch [::events/set-new-code (.. e -target -value)]))
@@ -266,5 +268,9 @@
               :onChangeSpecialKey              (fn [e]
                                                 (let [v (.. e -target -value)]
                                                   (re-frame/dispatch [::events/set-new-special-key
+                                                                      (when (seq v) (js/parseFloat v))])))
+              :onChangeSpecialAnteil           (fn [e]
+                                                (let [v (.. e -target -value)]
+                                                  (re-frame/dispatch [::events/set-new-special-anteil
                                                                       (when (seq v) (js/parseFloat v))])))
               :submitApartment                 #(re-frame/dispatch [::events/add-apartment])}]))]))))

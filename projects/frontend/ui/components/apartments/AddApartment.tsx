@@ -27,6 +27,7 @@ type Props = {
   wasserZaehlerNrn?: string[];
   special?: boolean;
   specialKey?: string;
+  specialAnteil?: string;
   initialPropertyId?: string;
   onChangeAddApartmentDialogClose?: () => void;
   onChangeCode?: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -36,6 +37,7 @@ type Props = {
   onChangeWasserZaehlerNrn?: (value: string[]) => void;
   onChangeSpecial?: (checked: boolean) => void;
   onChangeSpecialKey?: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onChangeSpecialAnteil?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   submitApartment?: () => void;
 };
 
@@ -50,6 +52,7 @@ export default function AddApartment({
   wasserZaehlerNrn = [],
   special = false,
   specialKey = "",
+  specialAnteil = "",
   initialPropertyId,
   onChangeAddApartmentDialogClose,
   onChangeCode,
@@ -59,6 +62,7 @@ export default function AddApartment({
   onChangeWasserZaehlerNrn,
   onChangeSpecial,
   onChangeSpecialKey,
+  onChangeSpecialAnteil,
   submitApartment,
 }: Props) {
   const { t } = useTranslation("apartments");
@@ -234,6 +238,25 @@ export default function AddApartment({
               />
               <p className="text-xs text-muted-foreground">
                 {t("fields.specialKeyHint", { defaultValue: "Ersetzt Wohnfläche/Personenzahl bei der Kostenverteilung (nicht für Verbrauchskosten)." })}
+              </p>
+              <Label htmlFor="apt-special-anteil" className="pt-1 block">
+                {t("fields.specialAnteil", { defaultValue: "Besondersanteil" })}
+                <span className="text-muted-foreground font-normal text-xs ml-1">(%)</span>
+              </Label>
+              <Input
+                id="apt-special-anteil"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max="100"
+                step="0.01"
+                value={specialAnteil}
+                onChange={onChangeSpecialAnteil}
+                disabled={isLoading}
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("fields.specialAnteilHint", { defaultValue: "Anteil der Kostenverteilung bei Verteiler = 100 (nicht für Verbrauchskosten)." })}
               </p>
             </div>
           )}

@@ -389,7 +389,8 @@
                                                                                     (some? (:stromZaehlerNr d))   (assoc :strom-zaehler-nr (:stromZaehlerNr d))
                                                                                     (some? (:wasserZaehlerNrn d)) (assoc :wasser-zaehler-nrn (:wasserZaehlerNrn d))
                                                                                     (some? (:special d))     (assoc :special (:special d))
-                                                                                    (some? (:specialKey d))  (assoc :special-key (:specialKey d)))])))
+                                                                                    (some? (:specialKey d))  (assoc :special-key (:specialKey d))
+                                                                                    (some? (:specialAnteil d)) (assoc :special-anteil (:specialAnteil d)))])))
                                                :on-load-costs               (fn [property-id]
                                                                               (re-frame/dispatch [::cost-events/load-costs property-id]))
                                                :on-edit-property            (when can-create?
@@ -809,6 +810,9 @@
                                      (re-frame/dispatch [::apartment-events/set-new-special-key
                                                          (when (and (:special d) (seq (:specialKey d)))
                                                            (js/parseFloat (:specialKey d)))])
+                                     (re-frame/dispatch [::apartment-events/set-new-special-anteil
+                                                         (when (and (:special d) (seq (:specialAnteil d)))
+                                                           (js/parseFloat (:specialAnteil d)))])
                                      (re-frame/dispatch [::apartment-events/add-apartment]))))
            :onAddTenant        (when can-create?
                                  (fn [data]
