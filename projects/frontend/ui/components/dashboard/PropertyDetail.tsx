@@ -12,6 +12,7 @@ import AddApartment from "../apartments/AddApartment";
 import AddGarage from "../apartments/AddGarage";
 import { getApartmentsForProperty, getTenantsForPropertyApartments, getApartmentCode } from "../../lib/propertyUtils";
 import PropertyNebenkostenPanel from "../billing/PropertyNebenkostenPanel";
+import PropertyAbrechnungenPanel from "../billing/PropertyAbrechnungenPanel";
 import PropertyControllingPanel from "./PropertyControllingPanel";
 import { readNavState, writeNavState } from "../../lib/navPersistence";
 
@@ -43,6 +44,11 @@ type Props = {
   mandatorySaving?: boolean;
   onLoadMandatoryExpenseKeys?: (propertyId: string) => void;
   onSetMandatoryExpenseKeys?: (propertyId: string, keys: string[]) => void;
+  /** Abrechnungen tab — apartment/tenant-level cost entries and rent payments
+   *  across the whole org; filtered down to this property's apartments. */
+  allAptCosts?: any[];
+  allRentPayments?: any[];
+  onOpenAbrechnung?: (aptId: string, tenantId?: string) => void;
   onBack: () => void;
   onViewApartment?: (aptId: any) => void;
   onViewTenant?: (tenantId: any) => void;
@@ -536,6 +542,9 @@ export default function PropertyDetail({
   mandatorySaving,
   onLoadMandatoryExpenseKeys,
   onSetMandatoryExpenseKeys,
+  allAptCosts = [],
+  allRentPayments = [],
+  onOpenAbrechnung,
   onBack,
   onViewApartment,
   onViewTenant,
@@ -578,6 +587,7 @@ export default function PropertyDetail({
     // previous session sharing the same browser's navPersistence — don't
     // land on a tab that's hidden for this market or feature-disabled.
     const hidden = (restored === "nebenkosten" && market === "UK")
+      || (restored === "abrechnungen" && market === "UK")
       || (restored === "controlling" && !controllingEnabled);
     return restored && !hidden ? restored : "stammdaten";
   });
@@ -628,6 +638,11 @@ export default function PropertyDetail({
           {market !== "UK" && (
             <TabsTrigger value="nebenkosten" className="flex-1">
               {t("tabs.nebenkosten")}
+            </TabsTrigger>
+          )}
+          {market !== "UK" && (
+            <TabsTrigger value="abrechnungen" className="flex-1">
+              {t("tabs.abrechnungen")}
             </TabsTrigger>
           )}
           {controllingEnabled && (
@@ -705,6 +720,22 @@ export default function PropertyDetail({
             mandatorySaving={mandatorySaving}
             onLoadMandatoryKeys={onLoadMandatoryExpenseKeys}
             onSetMandatoryKeys={onSetMandatoryExpenseKeys}
+          />
+        </TabsContent>
+
+        <TabsContent value="abrechnungen" className="mt-4" hidden={market === "UK"}>
+          <PropertyAbrechnungenPanel
+            property={property}
+            apartments={propertyApartments}
+            tenants={propertyTenants}
+            costs={costs}
+            aptCosts={allAptCosts.filter((c: any) =>
+              propertyApartments.some((a: any) => String(a.id ?? a["db/id"]) === String(c["apartment-id"])))}
+            rentPayments={allRentPayments.filter((r: any) =>
+              propertyApartments.some((a: any) => String(a.id ?? a["db/id"]) === String(r["apartment-id"])))}
+            isLoading={costsLoading}
+            onLoadCosts={onLoadCosts}
+            onOpen={onOpenAbrechnung}
           />
         </TabsContent>
 
