@@ -22,7 +22,7 @@ import { markCostSyncYear, markCostSyncYearsForDateChange } from "../../lib/aptC
 import { writeNavState } from "../../lib/navPersistence";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
-const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
+const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten", "Besondere Verteilung"];
 
 type Apartment = {
   id: number;
@@ -506,11 +506,13 @@ export default function ApartmentView({
       const inherited  = [...aptCosts]
         .filter((c: any) => c.line === lineKey && Number(c.year) < year)
         .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
-      const schluessel = String(inherited?.schluessel ?? schluesselForMethod(expType["distribution-method"]));
+      let schluessel = String(inherited?.schluessel ?? schluesselForMethod(expType["distribution-method"]));
       const auto       = defaultsForSchluessel(schluessel);
-      const verteiler  = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
+      let verteiler    = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
       const anteil     = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
       const inheritedValue = inherited ? String(inherited.value) : "";
+      const override = specialOverrideFor(expType["distribution-method"]);
+      if (override) { schluessel = override.schluessel; verteiler = override.verteiler || verteiler; }
       // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
       // euro amount was computed against *last* year's total and goes stale as soon as
       // this year's property cost differs, even though Verteiler/Anteil are unchanged.
@@ -633,7 +635,20 @@ export default function ApartmentView({
       return { verteiler: propertyPersonDaysStr, anteil: tenantPersonDays > 0 ? String(tenantPersonDays) : aptPersonDaysStr };
     }
     if (schl === "Wohneinheiten")   return { verteiler: propertyApartmentCountStr,  anteil: "1" };
+    if (schl === "Besondere Verteilung") return { verteiler: apartment?.["special-key"] != null ? String(apartment["special-key"]) : "", anteil: "" };
     return { verteiler: "", anteil: "" };
+  };
+
+  // For a "special" apartment, Verteiler/Schlüssel shown for non-Verbrauch lines are
+  // overridden to reflect the Besondersverteilungsschlüssel (Anteil keeps its normal
+  // per-line meaning/value — only the Verteiler/Schlüssel display changes), so the
+  // table is self-consistent with the Anteil × (Schlüssel ÷ 100) formula in calculateShare.
+  const specialOverrideFor = (method?: string): { schluessel: string; verteiler: string } | null => {
+    if (!apartment?.special || method === "consumed") return null;
+    return {
+      schluessel: "Besondere Verteilung",
+      verteiler: apartment?.["special-key"] != null ? String(apartment["special-key"]) : "",
+    };
   };
 
   // Prorate by the selected tenant's occupied days — area/special-key-based costs
@@ -755,17 +770,25 @@ export default function ApartmentView({
 
   const savedBetragTotal = [...savedCostKeys, ...pendingCostKeys].reduce((sum, k) => {
     const e = costEntryFor(k);
-    return e ? sum + Number(e.value) : sum;
+    if (!e) return sum;
+    const line = costLines.find(l => l.key === k);
+    const isSpecialLine = apartment?.special && line?.["distribution-method"] !== "consumed";
+    const val = isSpecialLine && e.verteiler != null && e.anteil != null
+      ? parseFloat(calculateShare(k, String(e.verteiler), String(e.anteil)))
+      : Number(e.value);
+    return sum + (isNaN(val) ? 0 : val);
   }, 0);
 
   const handleSelectCostLine = (key: string) => {
     const line = costLines.find(l => l.key === key);
     if (!line) return;
     const inherited     = inheritedCostFor(line.key);
-    const schluessel    = String(inherited?.schluessel ?? schluesselForMethod(line["distribution-method"]));
+    let schluessel      = String(inherited?.schluessel ?? schluesselForMethod(line["distribution-method"]));
     const auto          = defaultsForSchluessel(schluessel);
-    const defaultVert   = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
+    let defaultVert     = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
     const defaultAnteil = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
+    const override = specialOverrideFor(line["distribution-method"]);
+    if (override) { schluessel = override.schluessel; defaultVert = override.verteiler || defaultVert; }
     // Same staleness issue as the auto-populate effect above: prefer a fresh
     // calculation against this year's Gesamtkosten over last year's saved euro amount.
     const defaultValue  = calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
@@ -783,13 +806,23 @@ export default function ApartmentView({
     prevCostLinesToCopy.forEach(line => {
       const prev = inheritedCostFor(line.key);
       if (prev) {
+        const override = specialOverrideFor(line["distribution-method"]);
+        const verteiler  = override ? (override.verteiler ? Number(override.verteiler) : undefined) : (prev.verteiler != null ? Number(prev.verteiler) : undefined);
+        const anteil     = prev.anteil != null ? Number(prev.anteil) : undefined;
+        const schluessel = override ? override.schluessel : (prev.schluessel || undefined);
+        // A special apartment's stored Anteil/Verteiler/Betrag may predate the
+        // special flag — recompute the € amount from the current formula instead
+        // of blindly copying last year's (now stale) value.
+        const recalculated = override
+          ? calculateShare(line.key, verteiler != null ? String(verteiler) : "", anteil != null ? String(anteil) : "")
+          : "";
         onAddAptCost?.({
           apartmentId: String(apartment.id), line: line.key,
           name: costLineName(line, i18n.language), year,
-          value:      Number(prev.value),
-          verteiler:  prev.verteiler != null ? Number(prev.verteiler) : undefined,
-          anteil:     prev.anteil    != null ? Number(prev.anteil)    : undefined,
-          schluessel: prev.schluessel || undefined,
+          value:      recalculated ? parseFloat(recalculated) : Number(prev.value),
+          verteiler,
+          anteil,
+          schluessel,
           ...(selectedTenantId ? { tenantId: selectedTenantId } : {}),
         });
       }
@@ -1192,21 +1225,32 @@ export default function ApartmentView({
       );
     }
 
+    const override = entry ? specialOverrideFor(line["distribution-method"]) : null;
+    // A special apartment's stored Verteiler/Schlüssel/Betrag may predate the special
+    // flag (or the property's Gesamtkosten may have changed since) — always show the
+    // live value instead of the possibly-stale one that was persisted.
+    const displayVerteiler  = entry ? (override ? override.verteiler || entry.verteiler : entry.verteiler) : null;
+    const displaySchluessel = entry ? (override ? override.schluessel : entry.schluessel) : null;
+    const recalculated = entry && override && entry.anteil != null
+      ? calculateShare(line.key, String(displayVerteiler ?? ""), String(entry.anteil))
+      : "";
+    const displayValue = entry ? (recalculated ? parseFloat(recalculated) : Number(entry.value)) : null;
+
     return (
       <div className="flex items-center gap-2 px-4 py-2.5 text-sm border-b last:border-b-0">
         <span className="flex-1 font-medium min-w-0 truncate">{name}</span>
         {entry ? (
           <>
-            <span className="tabular-nums text-right w-24 shrink-0">€{formatEur(Number(entry.value))}</span>
-            <span className="tabular-nums text-right w-10 shrink-0 text-muted-foreground text-xs">{entry.verteiler ?? "—"}</span>
-            <span className="w-20 shrink-0 text-muted-foreground text-xs truncate">{entry.schluessel ?? "—"}</span>
+            <span className="tabular-nums text-right w-24 shrink-0">€{formatEur(displayValue ?? 0)}</span>
+            <span className="tabular-nums text-right w-10 shrink-0 text-muted-foreground text-xs">{displayVerteiler ?? "—"}</span>
+            <span className="w-20 shrink-0 text-muted-foreground text-xs truncate">{displaySchluessel ?? "—"}</span>
             <span className="tabular-nums text-right w-10 shrink-0 text-xs font-medium">{entry.anteil ?? "—"}</span>
             <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
               disabled={aptCostsSaving}
               onClick={() => openCostEdit(line.key, {
-                value:      String(entry.value),
-                verteiler:  entry.verteiler != null ? String(entry.verteiler) : "",
-                schluessel: String(entry.schluessel || "Wohnfläche"),
+                value:      String(displayValue ?? entry.value),
+                verteiler:  displayVerteiler != null ? String(displayVerteiler) : "",
+                schluessel: String(displaySchluessel || "Wohnfläche"),
                 anteil:     entry.anteil != null ? String(entry.anteil) : "",
                 fixedValue: false,
               })}>
