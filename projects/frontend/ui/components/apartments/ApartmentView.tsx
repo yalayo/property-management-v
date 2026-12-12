@@ -1234,15 +1234,13 @@ export default function ApartmentView({
     const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
     // A special apartment's stored Verteiler/Anteil/Betrag may predate the special
     // flag (or the property's Gesamtkosten may have changed since) — always show the
-    // live value instead of the possibly-stale one that was persisted. Schlüssel is
-    // left untouched — it keeps showing the line's normal distribution basis, except
-    // when the stored value is a leftover "Besondere Verteilung" from an earlier
-    // version of this feature, which is self-healed back to the method's real label.
+    // live value instead of the possibly-stale one that was persisted. Same for
+    // Schlüssel: a special apartment always shows "Wohnfläche" (or "Verbraucht" for
+    // Verbrauch lines), matching the Abrechnung table and PDF letter, regardless of
+    // the line's normal distribution basis or a stale stored value.
     const displayVerteiler  = entry ? (override ? override.verteiler : entry.verteiler) : null;
-    // Special-apartment Verbrauch entries don't store a Schlüssel (fixed-value mode
-    // discards it on save) — always show "Verbraucht" for them instead of "—".
     const displaySchluessel = entry
-      ? (specialConsumed ? schluesselForMethod(line["distribution-method"]) : cleanSchluessel(entry.schluessel, line["distribution-method"]))
+      ? (apartment?.special ? (specialConsumed ? "Verbraucht" : "Wohnfläche") : cleanSchluessel(entry.schluessel, line["distribution-method"]))
       : null;
     const displayAnteil     = entry ? (override ? (override.anteil || null) : entry.anteil) : null;
     const recalculated = entry && override && !specialConsumed && displayAnteil != null
