@@ -118,7 +118,7 @@
   (let [result (core/process {:command :create-apartment :data data})]
     (if (:error result)
       result
-      (let [{:keys [property-id code wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn special special-key special-anteil]} (:entity result)
+      (let [{:keys [property-id code wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn special special-key]} (:entity result)
             dups (storage/q conn {:where [['?e :apartment/property-id property-id]
                                            ['?e :apartment/code code]]})]
         (if (seq dups)
@@ -136,8 +136,7 @@
                     (some? strom-zaehler-nr)   (assoc :apartment/strom-zaehler-nr strom-zaehler-nr)
                     (some? wasser-zaehler-nrn) (assoc :apartment/wasser-zaehler-nrn wasser-zaehler-nrn)
                     (some? special)            (assoc :apartment/special (boolean special))
-                    (some? special-key)        (assoc :apartment/special-key special-key)
-                    (some? special-anteil)     (assoc :apartment/special-anteil special-anteil))])]
+                    (some? special-key)        (assoc :apartment/special-key special-key))])]
             {:tx-id tx-id :apartment-id (first entity-ids)}))))))
 
 (defn update-apartment! [conn org-id data]
@@ -148,7 +147,7 @@
       (let [result (core/process {:command :update-apartment :data data})]
         (if (:error result)
           result
-          (let [{:keys [code occupied wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn leerstand special special-key special-anteil]} (:updates result)
+          (let [{:keys [code occupied wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn leerstand special special-key]} (:updates result)
                 {:keys [tx-id]}
                 (storage/transact!
                  conn
@@ -161,8 +160,7 @@
                     (some? wasser-zaehler-nrn)  (assoc :apartment/wasser-zaehler-nrn wasser-zaehler-nrn)
                     (some? leerstand)           (assoc :apartment/leerstand (boolean leerstand))
                     (some? special)             (assoc :apartment/special (boolean special))
-                    (some? special-key)         (assoc :apartment/special-key special-key)
-                    (some? special-anteil)      (assoc :apartment/special-anteil special-anteil))])]
+                    (some? special-key)         (assoc :apartment/special-key special-key))])]
             {:tx-id tx-id}))))))
 
 (defn delete-apartment! [conn org-id data]

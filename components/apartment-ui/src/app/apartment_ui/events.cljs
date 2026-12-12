@@ -66,7 +66,6 @@
        (assoc-in [:apartments :new-wasser-zaehler-nrn] [])
        (assoc-in [:apartments :new-special?] false)
        (assoc-in [:apartments :new-special-key] nil)
-       (assoc-in [:apartments :new-special-anteil] nil)
        (assoc-in [:apartments :save-error] nil))))
 
 (re-frame/reg-event-db
@@ -117,27 +116,20 @@
  (fn [db [_ special-key]]
    (assoc-in db [:apartments :new-special-key] special-key)))
 
-(re-frame/reg-event-db
- ::set-new-special-anteil
- [local-storage-interceptor]
- (fn [db [_ special-anteil]]
-   (assoc-in db [:apartments :new-special-anteil] special-anteil)))
-
 (re-frame/reg-event-fx
  ::add-apartment
  (fn [{:keys [db]} _]
-   (let [code           (get-in db [:apartments :new-code])
-         property-id    (get-in db [:apartments :new-property-id])
-         wohnflaeche    (get-in db [:apartments :new-wohnflaeche])
-         strom          (get-in db [:apartments :new-strom-zaehler-nr])
-         wasser         (->> (get-in db [:apartments :new-wasser-zaehler-nrn] [])
+   (let [code         (get-in db [:apartments :new-code])
+         property-id  (get-in db [:apartments :new-property-id])
+         wohnflaeche  (get-in db [:apartments :new-wohnflaeche])
+         strom        (get-in db [:apartments :new-strom-zaehler-nr])
+         wasser       (->> (get-in db [:apartments :new-wasser-zaehler-nrn] [])
                            (map str/trim)
                            (remove empty?)
                            vec)
-         strom-trim     (str/trim (or strom ""))
-         special?       (get-in db [:apartments :new-special?])
-         special-key    (get-in db [:apartments :new-special-key])
-         special-anteil (get-in db [:apartments :new-special-anteil])]
+         strom-trim   (str/trim (or strom ""))
+         special?     (get-in db [:apartments :new-special?])
+         special-key  (get-in db [:apartments :new-special-key])]
      {:db       (assoc-in db [:apartments :saving?] true)
       :dispatch [:app.core-ui.events/command
                  :create-apartment
@@ -146,8 +138,7 @@
                    (seq strom-trim)      (assoc :strom-zaehler-nr strom-trim)
                    (seq wasser)          (assoc :wasser-zaehler-nrn wasser)
                    special?              (assoc :special true)
-                   (and special? (some? special-key))    (assoc :special-key special-key)
-                   (and special? (some? special-anteil)) (assoc :special-anteil special-anteil))
+                   (and special? (some? special-key)) (assoc :special-key special-key))
                  [::apartment-added]
                  [::apartment-save-error]]})))
 

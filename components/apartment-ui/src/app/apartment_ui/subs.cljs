@@ -67,11 +67,6 @@
    (get-in db [:apartments :new-special-key] "")))
 
 (re-frame/reg-sub
- ::new-apartment-special-anteil
- (fn [db _]
-   (get-in db [:apartments :new-special-anteil] "")))
-
-(re-frame/reg-sub
  ::property-filter
  (fn [db _]
    (get-in db [:apartments :property-filter])))

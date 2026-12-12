@@ -431,9 +431,7 @@
                                        (some? (:special (:entity result)))
                                        (assoc :apartment/special (boolean (:special (:entity result))))
                                        (some? (:special-key (:entity result)))
-                                       (assoc :apartment/special-key (js/parseFloat (str (:special-key (:entity result)))))
-                                       (some? (:special-anteil (:entity result)))
-                                       (assoc :apartment/special-anteil (js/parseFloat (str (:special-anteil (:entity result))))))] nil)]
+                                       (assoc :apartment/special-key (js/parseFloat (str (:special-key (:entity result))))))] nil)]
                                   {:tx-id tx-id :apartment-id (first entity-ids)})))))))))
 
 (defn- handle-update-apartment! [core storage data user]
@@ -446,7 +444,7 @@
                     (let [result ((:process core) {:command :update-apartment :data data})]
                       (if (:error result)
                         result
-                        (let [{:keys [code occupied wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn leerstand special special-key special-anteil]} (:updates result)
+                        (let [{:keys [code occupied wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn leerstand special special-key]} (:updates result)
                               facts (cond-> {:db/id eid}
                                       (some? code)        (assoc :apartment/code code)
                                       (some? occupied)    (assoc :apartment/occupied (boolean occupied))
@@ -456,8 +454,7 @@
                                       (some? wasser-zaehler-nrn) (assoc :apartment/wasser-zaehler-nrn (vec wasser-zaehler-nrn))
                                       (some? leerstand)          (assoc :apartment/leerstand (boolean leerstand))
                                       (some? special)            (assoc :apartment/special (boolean special))
-                                      (some? special-key)        (assoc :apartment/special-key (js/parseFloat (str special-key)))
-                                      (some? special-anteil)     (assoc :apartment/special-anteil (js/parseFloat (str special-anteil))))]
+                                      (some? special-key)        (assoc :apartment/special-key (js/parseFloat (str special-key))))]
                           (js-await [{:keys [tx-id]}
                                      ((:transact! storage)
                                       [facts] nil)]

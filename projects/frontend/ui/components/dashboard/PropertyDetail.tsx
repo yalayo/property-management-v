@@ -59,7 +59,7 @@ type Props = {
   onBack: () => void;
   onViewApartment?: (aptId: any) => void;
   onViewTenant?: (tenantId: any) => void;
-  onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string; specialAnteil?: string }) => void;
+  onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string }) => void;
   onAddTenant?: (data: any) => void;
   aptsSaving?: boolean;
   tenantsSaving?: boolean;
@@ -92,7 +92,7 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
   tApts: (key: string, opts?: any) => string;
   propertyId: string;
   onViewApartment?: (aptId: any) => void;
-  onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string; specialAnteil?: string }) => void;
+  onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string }) => void;
   aptsSaving?: boolean;
   isReadOnly?: boolean;
 }) {
@@ -104,7 +104,6 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
   const [newWasser, setNewWasser] = useState<string[]>([]);
   const [newSpecial, setNewSpecial] = useState(false);
   const [newSpecialKey, setNewSpecialKey] = useState("");
-  const [newSpecialAnteil, setNewSpecialAnteil] = useState("");
 
   const lowerFilter = filterText.toLowerCase();
   const filteredApartments = filterText
@@ -131,7 +130,6 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
     setNewWasser([]);
     setNewSpecial(false);
     setNewSpecialKey("");
-    setNewSpecialAnteil("");
   };
 
   const handleSubmit = () => {
@@ -143,7 +141,6 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
       wasserZaehlerNrn: newWasser.length > 0 ? newWasser : undefined,
       special: newSpecial || undefined,
       specialKey: newSpecial && newSpecialKey ? newSpecialKey : undefined,
-      specialAnteil: newSpecial && newSpecialAnteil ? newSpecialAnteil : undefined,
     });
     resetForm();
     setAddOpen(false);
@@ -180,7 +177,6 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
             wasserZaehlerNrn={newWasser}
             special={newSpecial}
             specialKey={newSpecialKey}
-            specialAnteil={newSpecialAnteil}
             initialPropertyId={propertyId}
             onChangeAddApartmentDialogClose={() => { setAddOpen(false); resetForm(); }}
             onChangeCode={(e) => setNewCode(e.target.value)}
@@ -189,7 +185,6 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
             onChangeWasserZaehlerNrn={(v) => setNewWasser(v)}
             onChangeSpecial={(checked) => setNewSpecial(checked)}
             onChangeSpecialKey={(e) => setNewSpecialKey(e.target.value)}
-            onChangeSpecialAnteil={(e) => setNewSpecialAnteil(e.target.value)}
             submitApartment={handleSubmit}
           />
         </DialogContent>
