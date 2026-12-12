@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import {
-  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal,
+  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal, isLineSkipped,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
   computeTenantYearNet, tenantDisplayName, fmtGermanDate,
 } from "../../lib/nebenkostenCalc";
@@ -147,12 +147,14 @@ export default function ApartmentBillingPanel({
 
   const isMultiTenant = tenantsForApt.length > 1;
 
-  // Unique cost lines from propertyCosts with any entry ≤ year
+  // Unique cost lines from propertyCosts with any entry ≤ year — excluding any
+  // this apartment has explicitly skipped for this year (see ApartmentView.tsx's
+  // Kosten tab): a skipped line doesn't show here or in the PDF, and doesn't count.
   const activeCostLines = useMemo(() => {
     const keys = new Set<string>();
     propertyCosts.forEach((c: any) => { if (Number(c.year) <= year) keys.add(c.line); });
-    return [...keys];
-  }, [propertyCosts, year]);
+    return [...keys].filter(key => !isLineSkipped(aptCosts, key, year));
+  }, [propertyCosts, year, aptCosts]);
 
   // Paid months (rent payments) for this year
   const paidMonths = useMemo(

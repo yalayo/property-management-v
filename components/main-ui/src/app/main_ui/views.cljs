@@ -337,7 +337,8 @@
                                                                           :value       (:value d)
                                                                           :verteiler   (:verteiler d)
                                                                           :anteil      (:anteil d)
-                                                                          :schluessel  (:schluessel d)}])))
+                                                                          :schluessel  (:schluessel d)
+                                                                          :skip        (:skip d)}])))
                                                :on-delete-apt-cost          (fn [id]
                                                                               (re-frame/dispatch [::cost-events/delete-apartment-cost id]))
                                                :rent-payments               (clj->js rent-payments)
@@ -752,7 +753,8 @@
                                       (cond-> {:id (:id d)}
                                         (some? (:verteiler d)) (assoc :verteiler (:verteiler d))
                                         (some? (:anteil d))    (assoc :anteil (:anteil d))
-                                        (some? (:value d))     (assoc :value (:value d)))]))))
+                                        (some? (:value d))     (assoc :value (:value d))
+                                        (some? (:skip d))      (assoc :skip (:skip d)))]))))
            :aptCosts           (clj->js apt-costs)
            :aptCostsLoading    apt-costs-loading?
            :rentPayments       (clj->js rent-payments)

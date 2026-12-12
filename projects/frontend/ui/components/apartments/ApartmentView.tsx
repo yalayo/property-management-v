@@ -3,6 +3,7 @@ import {
   ArrowLeft, CalendarClock, ChevronLeft, ChevronRight, Trash2, Loader2,
   DoorOpen, DoorClosed, UserPlus, Clock, CheckCircle2,
   Search, Pencil, Check, X, AlertCircle, Copy, Plus, UserCheck, Euro, Landmark, Ban,
+  EyeOff, Eye,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../../hooks/use-toast";
@@ -123,7 +124,7 @@ type Props = {
   onClearAptCostError?: () => void;
   onLoadAptCosts?: (apartmentId: string) => void;
   onAddAptCost?: (data: { apartmentId: string; line: string; name: string; year: number; value: number; verteiler?: number; anteil?: number; schluessel?: string; tenantId?: string }) => void;
-  onUpdateAptCost?: (data: { id: string; value: number; verteiler?: number; anteil?: number; schluessel?: string }) => void;
+  onUpdateAptCost?: (data: { id: string; value?: number; verteiler?: number; anteil?: number; schluessel?: string; skip?: boolean }) => void;
   onDeleteAptCost?: (id: string) => void;
   allCosts?: any[];
   rentPayments?: any[];
@@ -776,7 +777,7 @@ export default function ApartmentView({
 
   const savedBetragTotal = [...savedCostKeys, ...pendingCostKeys].reduce((sum, k) => {
     const e = costEntryFor(k);
-    if (!e) return sum;
+    if (!e || e.skip) return sum;
     const line = costLines.find(l => l.key === k);
     const override = specialOverrideFor(line?.["distribution-method"]);
     const val = (override && !isSpecialConsumedLine(line?.["distribution-method"]))
@@ -1271,15 +1272,28 @@ export default function ApartmentView({
           : (override ? (recalculated ? parseFloat(recalculated) : null) : Number(entry.value)))
       : null;
 
+    const isSkipped = !!entry?.skip;
+
     return (
-      <div className="flex items-center gap-2 px-4 py-2.5 text-sm border-b last:border-b-0">
-        <span className="flex-1 font-medium min-w-0 truncate">{name}</span>
+      <div className={`flex items-center gap-2 px-4 py-2.5 text-sm border-b last:border-b-0 ${isSkipped ? "opacity-50" : ""}`}>
+        <span className={`flex-1 font-medium min-w-0 truncate ${isSkipped ? "line-through" : ""}`}>{name}</span>
+        {isSkipped && (
+          <Badge variant="outline" className="shrink-0 text-xs font-normal text-muted-foreground">
+            {tCosts("skipped")}
+          </Badge>
+        )}
         {entry ? (
           <>
             <span className="tabular-nums text-right w-24 shrink-0">{displayValue != null ? `€${formatEur(displayValue)}` : "—"}</span>
             <span className="tabular-nums text-right w-10 shrink-0 text-muted-foreground text-xs">{displayVerteiler ?? "—"}</span>
             <span className="w-20 shrink-0 text-muted-foreground text-xs truncate">{displaySchluessel ?? "—"}</span>
             <span className="tabular-nums text-right w-10 shrink-0 text-xs font-medium">{displayAnteil ?? "—"}</span>
+            <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+              disabled={aptCostsSaving}
+              title={isSkipped ? tCosts("unskip") : tCosts("skip")}
+              onClick={() => onUpdateAptCost?.({ id: entry.id, skip: !isSkipped })}>
+              {isSkipped ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            </Button>
             <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
               disabled={aptCostsSaving}
               onClick={() => openCostEdit(line.key, {

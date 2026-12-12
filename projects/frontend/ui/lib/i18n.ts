@@ -657,6 +657,9 @@ const resources = {
       schluessel: "Key",
       anteil: "Share",
       fixedValue: "Enter fixed amount",
+      skip: "Skip for this apartment",
+      unskip: "Include again",
+      skipped: "Skipped",
       noTenantsInYear: "No tenants in {{year}}",
       tabs: {
         apartments: "Apartments",
@@ -2170,6 +2173,9 @@ const resources = {
       schluessel: "Schlüssel",
       anteil: "Anteil",
       fixedValue: "Fixbetrag eingeben",
+      skip: "Für diese Wohnung überspringen",
+      unskip: "Wieder einschließen",
+      skipped: "Übersprungen",
       noTenantsInYear: "Keine Mieter in {{year}}",
       tabs: {
         apartments: "Wohnungen",

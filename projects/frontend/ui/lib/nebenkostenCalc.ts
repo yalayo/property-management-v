@@ -47,6 +47,17 @@ export function effectiveCostVal(costs: any[], lineKey: string, year: number): n
   return inherited ? Number(inherited.value) : null;
 }
 
+/**
+ * True when this apartment has explicitly skipped a cost line for a year — it
+ * then shouldn't show on the Abrechnung, the PDF letter, or count toward any
+ * total. Checks every apt-cost entry for that line/year (tenant-scoped or
+ * not): skip is an apartment-level decision ("this unit doesn't pay Aufzug"),
+ * not a per-tenant one.
+ */
+export function isLineSkipped(aptCosts: any[], lineKey: string, year: number): boolean {
+  return aptCosts.some((c: any) => c.line === lineKey && Number(c.year) === year && c.skip);
+}
+
 export type LineShareInput = {
   method: string;      // "living-area" | "person" | "consumed" | ...
   propTotal: number;   // property's total cost for the line/year (0/unknown if none)
@@ -127,6 +138,7 @@ export function computeTenantYearNet(opts: {
 
   let prorated = 0;
   for (const key of lineKeys) {
+    if (isLineSkipped(aptCosts, key, year)) continue;
     const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && String(c["tenant-id"]) === tenantId) ?? null;
     const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && c["tenant-id"] == null) ?? null;
     const entry       = tenantEntry ?? baseEntry ?? null;

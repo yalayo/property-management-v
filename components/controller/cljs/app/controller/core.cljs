@@ -806,7 +806,8 @@
                                    (some? (:value     data)) (assoc :apartment-cost/value     (:value     data))
                                    (some? (:verteiler data)) (assoc :apartment-cost/verteiler (:verteiler data))
                                    (some? (:anteil    data)) (assoc :apartment-cost/anteil    (:anteil    data))
-                                   (some? (:schluessel data)) (assoc :apartment-cost/schluessel (:schluessel data)))] nil)]
+                                   (some? (:schluessel data)) (assoc :apartment-cost/schluessel (:schluessel data))
+                                   (some? (:skip      data)) (assoc :apartment-cost/skip      (:skip      data)))] nil)]
                               {:tx-id tx-id})))))))
 
 (defn- handle-delete-apartment-cost! [storage data user]

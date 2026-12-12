@@ -7,7 +7,7 @@ import { Input } from "../ui/input";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import {
-  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue,
+  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
   computeTenantYearNet, tenantDisplayName, fmtGermanDate,
 } from "../../lib/nebenkostenCalc";
@@ -174,8 +174,10 @@ export default function NebenkostenAbrechnung({
     propertyCosts.forEach((c: any) => {
       if (Number(c.year) <= year) keys.add(c.line);
     });
-    return [...keys];
-  }, [propertyCosts, year]);
+    // A line the selected apartment has explicitly skipped for this year doesn't
+    // show here or in the PDF, and doesn't count toward any total.
+    return [...keys].filter(key => !isLineSkipped(aptCosts, key, year));
+  }, [propertyCosts, year, aptCosts]);
 
   // Holds an aptId/tenantId to pre-select after the property-change effect resets that state —
   // used both for the task-widget deep link (navContext) and for restoring the previously
