@@ -34,6 +34,8 @@ type Apartment = {
   "market-rent"?: number | string | null;
   "strom-zaehler-nr"?: string | null;
   "wasser-zaehler-nrn"?: string[] | null;
+  special?: boolean | null;
+  "special-key"?: number | string | null;
 };
 
 type OnboardingStatus = {
@@ -151,7 +153,7 @@ type Props = {
   mieteSaving?: boolean;
   onUpsertTenantMiete?: (data: { tenantId: string; year: number; kaltmiete: number; nebenkostenWarm: number }) => void;
   onDeleteTenantMiete?: (id: string) => void;
-  onUpdateApartment?: (id: string, data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[] }) => void;
+  onUpdateApartment?: (id: string, data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: number }) => void;
   onLoadCosts?: (propertyId: string) => void;
   onEditProperty?: (id: string, data: any) => void;
   propertySaving?: boolean;
@@ -381,7 +383,7 @@ export default function ApartmentView({
     });
   };
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [aptEdit, setAptEdit] = useState<{ code: string; wohnflaeche: string; marketRent: string; stromZaehlerNr: string; wasserZaehlerNrn: string[] } | null>(null);
+  const [aptEdit, setAptEdit] = useState<{ code: string; wohnflaeche: string; marketRent: string; stromZaehlerNr: string; wasserZaehlerNrn: string[]; special: boolean; specialKey: string } | null>(null);
   // A stale "nebenkosten" initialTab can be restored from a previous DE-org
   // session sharing the same browser's navPersistence — don't land a UK org
   // on a tab it shouldn't see at all.
@@ -634,21 +636,37 @@ export default function ApartmentView({
     return { verteiler: "", anteil: "" };
   };
 
-  const calculateShare = (lineKey: string, verteilerStr: string, anteilStr: string): string => {
-    const propTotal = getPropertyCostTotal(lineKey);
-    const v = parseFloat(verteilerStr.replace(",", "."));
-    const a = parseFloat(anteilStr.replace(",", "."));
-    if (propTotal == null || isNaN(v) || v === 0 || isNaN(a) || a === 0) return "";
-    const baseShare = (propTotal / v) * a;
-    // For area-based costs (Wohnfläche etc.), prorate by the selected tenant's occupied days.
-    // Person-based already encodes days in the anteil (residents × days); consumed is entered directly.
-    const method = expenseTypes.find((l: any) => l.key === lineKey)?.["distribution-method"] ?? "living-area";
-    if (method !== "person" && method !== "consumed" && dataSelectedTenant) {
+  // Prorate by the selected tenant's occupied days — area/special-key-based costs
+  // need this; person-based already encodes days in the anteil (residents × days),
+  // and consumed is entered directly.
+  const prorateByTenantDays = (baseShare: number, method: string): string => {
+    if (method !== "person" && dataSelectedTenant) {
       const yearDays = isLeapYear(year) ? 366 : 365;
       const days     = tenantDaysInYear(dataSelectedTenant, year);
       return (baseShare * days / yearDays).toFixed(2);
     }
     return baseShare.toFixed(2);
+  };
+
+  const calculateShare = (lineKey: string, verteilerStr: string, anteilStr: string): string => {
+    const a = parseFloat(anteilStr.replace(",", "."));
+    const method = expenseTypes.find((l: any) => l.key === lineKey)?.["distribution-method"] ?? "living-area";
+
+    // A "special" apartment replaces the Wohnfläche/Personenzahl-based proration
+    // (Gesamtkosten × Anteil ÷ Verteiler) with a fixed Besondersverteilungsschlüssel
+    // percentage of its own Anteil — Verbrauch (consumed) costs are unaffected.
+    if (apartment?.special && method !== "consumed") {
+      const specialKey = parseFloat(String(apartment["special-key"] ?? "").replace(",", "."));
+      if (!isNaN(specialKey) && !isNaN(a) && a !== 0) {
+        return prorateByTenantDays(a * (specialKey / 100), method);
+      }
+    }
+
+    const propTotal = getPropertyCostTotal(lineKey);
+    const v = parseFloat(verteilerStr.replace(",", "."));
+    if (propTotal == null || isNaN(v) || v === 0 || isNaN(a) || a === 0) return "";
+    if (method === "consumed") return (propTotal / v * a).toFixed(2);
+    return prorateByTenantDays((propTotal / v) * a, method);
   };
 
   // ── Cost line helpers ─────────────────────────────────────────────────────
@@ -2340,6 +2358,8 @@ export default function ApartmentView({
                     marketRent: apartment?.["market-rent"] != null ? String(apartment["market-rent"]) : "",
                     stromZaehlerNr: apartment?.["strom-zaehler-nr"] ?? "",
                     wasserZaehlerNrn: Array.isArray(apartment?.["wasser-zaehler-nrn"]) ? apartment!["wasser-zaehler-nrn"]! : [],
+                    special: !!apartment?.special,
+                    specialKey: apartment?.["special-key"] != null ? String(apartment["special-key"]) : "",
                   })}
                   disabled={isSaving}
                 >
@@ -2378,6 +2398,41 @@ export default function ApartmentView({
                       disabled={isSaving}
                     />
                   </div>
+
+                  {/* Besondere Verteilung (special distribution key) */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="apt-special-edit"
+                        checked={aptEdit.special}
+                        onCheckedChange={(checked) => setAptEdit((f) => f ? { ...f, special: checked === true } : f)}
+                        disabled={isSaving}
+                      />
+                      <Label htmlFor="apt-special-edit" className="font-normal cursor-pointer">
+                        {t("fields.special", { defaultValue: "Besondere Verteilung" })}
+                      </Label>
+                    </div>
+                    {aptEdit.special && (
+                      <div className="pl-6 space-y-1">
+                        <Label htmlFor="apt-special-key-edit">
+                          {t("fields.specialKey", { defaultValue: "Besondersverteilungsschlüssel" })}
+                          <span className="text-xs text-muted-foreground ml-1">(%)</span>
+                        </Label>
+                        <Input
+                          id="apt-special-key-edit"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          max="100"
+                          step="0.01"
+                          value={aptEdit.specialKey}
+                          onChange={(e) => setAptEdit((f) => f ? { ...f, specialKey: e.target.value } : f)}
+                          disabled={isSaving}
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-1.5">
                     <Label htmlFor="apt-market-rent-edit">
                       {t("fields.marketRent", { defaultValue: "Ortsübliche Miete" })}
@@ -2457,7 +2512,7 @@ export default function ApartmentView({
                     size="sm"
                     disabled={isSaving || !aptEdit.code.trim()}
                     onClick={() => {
-                      const data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[] } = {};
+                      const data: { code?: string; wohnflaeche?: number; marketRent?: number; stromZaehlerNr?: string | null; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: number } = {};
                       if (aptEdit.code.trim()) data.code = aptEdit.code.trim();
                       const w = parseFloat(aptEdit.wohnflaeche);
                       if (!isNaN(w)) {
@@ -2469,6 +2524,9 @@ export default function ApartmentView({
                       if (!isNaN(mr)) data.marketRent = mr;
                       data.stromZaehlerNr = aptEdit.stromZaehlerNr.trim();
                       data.wasserZaehlerNrn = aptEdit.wasserZaehlerNrn.map((s) => s.trim()).filter(Boolean);
+                      data.special = aptEdit.special;
+                      const sk = parseFloat(aptEdit.specialKey);
+                      if (aptEdit.special && !isNaN(sk)) data.specialKey = sk;
                       onUpdateApartment?.(String(apartment!.id), data);
                       setAptEdit(null);
                     }}
@@ -2494,6 +2552,14 @@ export default function ApartmentView({
                     {apartment?.wohnflaeche != null
                       ? `${parseFloat(String(apartment.wohnflaeche)).toLocaleString("de-DE")} m²`
                       : "—"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">{t("fields.special", { defaultValue: "Besondere Verteilung" })}</span>
+                  <span className="font-medium">
+                    {apartment?.special
+                      ? `${t("yes", { defaultValue: "Ja" })} (${apartment?.["special-key"] != null ? parseFloat(String(apartment["special-key"])).toLocaleString("de-DE") : "—"} %)`
+                      : t("no", { defaultValue: "Nein" })}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">

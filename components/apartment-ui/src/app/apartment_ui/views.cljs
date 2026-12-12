@@ -46,6 +46,8 @@
           new-wohnflaeche      @(re-frame/subscribe [::subs/new-apartment-wohnflaeche])
           new-strom            @(re-frame/subscribe [::subs/new-apartment-strom-zaehler-nr])
           new-wasser           @(re-frame/subscribe [::subs/new-apartment-wasser-zaehler-nrn])
+          new-special?         @(re-frame/subscribe [::subs/new-apartment-special?])
+          new-special-key      @(re-frame/subscribe [::subs/new-apartment-special-key])
           apt-save-error       @(re-frame/subscribe [::subs/apartment-save-error])
           assign-apt-id        @(re-frame/subscribe [::subs/assign-apt-id])
           assign-error         @(re-frame/subscribe [::subs/assign-error])
@@ -243,6 +245,8 @@
               :wohnflaeche                     (or new-wohnflaeche "")
               :stromZaehlerNr                  (or new-strom "")
               :wasserZaehlerNrn                (clj->js (or new-wasser []))
+              :special                         new-special?
+              :specialKey                      (or new-special-key "")
               :onChangeAddApartmentDialogClose #(re-frame/dispatch [::events/close-add-dialog])
               :onChangeCode                    (fn [e]
                                                 (re-frame/dispatch [::events/set-new-code (.. e -target -value)]))
@@ -257,4 +261,10 @@
               :onChangeWasserZaehlerNrn        (fn [arr]
                                                 (re-frame/dispatch [::events/set-new-wasser-zaehler-nrn
                                                                     (js->clj arr)]))
+              :onChangeSpecial                 (fn [checked]
+                                                (re-frame/dispatch [::events/set-new-special checked]))
+              :onChangeSpecialKey              (fn [e]
+                                                (let [v (.. e -target -value)]
+                                                  (re-frame/dispatch [::events/set-new-special-key
+                                                                      (when (seq v) (js/parseFloat v))])))
               :submitApartment                 #(re-frame/dispatch [::events/add-apartment])}]))]))))

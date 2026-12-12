@@ -387,7 +387,9 @@
                                                                                     (:wohnflaeche d) (assoc :wohnflaeche (:wohnflaeche d))
                                                                                     (some? (:marketRent d)) (assoc :market-rent (:marketRent d))
                                                                                     (some? (:stromZaehlerNr d))   (assoc :strom-zaehler-nr (:stromZaehlerNr d))
-                                                                                    (some? (:wasserZaehlerNrn d)) (assoc :wasser-zaehler-nrn (:wasserZaehlerNrn d)))])))
+                                                                                    (some? (:wasserZaehlerNrn d)) (assoc :wasser-zaehler-nrn (:wasserZaehlerNrn d))
+                                                                                    (some? (:special d))     (assoc :special (:special d))
+                                                                                    (some? (:specialKey d))  (assoc :special-key (:specialKey d)))])))
                                                :on-load-costs               (fn [property-id]
                                                                               (re-frame/dispatch [::cost-events/load-costs property-id]))
                                                :on-edit-property            (when can-create?
@@ -802,6 +804,11 @@
                                                          (not-empty (:stromZaehlerNr d))])
                                      (re-frame/dispatch [::apartment-events/set-new-wasser-zaehler-nrn
                                                          (or (:wasserZaehlerNrn d) [])])
+                                     (re-frame/dispatch [::apartment-events/set-new-special
+                                                         (boolean (:special d))])
+                                     (re-frame/dispatch [::apartment-events/set-new-special-key
+                                                         (when (and (:special d) (seq (:specialKey d)))
+                                                           (js/parseFloat (:specialKey d)))])
                                      (re-frame/dispatch [::apartment-events/add-apartment]))))
            :onAddTenant        (when can-create?
                                  (fn [data]

@@ -85,7 +85,9 @@
                   :wohnflaeche       (get data :wohnflaeche)
                   :market-rent       (get data :market-rent)
                   :strom-zaehler-nr  (get data :strom-zaehler-nr)
-                  :wasser-zaehler-nrn (get data :wasser-zaehler-nrn)}}))
+                  :wasser-zaehler-nrn (get data :wasser-zaehler-nrn)
+                  :special           (get data :special)
+                  :special-key       (get data :special-key)}}))
 
     :update-apartment
     {:action  :update-apartment
@@ -95,7 +97,9 @@
                :market-rent       (get data :market-rent)
                :strom-zaehler-nr  (get data :strom-zaehler-nr)
                :wasser-zaehler-nrn (get data :wasser-zaehler-nrn)
-               :leerstand         (get data :leerstand)}}
+               :leerstand         (get data :leerstand)
+               :special           (get data :special)
+               :special-key       (get data :special-key)}}
 
     :create-tenant
     (let [{:keys [first-name last-name]} data]

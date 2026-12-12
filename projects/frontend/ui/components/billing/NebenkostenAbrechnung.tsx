@@ -372,6 +372,12 @@ export default function NebenkostenAbrechnung({
         const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const share = (() => {
           if (method === "consumed") return value;
+          // A "special" apartment replaces the Verteiler/Anteil proration with a
+          // fixed Besondersverteilungsschlüssel percentage of its own Anteil.
+          if (selectedApt?.special) {
+            const specialKey = Number(selectedApt["special-key"]);
+            if (!isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
+          }
           // person and living-area: prorate annual apt share by tenant days
           if (propTotal > 0 && verteiler > 0 && anteil > 0) {
             return Math.min(propTotal * anteil / verteiler, propTotal) * ratio;
@@ -396,7 +402,7 @@ export default function NebenkostenAbrechnung({
 
       return { tenant, days, ratio, months, missingMonths, costBreakdown, proratedTotal, prepayment, net, canGenerate };
     });
-  }, [focusedTenants, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, expenseTypeMethodMap]);
+  }, [focusedTenants, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, expenseTypeMethodMap, selectedApt]);
 
   // ── Pending Nachzahlungen from previous years ─────────────────────────────
   // Recomputes each prior year's net (same share logic as perTenantInfo) and
@@ -423,7 +429,9 @@ export default function NebenkostenAbrechnung({
       const propTotal = effectiveCostValue(propertyCosts, key, y) ?? 0;
       const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
       const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
+      const specialKey = Number(selectedApt?.["special-key"]);
       if (method === "consumed") prorated += value;
+      else if (selectedApt?.special && !isNaN(specialKey) && anteil > 0) prorated += anteil * (specialKey / 100) * ratio;
       else if (propTotal > 0 && verteiler > 0 && anteil > 0) prorated += Math.min(propTotal * anteil / verteiler, propTotal) * ratio;
       else prorated += value * ratio;
     }
@@ -565,8 +573,10 @@ export default function NebenkostenAbrechnung({
         const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
         const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const fullShare = Number(aptEntry?.value ?? 0);
+        const specialKey = Number(selectedApt?.["special-key"]);
         const share = (() => {
           if (method === "consumed") return fullShare;
+          if (selectedApt?.special && !isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
           if (propTotal > 0 && verteiler > 0 && anteil > 0) return Math.min(propTotal * anteil / verteiler, propTotal) * ratio;
           return fullShare * ratio;
         })();
@@ -909,6 +919,10 @@ export default function NebenkostenAbrechnung({
     const v = Number(aptEntry.verteiler ?? 0);
     const a = Number(aptEntry.anteil   ?? 0);
     if (method === "consumed") return Number(aptEntry.value);
+    if (selectedApt?.special) {
+      const specialKey = Number(selectedApt["special-key"]);
+      if (!isNaN(specialKey) && a > 0) return a * (specialKey / 100);
+    }
     if (propTotal != null && v > 0 && a > 0) return Math.min(propTotal * a / v, propTotal);
     return Number(aptEntry.value);
   };

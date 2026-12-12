@@ -226,6 +226,12 @@ export default function ApartmentBillingPanel({
         const anteil     = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const share = (() => {
           if (method === "consumed") return value;
+          // A "special" apartment replaces the Verteiler/Anteil proration with a
+          // fixed Besondersverteilungsschlüssel percentage of its own Anteil.
+          if (apartment?.special) {
+            const specialKey = Number(apartment["special-key"]);
+            if (!isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
+          }
           if (propTotal > 0 && verteiler > 0 && anteil > 0) {
             return propTotal * anteil / verteiler * ratio;
           }
@@ -245,7 +251,7 @@ export default function ApartmentBillingPanel({
       const canGenerate = hasIban && missingCostLines.length === 0 && missingMonths.length === 0;
       return { tenant, days, ratio, months, missingMonths, costBreakdown, proratedTotal, prepayment, net, canGenerate };
     });
-  }, [tenantsForApt, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines]);
+  }, [tenantsForApt, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, apartment]);
 
   // Selected tenant (clamped to valid range)
   const selectedInfo = perTenantInfo.length > 0
@@ -292,7 +298,9 @@ export default function ApartmentBillingPanel({
       const propTotal = effectiveCostVal(propertyCosts, key, y) ?? 0;
       const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
       const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
+      const specialKey = Number(apartment?.["special-key"]);
       if (method === "consumed") prorated += value;
+      else if (apartment?.special && !isNaN(specialKey) && anteil > 0) prorated += anteil * (specialKey / 100) * ratio;
       else if (propTotal > 0 && verteiler > 0 && anteil > 0) prorated += propTotal * anteil / verteiler * ratio;
       else prorated += value * ratio;
     }
@@ -416,8 +424,10 @@ export default function ApartmentBillingPanel({
         const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
         const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
         const fullShare = Number(aptEntry?.value ?? 0);
+        const specialKey = Number(apartment?.["special-key"]);
         const share = (() => {
           if (method === "consumed") return fullShare;
+          if (apartment?.special && !isNaN(specialKey) && anteil > 0) return anteil * (specialKey / 100) * ratio;
           if (propTotal > 0 && verteiler > 0 && anteil > 0) return propTotal * anteil / verteiler * ratio;
           return fullShare * ratio;
         })();

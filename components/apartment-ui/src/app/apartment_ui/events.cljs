@@ -64,6 +64,8 @@
        (assoc-in [:apartments :new-wohnflaeche] nil)
        (assoc-in [:apartments :new-strom-zaehler-nr] "")
        (assoc-in [:apartments :new-wasser-zaehler-nrn] [])
+       (assoc-in [:apartments :new-special?] false)
+       (assoc-in [:apartments :new-special-key] nil)
        (assoc-in [:apartments :save-error] nil))))
 
 (re-frame/reg-event-db
@@ -102,6 +104,18 @@
  (fn [db [_ nrn]]
    (assoc-in db [:apartments :new-wasser-zaehler-nrn] (vec nrn))))
 
+(re-frame/reg-event-db
+ ::set-new-special
+ [local-storage-interceptor]
+ (fn [db [_ special?]]
+   (assoc-in db [:apartments :new-special?] special?)))
+
+(re-frame/reg-event-db
+ ::set-new-special-key
+ [local-storage-interceptor]
+ (fn [db [_ special-key]]
+   (assoc-in db [:apartments :new-special-key] special-key)))
+
 (re-frame/reg-event-fx
  ::add-apartment
  (fn [{:keys [db]} _]
@@ -113,14 +127,18 @@
                            (map str/trim)
                            (remove empty?)
                            vec)
-         strom-trim   (str/trim (or strom ""))]
+         strom-trim   (str/trim (or strom ""))
+         special?     (get-in db [:apartments :new-special?])
+         special-key  (get-in db [:apartments :new-special-key])]
      {:db       (assoc-in db [:apartments :saving?] true)
       :dispatch [:app.core-ui.events/command
                  :create-apartment
                  (cond-> {:code code :property-id property-id}
                    (some? wohnflaeche)   (assoc :wohnflaeche wohnflaeche)
                    (seq strom-trim)      (assoc :strom-zaehler-nr strom-trim)
-                   (seq wasser)          (assoc :wasser-zaehler-nrn wasser))
+                   (seq wasser)          (assoc :wasser-zaehler-nrn wasser)
+                   special?              (assoc :special true)
+                   (and special? (some? special-key)) (assoc :special-key special-key))
                  [::apartment-added]
                  [::apartment-save-error]]})))
 

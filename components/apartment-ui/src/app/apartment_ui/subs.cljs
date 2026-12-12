@@ -57,6 +57,16 @@
    (get-in db [:apartments :new-wasser-zaehler-nrn] [])))
 
 (re-frame/reg-sub
+ ::new-apartment-special?
+ (fn [db _]
+   (get-in db [:apartments :new-special?] false)))
+
+(re-frame/reg-sub
+ ::new-apartment-special-key
+ (fn [db _]
+   (get-in db [:apartments :new-special-key] "")))
+
+(re-frame/reg-sub
  ::property-filter
  (fn [db _]
    (get-in db [:apartments :property-filter])))

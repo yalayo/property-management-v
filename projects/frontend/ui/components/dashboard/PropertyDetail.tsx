@@ -85,7 +85,7 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
   tApts: (key: string, opts?: any) => string;
   propertyId: string;
   onViewApartment?: (aptId: any) => void;
-  onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[] }) => void;
+  onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string }) => void;
   aptsSaving?: boolean;
   isReadOnly?: boolean;
 }) {
@@ -95,6 +95,8 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
   const [newWohnflaeche, setNewWohnflaeche] = useState("");
   const [newStrom, setNewStrom] = useState("");
   const [newWasser, setNewWasser] = useState<string[]>([]);
+  const [newSpecial, setNewSpecial] = useState(false);
+  const [newSpecialKey, setNewSpecialKey] = useState("");
 
   const lowerFilter = filterText.toLowerCase();
   const filteredApartments = filterText
@@ -119,6 +121,8 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
     setNewWohnflaeche("");
     setNewStrom("");
     setNewWasser([]);
+    setNewSpecial(false);
+    setNewSpecialKey("");
   };
 
   const handleSubmit = () => {
@@ -128,6 +132,8 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
       wohnflaeche: newWohnflaeche || undefined,
       stromZaehlerNr: newStrom || undefined,
       wasserZaehlerNrn: newWasser.length > 0 ? newWasser : undefined,
+      special: newSpecial || undefined,
+      specialKey: newSpecial && newSpecialKey ? newSpecialKey : undefined,
     });
     resetForm();
     setAddOpen(false);
@@ -162,12 +168,16 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
             wohnflaeche={newWohnflaeche}
             stromZaehlerNr={newStrom}
             wasserZaehlerNrn={newWasser}
+            special={newSpecial}
+            specialKey={newSpecialKey}
             initialPropertyId={propertyId}
             onChangeAddApartmentDialogClose={() => { setAddOpen(false); resetForm(); }}
             onChangeCode={(e) => setNewCode(e.target.value)}
             onChangeWohnflaeche={(e) => setNewWohnflaeche(e.target.value)}
             onChangeStromZaehlerNr={(v) => setNewStrom(v)}
             onChangeWasserZaehlerNrn={(v) => setNewWasser(v)}
+            onChangeSpecial={(checked) => setNewSpecial(checked)}
+            onChangeSpecialKey={(e) => setNewSpecialKey(e.target.value)}
             submitApartment={handleSubmit}
           />
         </DialogContent>

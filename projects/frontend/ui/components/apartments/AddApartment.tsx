@@ -6,6 +6,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../../lib/utils";
 
@@ -24,6 +25,8 @@ type Props = {
   wohnflaeche?: string;
   stromZaehlerNr?: string;
   wasserZaehlerNrn?: string[];
+  special?: boolean;
+  specialKey?: string;
   initialPropertyId?: string;
   onChangeAddApartmentDialogClose?: () => void;
   onChangeCode?: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -31,6 +34,8 @@ type Props = {
   onChangeWohnflaeche?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onChangeStromZaehlerNr?: (value: string) => void;
   onChangeWasserZaehlerNrn?: (value: string[]) => void;
+  onChangeSpecial?: (checked: boolean) => void;
+  onChangeSpecialKey?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   submitApartment?: () => void;
 };
 
@@ -43,6 +48,8 @@ export default function AddApartment({
   wohnflaeche = "",
   stromZaehlerNr = "",
   wasserZaehlerNrn = [],
+  special = false,
+  specialKey = "",
   initialPropertyId,
   onChangeAddApartmentDialogClose,
   onChangeCode,
@@ -50,6 +57,8 @@ export default function AddApartment({
   onChangeWohnflaeche,
   onChangeStromZaehlerNr,
   onChangeWasserZaehlerNrn,
+  onChangeSpecial,
+  onChangeSpecialKey,
   submitApartment,
 }: Props) {
   const { t } = useTranslation("apartments");
@@ -190,6 +199,44 @@ export default function AddApartment({
             autoComplete="off"
           />
           <p className="text-xs text-muted-foreground">{t("fields.wohnflaecheHint", { defaultValue: "Living area in m². Used for Nebenkosten distribution." })}</p>
+        </div>
+
+        {/* Besondere Verteilung (special distribution key) */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="apt-special"
+              checked={special}
+              onCheckedChange={(checked) => onChangeSpecial?.(checked === true)}
+              disabled={isLoading}
+            />
+            <Label htmlFor="apt-special" className="font-normal cursor-pointer">
+              {t("fields.special", { defaultValue: "Besondere Verteilung" })}
+            </Label>
+          </div>
+          {special && (
+            <div className="pl-6 space-y-1">
+              <Label htmlFor="apt-special-key">
+                {t("fields.specialKey", { defaultValue: "Besondersverteilungsschlüssel" })}
+                <span className="text-muted-foreground font-normal text-xs ml-1">(%)</span>
+              </Label>
+              <Input
+                id="apt-special-key"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max="100"
+                step="0.01"
+                value={specialKey}
+                onChange={onChangeSpecialKey}
+                disabled={isLoading}
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("fields.specialKeyHint", { defaultValue: "Ersetzt Wohnfläche/Personenzahl bei der Kostenverteilung (nicht für Verbrauchskosten)." })}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Stromzählernummer (single) */}
