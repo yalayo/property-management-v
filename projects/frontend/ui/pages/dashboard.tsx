@@ -735,6 +735,7 @@ export default function Dashboard(props) {
               <PropertyList
                 properties={props.properties}
                 apartments={props.apartments}
+                tenants={props.tenants}
                 market={props.userMarket}
                 isSaving={props.isSaving}
                 isReadOnly={props.isReadOnly}

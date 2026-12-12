@@ -47,6 +47,7 @@ type PropertyFormValues = {
 type Props = {
   properties?: any[];
   apartments?: any[];
+  tenants?: any[];
   isSaving?: boolean;
   isReadOnly?: boolean;
   saveError?: string | null;
@@ -236,7 +237,7 @@ const emptyDefaults: PropertyFormValues = {
 function parseNum(val?: string) { return val ? parseFloat(val) : undefined; }
 function parseInt10(val?: string) { return val ? parseInt(val, 10) : undefined; }
 
-export default function PropertyList({ properties = [], apartments = [], isSaving = false, isReadOnly = false, saveError, justSaved, onAddProperty, onEditProperty, onDeleteProperty, onViewApartments, onSelectProperty, onGoBack, navContext, market = "DE" }: Props) {
+export default function PropertyList({ properties = [], apartments = [], tenants = [], isSaving = false, isReadOnly = false, saveError, justSaved, onAddProperty, onEditProperty, onDeleteProperty, onViewApartments, onSelectProperty, onGoBack, navContext, market = "DE" }: Props) {
   const { t } = useTranslation("properties");
   const { t: tCommon } = useTranslation("common");
   const { toast } = useToast();
@@ -463,7 +464,17 @@ export default function PropertyList({ properties = [], apartments = [], isSavin
                   {(() => {
                     const propApts = apartments.filter((a: any) => a["property-id"] === property.id);
                     if (propApts.length === 0) return null;
-                    const occupied = propApts.filter((a: any) => a.occupied).length;
+                    // "Belegt" is derived from an active tenancy covering today, not from the
+                    // separately-stored apartment flag, which can go stale.
+                    const today = new Date();
+                    const isOccupiedToday = (aptId: any) => tenants.some((tn: any) => {
+                      const raw = tn["apartment-id"];
+                      const tid = raw != null && typeof raw === "object" ? (raw.id ?? raw["db/id"]) : raw;
+                      if (String(tid) !== String(aptId)) return false;
+                      return (!tn["start-date"] || new Date(tn["start-date"]) <= today)
+                        && (!tn["end-date"]   || new Date(tn["end-date"])   >= today);
+                    });
+                    const occupied = propApts.filter((a: any) => isOccupiedToday(a.id ?? a["db/id"])).length;
                     const pct = Math.round((occupied / propApts.length) * 100);
                     return (
                       <div className="mt-2">

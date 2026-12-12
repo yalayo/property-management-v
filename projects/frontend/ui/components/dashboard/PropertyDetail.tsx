@@ -203,13 +203,19 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
           {filteredApartments.map((apt: any, index: number) => {
             const aptId = apt.id ?? apt["db/id"];
             const code = apt["apartment/code"] ?? apt.code ?? "—";
-            const occupied: boolean = !!(apt["apartment/occupied"] ?? apt.occupied);
             const aptTenants = tenants.filter((tn: any) => {
               const raw = tn["apartment-id"];
               const tid = raw != null && typeof raw === "object" ? (raw.id ?? raw["db/id"]) : raw;
               return String(tid) === String(aptId);
             });
-            const activeTenant = aptTenants.find((tn: any) => !tn["end-date"] || new Date(tn["end-date"]) >= new Date());
+            const today = new Date();
+            // "Belegt" is derived from whether a tenant's start/end dates actually
+            // cover today — not from a separately-stored apartment flag, which can
+            // go stale (e.g. a lease ending without the flag being flipped back).
+            const activeTenant = aptTenants.find((tn: any) =>
+              (!tn["start-date"] || new Date(tn["start-date"]) <= today) &&
+              (!tn["end-date"]   || new Date(tn["end-date"])   >= today));
+            const occupied: boolean = !!activeTenant;
 
             return (
               <Card key={aptId ?? `apt-${index}`} className="overflow-hidden">
@@ -260,8 +266,19 @@ function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tT
 }) {
   const [addOpen, setAddOpen] = useState(false);
 
+  // Derive "occupied" from active tenancy dates (same rule as the Wohnungen tab),
+  // not from the separately-stored apartment flag, which can go stale.
+  const today = new Date();
+  const isApartmentOccupiedToday = (aptId: any) => tenants.some((tn: any) => {
+    const raw = tn["apartment-id"];
+    const tid = raw != null && typeof raw === "object" ? (raw.id ?? raw["db/id"]) : raw;
+    if (String(tid) !== String(aptId)) return false;
+    return (!tn["start-date"] || new Date(tn["start-date"]) <= today)
+      && (!tn["end-date"]   || new Date(tn["end-date"])   >= today);
+  });
+
   const aptOptions = propertyApartments
-    .filter((apt: any) => !(apt.occupied ?? apt["apartment/occupied"]))
+    .filter((apt: any) => !isApartmentOccupiedToday(apt["db/id"] ?? apt.id))
     .map((apt: any) => ({
       id: apt["db/id"] ?? apt.id,
       code: apt["apartment/code"] ?? apt.code ?? "—",

@@ -58,8 +58,13 @@
  ::rent-payment-mutated
  (fn [{:keys [db]} _]
    (let [apartment-id (get-in db [:rent-payments :apartment-id])]
-     {:db       (assoc-in db [:rent-payments :saving?] false)
-      :dispatch [::load-rent-payments apartment-id]})))
+     {:db         (assoc-in db [:rent-payments :saving?] false)
+      ;; Refresh both the apartment-scoped list (Miete tab) and the dashboard-wide
+      ;; list the Pending Tasks widget reads from — otherwise a rent payment added
+      ;; from either place leaves the other's view stale (task never clears, or
+      ;; clears without a real payment behind it).
+      :dispatch-n [[::load-rent-payments apartment-id]
+                   [:app.cost-ui.events/load-all-rent-payments]]})))
 
 (re-frame/reg-event-db
  ::rent-save-error
@@ -70,8 +75,9 @@
  ::create-rent-payments-batch
  (fn [{:keys [db]} [_ payments apartment-id]]
    (if (empty? payments)
-     {:db       (assoc-in db [:rent-payments :saving?] false)
-      :dispatch [::load-rent-payments apartment-id]}
+     {:db         (assoc-in db [:rent-payments :saving?] false)
+      :dispatch-n [[::load-rent-payments apartment-id]
+                   [:app.cost-ui.events/load-all-rent-payments]]}
      {:db       (assoc-in db [:rent-payments :saving?] true)
       :dispatch [:app.core-ui.events/command
                  :create-rent-payment

@@ -112,8 +112,6 @@ export default function ApartmentsList({
   const { t: tCommon } = useTranslation("common");
 
   const safeApartments: Apartment[] = apartments ?? [];
-  const occupied = safeApartments.filter((a) => a.occupied).length;
-  const empty = safeApartments.length - occupied;
   const [page, setPage] = useState(1);
   const [filterText, setFilterText] = useState("");
 
@@ -137,6 +135,12 @@ export default function ApartmentsList({
       currentTenantByApt[aptId] = tn;
     }
   }
+
+  // "Belegt" is derived from an active tenancy covering today, not from the
+  // separately-stored apartment flag, which can go stale (e.g. a lease ending
+  // without the flag being flipped back).
+  const occupied = safeApartments.filter((a) => currentTenantByApt[a.id ?? (a as any)["db/id"]] != null).length;
+  const empty = safeApartments.length - occupied;
 
   useEffect(() => { setPage(1); }, [apartments, filterText]);
 
@@ -198,10 +202,10 @@ export default function ApartmentsList({
           <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {pagedApartments.map((apt) => {
-              const isOccupied  = !!apt.occupied;
               const aptEntityId = apt.id ?? apt["db/id"];
-              const onboarding  = onboardingsByApartment[aptEntityId];
               const curTenant   = currentTenantByApt[aptEntityId] ?? null;
+              const isOccupied  = !!curTenant;
+              const onboarding  = onboardingsByApartment[aptEntityId];
               const kalt        = parseFloat(String(curTenant?.kaltmiete ?? 0).replace(",", ".")) || 0;
               const nk          = parseFloat(String(curTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
               const monthlyRent = kalt + nk;
