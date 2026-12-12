@@ -13,6 +13,7 @@ type Props = {
   properties?: any[];
   apartments?: any[];
   garages?: any[];
+  garagePayments?: any[];
   allCosts?: any[];
   allRentPayments?: any[];
   taxConfigs?: any[];
@@ -54,6 +55,7 @@ export default function Accounting({
   properties = [],
   apartments = [],
   garages = [],
+  garagePayments = [],
   allCosts = [],
   allRentPayments = [],
   taxConfigs = [],
@@ -121,11 +123,11 @@ export default function Accounting({
   }
 
   const data: AccountingData = useMemo(() => ({
-    properties, apartments, garages, allCosts, allRentPayments, taxConfigs,
+    properties, apartments, garages, garagePayments, allCosts, allRentPayments, taxConfigs,
     loans: taxLoans, maintenances: taxMaintenances, nkSettlements: nebenkostenSettlements,
     taxIncomes, taxExpenses, journalEntries,
     onboarding: accountingOnboarding, openingBalances,
-  }), [properties, apartments, garages, allCosts, allRentPayments, taxConfigs,
+  }), [properties, apartments, garages, garagePayments, allCosts, allRentPayments, taxConfigs,
        taxLoans, taxMaintenances, nebenkostenSettlements, taxIncomes, taxExpenses, journalEntries,
        accountingOnboarding, openingBalances]);
 

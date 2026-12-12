@@ -861,6 +861,7 @@ export default function Dashboard(props) {
               properties={props.properties}
               apartments={props.apartments}
               garages={props.garages}
+              garagePayments={props.garagePayments}
               allCosts={props.allCosts}
               allRentPayments={props.allRentPayments}
               taxConfigs={props.taxConfigs}

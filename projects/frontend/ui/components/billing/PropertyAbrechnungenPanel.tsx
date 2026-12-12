@@ -175,6 +175,10 @@ export default function PropertyAbrechnungenPanel({
         if (months.some(m => !paidMonths.has(m))) anyMissingRent = true;
 
         const missingCostLines = activeCostLines.filter(key => {
+          // Skipped for this apartment — doesn't count toward readiness.
+          const isSkipped = aptCosts.some((c: any) =>
+            c.line === key && Number(c.year) === year && String(c["apartment-id"]) === aptId && c.skip);
+          if (isSkipped) return false;
           const hasTenantEntry = aptCosts.some((c: any) =>
             c.line === key && Number(c.year) === year && String(c["apartment-id"]) === aptId && String(c["tenant-id"]) === tenantId);
           const hasBaseEntry = aptCosts.some((c: any) =>

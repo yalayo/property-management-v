@@ -36,6 +36,7 @@ export type AccountingData = {
   properties: any[];
   apartments: any[];
   garages: any[];
+  garagePayments: any[];
   allCosts: any[];
   allRentPayments: any[];
   taxConfigs: any[];
@@ -58,14 +59,6 @@ function num(v: any): number {
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
-}
-
-/** Kleinstes Jahr, in dem Bewegungsdaten existieren (für rechnerische Garagenerlöse). */
-function minDataYear(data: AccountingData, fallback: number): number {
-  let min = Infinity;
-  for (const p of data.allRentPayments) if (Number(p.year) > 1900) min = Math.min(min, Number(p.year));
-  for (const c of data.allCosts)        if (Number(c.year) > 1900) min = Math.min(min, Number(c.year));
-  return min === Infinity ? fallback : min;
 }
 
 /** Alle Buchungen (automatisch + manuell) mit Belegdatum bis einschließlich 31.12. maxYear. */
@@ -161,17 +154,20 @@ export function deriveJournal(data: AccountingData, maxYear: number): JournalLin
     }
   }
 
-  // ── Garagen: rechnerische Jahreserlöse (12 × Monatsmiete) ─────────────────
-  const firstYear = minDataYear(data, maxYear);
-  for (const g of data.garages) {
-    const monthly = num(g["monthly-rent"]);
-    if (monthly <= 0) continue;
-    for (let y = firstYear; y <= maxYear; y++) {
-      push({ id: `gar-${g.id}-${y}`, date: `${y}-12-31`,
-             description: `Garagenmiete ${g.code ?? ""} ${y} (rechnerisch 12 × ${monthly.toFixed(2)})`.trim(),
-             debit: "1800", credit: "4130", amount: monthly * 12,
-             sourceType: "garage", propertyId: g["property-id"] ? String(g["property-id"]) : undefined });
-    }
+  // ── Garagenmieten: Bank an Garagenerlöse (aus tatsächlich erfassten Zahlungen) ──
+  const garageById = new Map(data.garages.map(g => [String(g.id), g]));
+  for (const gp of data.garagePayments) {
+    const amount = num(gp.value);
+    if (amount <= 0) continue;
+    const y = Number(gp.year);
+    const m = Number(gp.month);
+    const date = gp.date || (m >= 1 && m <= 12 ? `${y}-${pad2(m)}-01` : `${y}-12-31`);
+    const garage = garageById.get(String(gp["garage-id"]));
+    const code = garage?.code ? ` ${garage.code}` : "";
+    push({ id: `gar-${gp.id}`, date,
+           description: gp.description || `Garagenmiete${code} ${pad2(m)}/${y}`,
+           debit: "1800", credit: "4130", amount,
+           sourceType: "garage-payment", propertyId: garage?.["property-id"] ? String(garage["property-id"]) : undefined });
   }
 
   // ── Betriebskosten der Immobilie ──────────────────────────────────────────
