@@ -286,7 +286,7 @@
 
 (re-frame/reg-event-fx
  ::assign-tenant
- (fn [{:keys [db]} [_ apt-id {:keys [first-name last-name email phone start-date end-date kaltmiete nebenkosten-warm residents-count]} on-after]]
+ (fn [{:keys [db]} [_ apt-id {:keys [first-name last-name email phone start-date end-date kaltmiete nebenkosten-warm residents-count deposit]} on-after]]
    {:db       (assoc-in db [:apartments :saving?] true)
     :dispatch [:app.core-ui.events/command
                :create-tenant
@@ -299,7 +299,8 @@
                 :end-date         end-date
                 :kaltmiete        kaltmiete
                 :nebenkosten-warm nebenkosten-warm
-                :residents-count  residents-count}
+                :residents-count  residents-count
+                :deposit          deposit}
                [::tenant-assigned apt-id on-after]
                [::assign-tenant-error]]}))
 

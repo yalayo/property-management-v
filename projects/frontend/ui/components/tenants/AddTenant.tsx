@@ -19,6 +19,7 @@ type TenantFormValues = {
   startDate?: string;
   endDate?: string;
   apartmentId?: string;
+  deposit?: string;
 };
 
 type Apartment = { id: number; code: string };
@@ -50,11 +51,12 @@ export default function AddTenant({
     startDate: z.string().optional(),
     endDate: z.string().optional(),
     apartmentId: z.string().optional(),
+    deposit: z.string().optional(),
   });
 
   const form = useForm<TenantFormValues>({
     resolver: zodResolver(tenantSchema),
-    defaultValues: { firstName: "", lastName: "", email: "", phone: "", startDate: "", endDate: "", apartmentId: "" },
+    defaultValues: { firstName: "", lastName: "", email: "", phone: "", startDate: "", endDate: "", apartmentId: "", deposit: "" },
   });
 
   const handleSubmit = (data: TenantFormValues) => {
@@ -143,6 +145,19 @@ export default function AddTenant({
               </FormLabel>
               <FormControl>
                 <Input type="date" {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )} />
+
+          <FormField control={form.control} name="deposit" render={({ field }) => (
+            <FormItem>
+              <FormLabel>
+                {t("fields.deposit")}{" "}
+                <span className="text-muted-foreground font-normal">({tCommon("optional")})</span>
+              </FormLabel>
+              <FormControl>
+                <Input type="number" inputMode="decimal" min="0" step="0.01" {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>

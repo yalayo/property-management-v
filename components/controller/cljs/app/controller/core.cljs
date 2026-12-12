@@ -531,7 +531,7 @@
         (if (:error result)
           result
           (let [{:keys [apartment-id first-name last-name email phone start-date end-date birthday household-members]} (:entity result)
-                {:keys [kaltmiete nebenkosten-warm residents-count]} data
+                {:keys [kaltmiete nebenkosten-warm residents-count deposit]} data
                 miete-year (if (seq start-date)
                              (js/parseInt (.substring start-date 0 4))
                              (.getFullYear (js/Date.)))]
@@ -557,7 +557,8 @@
                                                apartment-id             (assoc :tenant/apartment-id apartment-id)
                                                (some? kaltmiete)        (assoc :tenant/kaltmiete kaltmiete)
                                                (some? nebenkosten-warm) (assoc :tenant/nebenkosten-warm nebenkosten-warm)
-                                               (some? residents-count)  (assoc :tenant/residents-count residents-count))] nil)]
+                                               (some? residents-count)  (assoc :tenant/residents-count residents-count)
+                                               (some? deposit)          (assoc :tenant/deposit deposit))] nil)]
                                           (let [tenant-id (first entity-ids)]
                                             (if (or (some? kaltmiete) (some? nebenkosten-warm))
                                               (js-await [_ ((:transact! storage)
@@ -591,7 +592,7 @@
                     (let [result ((:process core) {:command :update-tenant :data data})]
                       (if (:error result)
                         result
-                        (let [{:keys [first-name last-name email phone start-date end-date birthday household-members residents-count kaltmiete nebenkosten-warm]} (:updates result)
+                        (let [{:keys [first-name last-name email phone start-date end-date birthday household-members residents-count kaltmiete nebenkosten-warm deposit]} (:updates result)
                               facts (cond-> {:db/id eid}
                                       (some? first-name)        (assoc :tenant/first-name first-name)
                                       (some? last-name)         (assoc :tenant/last-name last-name)
@@ -603,7 +604,8 @@
                                       (some? household-members) (assoc :tenant/household-members household-members)
                                       (some? residents-count)   (assoc :tenant/residents-count residents-count)
                                       (some? kaltmiete)         (assoc :tenant/kaltmiete kaltmiete)
-                                      (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm))]
+                                      (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm)
+                                      (some? deposit)           (assoc :tenant/deposit deposit))]
                           (js-await [{:keys [tx-id]}
                                      ((:transact! storage)
                                       [facts] nil)]

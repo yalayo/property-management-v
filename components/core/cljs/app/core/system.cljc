@@ -128,7 +128,8 @@
                :household-members (get data :household-members)
                :residents-count   (get data :residents-count)
                :kaltmiete         (get data :kaltmiete)
-               :nebenkosten-warm  (get data :nebenkosten-warm)}}
+               :nebenkosten-warm  (get data :nebenkosten-warm)
+               :deposit           (get data :deposit)}}
 
     :start-onboarding
     (let [{:keys [apartment-id email]} data]

@@ -59,6 +59,7 @@ type Tenant = {
   kaltmiete?: number | string;
   "nebenkosten-warm"?: number | string;
   "residents-count"?: number | string | null;
+  deposit?: number | string | null;
 };
 
 type TenantUpdateData = {
@@ -69,6 +70,7 @@ type TenantUpdateData = {
   startDate?: string;
   endDate?: string;
   residentsCount?: number;
+  deposit?: number;
 };
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string; "distribution-method"?: string };
@@ -143,7 +145,7 @@ type Props = {
   onAssignExistingTenant?: (apartmentId: number, tenantId: string) => void;
   onAfterAssign?: () => void;
   onUpdateTenant?: (tenantId: string, data: TenantUpdateData) => void;
-  onCreateTenant?: (apartmentId: number, data: { firstName: string; lastName?: string; email?: string; phone?: string; startDate: string; endDate?: string; kaltmiete?: number; nebenkostenWarm?: number; residentsCount?: number }) => void;
+  onCreateTenant?: (apartmentId: number, data: { firstName: string; lastName?: string; email?: string; phone?: string; startDate: string; endDate?: string; kaltmiete?: number; nebenkostenWarm?: number; residentsCount?: number; deposit?: number }) => void;
   createTenantError?: string;
   initialTab?: "tenants" | "rent" | "costs" | "nebenkosten" | "settings";
   currentYear?: number;
@@ -427,7 +429,7 @@ export default function ApartmentView({
   const [addForm, setAddForm] = useState({
     firstName: "", lastName: "", email: "", phone: "",
     startDate: `${new Date().getFullYear()}-01-01`, endDate: "",
-    kaltmiete: "", nebenkostenWarm: "", residentsCount: "",
+    kaltmiete: "", nebenkostenWarm: "", residentsCount: "", deposit: "",
   });
 
   // ── Rent/Costs-tabs shared tenant selection ─────────────────────────────
@@ -980,6 +982,7 @@ export default function ApartmentView({
     const kaltVal     = parseFloat(addForm.kaltmiete.replace(",", "."));
     const nkVal       = parseFloat(addForm.nebenkostenWarm.replace(",", "."));
     const residentsVal = parseInt(addForm.residentsCount, 10);
+    const depositVal  = parseFloat(addForm.deposit.replace(",", "."));
     onCreateTenant?.(apartment.id, {
       firstName:       addForm.firstName.trim(),
       lastName:        addForm.lastName || undefined,
@@ -990,8 +993,9 @@ export default function ApartmentView({
       kaltmiete:       isNaN(kaltVal) ? undefined : kaltVal,
       nebenkostenWarm: isNaN(nkVal)   ? undefined : nkVal,
       residentsCount:  isNaN(residentsVal) || residentsVal <= 0 ? undefined : residentsVal,
+      deposit:         isNaN(depositVal) ? undefined : depositVal,
     });
-    setAddForm({ firstName: "", lastName: "", email: "", phone: "", startDate: `${year}-01-01`, endDate: "", kaltmiete: "", nebenkostenWarm: "", residentsCount: "" });
+    setAddForm({ firstName: "", lastName: "", email: "", phone: "", startDate: `${year}-01-01`, endDate: "", kaltmiete: "", nebenkostenWarm: "", residentsCount: "", deposit: "" });
     toast({ title: tCommon("saved"), duration: 2000 });
   };
 
@@ -1046,6 +1050,7 @@ export default function ApartmentView({
   const startEdit = (tenant: Tenant) => {
     setEditingTenantId(tenant.id);
     const rc = tenant["residents-count"];
+    const dep = tenant.deposit;
     setEditForm({
       firstName:      tenant["first-name"] ?? tenant.name ?? "",
       lastName:       tenant["last-name"] ?? "",
@@ -1054,6 +1059,7 @@ export default function ApartmentView({
       startDate:      tenant["start-date"] ?? "",
       endDate:        tenant["end-date"] ?? "",
       residentsCount: rc != null && !isNaN(Number(rc)) ? Number(rc) : undefined,
+      deposit:        dep != null && !isNaN(Number(dep)) ? Number(dep) : undefined,
     });
   };
 
@@ -1071,6 +1077,9 @@ export default function ApartmentView({
     const origRc = orig?.["residents-count"];
     const origRcNum = origRc != null && !isNaN(Number(origRc)) ? Number(origRc) : undefined;
     if ((editForm.residentsCount ?? undefined) !== origRcNum)                      changed.residentsCount = editForm.residentsCount;
+    const origDep = orig?.deposit;
+    const origDepNum = origDep != null && !isNaN(Number(origDep)) ? Number(origDep) : undefined;
+    if ((editForm.deposit ?? undefined) !== origDepNum)                            changed.deposit = editForm.deposit;
     if (Object.keys(changed).length > 0) {
       // Date corrections re-target the affected years' cost allocations
       if (changed.startDate !== undefined) markCostSyncYearsForDateChange(orig?.["start-date"], editForm.startDate);
@@ -1577,6 +1586,17 @@ export default function ApartmentView({
                         </div>
                       );
                     })()}
+                    {(() => {
+                      const dep = mgmtTenant.deposit;
+                      const depNum = dep != null && !isNaN(Number(dep)) ? Number(dep) : null;
+                      if (depNum == null) return null;
+                      return (
+                        <div className="space-y-0.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">Kaution</p>
+                          <p className="text-sm font-semibold tabular-nums">€ {formatEur(depNum)}</p>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
@@ -1715,6 +1735,20 @@ export default function ApartmentView({
                           <div className="space-y-1">
                             <Label className="text-xs">{tT("fields.endDate")}</Label>
                             <Input type="date" value={editForm.endDate ?? ""} onChange={e => setEditForm(f => ({ ...f, endDate: e.target.value }))} disabled={tenantsSaving} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">
+                              Kaution (€)
+                              <span className="ml-1 text-muted-foreground font-normal">({tCommon("optional")})</span>
+                            </Label>
+                            <Input type="number" inputMode="decimal" min="0" step="0.01"
+                              value={editForm.deposit ?? ""}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value.replace(",", "."));
+                                setEditForm(f => ({ ...f, deposit: isNaN(v) ? undefined : v }));
+                              }}
+                              disabled={tenantsSaving}
+                            />
                           </div>
                           <div className="space-y-1 sm:col-span-2">
                             <Label className="text-xs">Personen im Haushalt gesamt</Label>
@@ -1968,6 +2002,13 @@ export default function ApartmentView({
                       <span className="ml-1 text-muted-foreground font-normal">({tCommon("optional")})</span>
                     </Label>
                     <Input type="number" inputMode="decimal" min="0" step="0.01" value={addForm.nebenkostenWarm} onChange={e => setAddForm(f => ({ ...f, nebenkostenWarm: e.target.value }))} disabled={isSaving} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">
+                      Kaution (€)
+                      <span className="ml-1 text-muted-foreground font-normal">({tCommon("optional")})</span>
+                    </Label>
+                    <Input type="number" inputMode="decimal" min="0" step="0.01" value={addForm.deposit} onChange={e => setAddForm(f => ({ ...f, deposit: e.target.value }))} disabled={isSaving} />
                   </div>
                   <div className="space-y-1 sm:col-span-2">
                     <Label className="text-xs">

@@ -46,7 +46,7 @@
 
 (re-frame/reg-event-fx
  ::add-tenant
- (fn [{:keys [db]} [_ {:keys [first-name last-name email phone start-date end-date apartment-id]}]]
+ (fn [{:keys [db]} [_ {:keys [first-name last-name email phone start-date end-date apartment-id deposit]}]]
    {:db       (assoc-in db [:tenants :saving?] true)
     :dispatch [:app.core-ui.events/command
                :create-tenant
@@ -56,7 +56,8 @@
                         :phone      phone
                         :start-date start-date
                         :end-date   end-date}
-                 apartment-id (assoc :apartment-id apartment-id))
+                 apartment-id (assoc :apartment-id apartment-id)
+                 deposit      (assoc :deposit deposit))
                [::tenant-added]
                [::tenant-save-error]]}))
 

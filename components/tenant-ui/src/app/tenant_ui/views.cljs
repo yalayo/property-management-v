@@ -61,7 +61,8 @@
                                              :household-members (:householdMembers d)
                                              :residents-count   (:residentsCount d)
                                              :kaltmiete         (:kaltmiete d)
-                                             :nebenkosten-warm  (:nebenkostenWarm d)}])))}]
+                                             :nebenkosten-warm  (:nebenkostenWarm d)
+                                             :deposit           (:deposit d)}])))}]
         [tenants-list
          {:tenants               (clj->js tenants)
           :isReadOnly            is-read-only?
@@ -86,4 +87,5 @@
                                                    :phone        (:phone d)
                                                    :start-date   (:startDate d)
                                                    :end-date     (:endDate d)
-                                                   :apartment-id (:apartmentId d)}])))}]))]))))
+                                                   :apartment-id (:apartmentId d)
+                                                   :deposit      (:deposit d)}])))}]))]))))

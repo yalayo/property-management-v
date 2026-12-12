@@ -306,7 +306,8 @@
                                                                           :birthday          (:birthday d)
                                                                           :household-members (:householdMembers d)
                         :kaltmiete         (:kaltmiete d)
-                        :nebenkosten-warm  (:nebenkostenWarm d)}])))
+                        :nebenkosten-warm  (:nebenkostenWarm d)
+                        :deposit           (:deposit d)}])))
                                                :tenants-saving?    tenants-saving?
                                                :apt-costs          (clj->js apt-costs)
                                                :apt-costs-loading?    apt-costs-loading?
@@ -821,7 +822,8 @@
                                                           :start-date   (:startDate d)
                                                           :end-date     (:endDate d)
                                                           :apartment-id (when-not (empty? (:apartmentId d))
-                                                                          (:apartmentId d))}]))))
+                                                                          (:apartmentId d))
+                                                          :deposit      (:deposit d)}]))))
            :onAddGarage         (when can-create?
                                   (fn [property-id js-data]
                                     (let [d (js->clj js-data :keywordize-keys true)]

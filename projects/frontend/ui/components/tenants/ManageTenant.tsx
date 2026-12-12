@@ -38,6 +38,7 @@ type Tenant = {
   "residents-count"?: number | string;
   kaltmiete?: number | string;
   "nebenkosten-warm"?: number | string;
+  deposit?: number | string;
 };
 
 type Props = {
@@ -81,6 +82,7 @@ export default function ManageTenant({
   const [birthday, setBirthday] = useState(tenant?.birthday ?? "");
   const [kaltmiete, setKaltmiete] = useState(tenant?.kaltmiete != null ? String(tenant.kaltmiete) : "");
   const [nebenkostenWarm, setNebenkostenWarm] = useState(tenant?.["nebenkosten-warm"] != null ? String(tenant["nebenkosten-warm"]) : "");
+  const [deposit, setDeposit] = useState(tenant?.deposit != null ? String(tenant.deposit) : "");
   const [residentsCount, setResidentsCount] = useState(tenant?.["residents-count"] != null ? String(tenant["residents-count"]) : "");
   const [members, setMembers] = useState<HouseholdMember[]>(parseMembers(tenant?.["household-members"]));
   const [newMemberName, setNewMemberName] = useState("");
@@ -123,6 +125,7 @@ export default function ManageTenant({
     const origBirthday     = tenant.birthday ?? "";
     const origKaltmiete      = tenant.kaltmiete != null ? String(tenant.kaltmiete) : "";
     const origNk             = tenant["nebenkosten-warm"] != null ? String(tenant["nebenkosten-warm"]) : "";
+    const origDeposit        = tenant.deposit != null ? String(tenant.deposit) : "";
     const origResidentsCount = tenant["residents-count"] != null ? String(tenant["residents-count"]) : "";
     const origMembers        = JSON.stringify(parseMembers(tenant["household-members"]));
     const curMembers         = JSON.stringify(members);
@@ -137,6 +140,7 @@ export default function ManageTenant({
     if (birthday         !== origBirthday)       changed.birthday        = birthday;
     if (kaltmiete        !== origKaltmiete)      changed.kaltmiete       = kaltmiete;
     if (nebenkostenWarm  !== origNk)             changed.nebenkostenWarm = nebenkostenWarm;
+    if (deposit          !== origDeposit)        changed.deposit         = deposit;
     if (residentsCount   !== origResidentsCount) changed.residentsCount  = residentsCount;
     if (curMembers       !== origMembers)        changed.householdMembers = curMembers;
 
@@ -250,6 +254,22 @@ export default function ManageTenant({
               </div>
             );
           })()}
+
+          {/* Security deposit */}
+          <div className="rounded-xl border p-4 space-y-3">
+            <p className="text-sm font-medium">{t("deposit.title")}</p>
+            <div className="space-y-2 max-w-[50%]">
+              <Label htmlFor="deposit">{t("deposit.amount")}</Label>
+              <Input
+                id="deposit"
+                type="text"
+                inputMode="decimal"
+                value={deposit}
+                onChange={e => setDeposit(e.target.value)}
+                className="text-right"
+              />
+            </div>
+          </div>
 
           {/* Household members */}
           <div className="rounded-xl border p-4 space-y-3">

@@ -145,7 +145,8 @@
                                                             :end-date         (:endDate d)
                                                             :kaltmiete        (:kaltmiete d)
                                                             :nebenkosten-warm (:nebenkostenWarm d)
-                                                            :residents-count  (:residentsCount d)}
+                                                            :residents-count  (:residentsCount d)
+                                                            :deposit          (:deposit d)}
                                                            on-after-assign])))}]
 
         selected-garage

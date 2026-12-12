@@ -466,6 +466,7 @@ const resources = {
         endDate: "End Date",
         apartment: "Apartment",
         noApartment: "No apartment assigned",
+        deposit: "Security Deposit (€)",
       },
       placeholders: {
         firstName: "E.g., Maria",
@@ -488,6 +489,10 @@ const resources = {
         kaltmiete: "Kaltmiete",
         nebenkostenWarm: "Nebenkosten warm",
         total: "Total",
+      },
+      deposit: {
+        title: "Security Deposit",
+        amount: "Deposit Amount (€)",
       },
       household: {
         title: "Household Members",
@@ -1954,6 +1959,7 @@ const resources = {
         endDate: "Enddatum",
         apartment: "Wohnung",
         noApartment: "Keine Wohnung zugewiesen",
+        deposit: "Kaution (€)",
       },
       placeholders: {
         firstName: "z.B. Maria",
@@ -1976,6 +1982,10 @@ const resources = {
         kaltmiete: "Kaltmiete",
         nebenkostenWarm: "Nebenkosten warm",
         total: "Gesamt",
+      },
+      deposit: {
+        title: "Kaution",
+        amount: "Kaution (€)",
       },
       household: {
         title: "Mitbewohner",

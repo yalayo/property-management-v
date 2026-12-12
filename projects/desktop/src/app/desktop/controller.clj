@@ -201,7 +201,7 @@
     (if (:error result)
       result
       (let [{:keys [apartment-id first-name last-name email phone start-date end-date birthday household-members]} (:entity result)
-            {:keys [kaltmiete nebenkosten-warm residents-count]} data
+            {:keys [kaltmiete nebenkosten-warm residents-count deposit]} data
             miete-year (if (seq start-date)
                          (Integer/parseInt (subs start-date 0 4))
                          (.getYear (java.time.LocalDate/now)))
@@ -238,7 +238,8 @@
                     apartment-id             (assoc :tenant/apartment-id apartment-id)
                     (some? kaltmiete)         (assoc :tenant/kaltmiete kaltmiete)
                     (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm)
-                    (some? residents-count)   (assoc :tenant/residents-count residents-count))])
+                    (some? residents-count)   (assoc :tenant/residents-count residents-count)
+                    (some? deposit)           (assoc :tenant/deposit deposit))])
                 tenant-id (first entity-ids)]
             (when (or (some? kaltmiete) (some? nebenkosten-warm))
               (storage/transact!
@@ -260,7 +261,7 @@
         (if (:error result)
           result
           (let [{:keys [first-name last-name email phone start-date end-date birthday
-                        household-members residents-count kaltmiete nebenkosten-warm]} (:updates result)
+                        household-members residents-count kaltmiete nebenkosten-warm deposit]} (:updates result)
                 {:keys [tx-id]}
                 (storage/transact!
                  conn
@@ -275,7 +276,8 @@
                     (some? household-members) (assoc :tenant/household-members household-members)
                     (some? residents-count)   (assoc :tenant/residents-count residents-count)
                     (some? kaltmiete)         (assoc :tenant/kaltmiete kaltmiete)
-                    (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm))])]
+                    (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm)
+                    (some? deposit)           (assoc :tenant/deposit deposit))])]
             {:tx-id tx-id}))))))
 
 (defn delete-tenant! [conn org-id data]
