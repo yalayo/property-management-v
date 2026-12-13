@@ -114,7 +114,9 @@
                   :start-date         (or (get data :start-date) "")
                   :end-date           (or (get data :end-date) "")
                   :birthday           (get data :birthday)
-                  :household-members  (get data :household-members)}}))
+                  :household-members  (get data :household-members)
+                  :street             (get data :street)
+                  :postal-city        (get data :postal-city)}}))
 
     :update-tenant
     {:action  :update-tenant
@@ -129,7 +131,9 @@
                :residents-count   (get data :residents-count)
                :kaltmiete         (get data :kaltmiete)
                :nebenkosten-warm  (get data :nebenkosten-warm)
-               :deposit           (get data :deposit)}}
+               :deposit           (get data :deposit)
+               :street            (get data :street)
+               :postal-city       (get data :postal-city)}}
 
     :start-onboarding
     (let [{:keys [apartment-id email]} data]

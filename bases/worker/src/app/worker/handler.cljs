@@ -42,6 +42,8 @@
    :tenant-miete          :get-all-tenant-mieten
    :garage                :get-all-garages
    :garage-payment        :get-all-garage-payments
+   :contract-template            :get-all-contract-templates
+   :contract-template-paragraph  :get-all-contract-template-paragraphs
    :bank-account          :get-bank-accounts
    :org-mailbox           :get-org-mailbox
    :persons-change        :get-all-residents-count-changes

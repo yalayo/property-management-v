@@ -112,6 +112,13 @@
    :create-residents-count-change  "section-tenants"
    :delete-residents-count-change  "section-tenants"
    :start-onboarding               "section-tenants"
+   :create-contract-template             "section-tenants"
+   :update-contract-template             "section-tenants"
+   :delete-contract-template             "section-tenants"
+   :create-contract-template-paragraph   "section-tenants"
+   :update-contract-template-paragraph   "section-tenants"
+   :delete-contract-template-paragraph   "section-tenants"
+   :assign-contract-template-to-tenant   "section-tenants"
    ;; section-abrechnung
    :create-nebenkosten-settlement  "section-abrechnung"
    :delete-nebenkosten-settlement  "section-abrechnung"

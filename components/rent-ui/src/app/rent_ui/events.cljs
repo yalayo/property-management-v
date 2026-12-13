@@ -216,3 +216,142 @@
  ::tenant-miete-save-error
  (fn [db _]
    (assoc-in db [:tenant-mieten :saving?] false)))
+
+;; ── Contract templates ───────────────────────────────────────────────────────
+
+(re-frame/reg-event-fx
+ ::load-all-contract-templates
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:contract-templates :loading?] true)
+    :dispatch [:app.core-ui.events/query
+               {:entity :contract-template}
+               [::contract-templates-loaded]
+               [::contract-templates-error]]}))
+
+(re-frame/reg-event-db
+ ::contract-templates-loaded
+ (fn [db [_ {:keys [contract-templates]}]]
+   (-> db
+       (assoc-in [:contract-templates :list] contract-templates)
+       (assoc-in [:contract-templates :loading?] false))))
+
+(re-frame/reg-event-db
+ ::contract-templates-error
+ (fn [db _]
+   (assoc-in db [:contract-templates :loading?] false)))
+
+(re-frame/reg-event-fx
+ ::create-contract-template
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:contract-templates :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :create-contract-template
+               data
+               [::contract-template-mutated]
+               [::contract-template-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::update-contract-template
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:contract-templates :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :update-contract-template
+               data
+               [::contract-template-mutated]
+               [::contract-template-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::delete-contract-template
+ (fn [{:keys [db]} [_ id]]
+   {:db       (assoc-in db [:contract-templates :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :delete-contract-template
+               {:id id}
+               [::contract-template-mutated]
+               [::contract-template-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::contract-template-mutated
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:contract-templates :saving?] false)
+    :dispatch [::load-all-contract-templates]}))
+
+(re-frame/reg-event-db
+ ::contract-template-save-error
+ (fn [db _]
+   (assoc-in db [:contract-templates :saving?] false)))
+
+;; ── Contract template paragraphs ─────────────────────────────────────────────
+
+(re-frame/reg-event-fx
+ ::load-all-contract-template-paragraphs
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:contract-template-paragraphs :loading?] true)
+    :dispatch [:app.core-ui.events/query
+               {:entity :contract-template-paragraph}
+               [::contract-template-paragraphs-loaded]
+               [::contract-template-paragraphs-error]]}))
+
+(re-frame/reg-event-db
+ ::contract-template-paragraphs-loaded
+ (fn [db [_ {:keys [contract-template-paragraphs]}]]
+   (-> db
+       (assoc-in [:contract-template-paragraphs :list] contract-template-paragraphs)
+       (assoc-in [:contract-template-paragraphs :loading?] false))))
+
+(re-frame/reg-event-db
+ ::contract-template-paragraphs-error
+ (fn [db _]
+   (assoc-in db [:contract-template-paragraphs :loading?] false)))
+
+(re-frame/reg-event-fx
+ ::create-contract-template-paragraph
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:contract-template-paragraphs :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :create-contract-template-paragraph
+               data
+               [::contract-template-paragraph-mutated]
+               [::contract-template-paragraph-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::update-contract-template-paragraph
+ (fn [{:keys [db]} [_ data]]
+   {:db       (assoc-in db [:contract-template-paragraphs :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :update-contract-template-paragraph
+               data
+               [::contract-template-paragraph-mutated]
+               [::contract-template-paragraph-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::delete-contract-template-paragraph
+ (fn [{:keys [db]} [_ id]]
+   {:db       (assoc-in db [:contract-template-paragraphs :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :delete-contract-template-paragraph
+               {:id id}
+               [::contract-template-paragraph-mutated]
+               [::contract-template-paragraph-save-error]]}))
+
+(re-frame/reg-event-fx
+ ::contract-template-paragraph-mutated
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:contract-template-paragraphs :saving?] false)
+    :dispatch [::load-all-contract-template-paragraphs]}))
+
+(re-frame/reg-event-db
+ ::contract-template-paragraph-save-error
+ (fn [db _]
+   (assoc-in db [:contract-template-paragraphs :saving?] false)))
+
+;; ── Tenant ↔ template assignment ─────────────────────────────────────────────
+
+(re-frame/reg-event-fx
+ ::assign-contract-template
+ (fn [_ [_ tenant-id template-id]]
+   {:dispatch [:app.core-ui.events/command
+               :assign-contract-template-to-tenant
+               {:tenant-id tenant-id :template-id template-id}
+               [:app.tenant-ui.events/load-tenants]
+               [::contract-template-save-error]]}))

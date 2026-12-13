@@ -112,6 +112,10 @@
         all-apt-costs        @(re-frame/subscribe [::cost-subs/all-apt-costs])
         all-rent-payments    @(re-frame/subscribe [::cost-subs/all-rent-payments])
         garage-payments      @(re-frame/subscribe [::rent-subs/garage-payments])
+        contract-templates   @(re-frame/subscribe [::rent-subs/contract-templates])
+        contract-templates-saving? @(re-frame/subscribe [::rent-subs/contract-templates-saving?])
+        contract-template-paragraphs @(re-frame/subscribe [::rent-subs/contract-template-paragraphs])
+        contract-template-paragraphs-saving? @(re-frame/subscribe [::rent-subs/contract-template-paragraphs-saving?])
         has-active-plan?     @(re-frame/subscribe [::subs/has-active-plan?])
         is-super-admin?      @(re-frame/subscribe [::subs/is-super-admin?])
         is-impersonating?    @(re-frame/subscribe [::subs/is-impersonating?])
@@ -250,6 +254,8 @@
                                  (re-frame/dispatch [::cost-events/load-all-rent-payments])
                                  (re-frame/dispatch [::rent-events/load-all-garage-payments])
                                  (re-frame/dispatch [::rent-events/load-all-tenant-mieten])
+                                 (re-frame/dispatch [::rent-events/load-all-contract-templates])
+                                 (re-frame/dispatch [::rent-events/load-all-contract-template-paragraphs])
                                  (re-frame/dispatch [::apartment-events/load-garages])
                                  (re-frame/dispatch [::tax-events/load-tax-data])
                                  (re-frame/dispatch [::cost-events/load-bank-accounts])
@@ -307,7 +313,9 @@
                                                                           :household-members (:householdMembers d)
                         :kaltmiete         (:kaltmiete d)
                         :nebenkosten-warm  (:nebenkostenWarm d)
-                        :deposit           (:deposit d)}])))
+                        :deposit           (:deposit d)
+                        :street            (:street d)
+                        :postal-city       (:postalCity d)}])))
                                                :tenants-saving?    tenants-saving?
                                                :apt-costs          (clj->js apt-costs)
                                                :apt-costs-loading?    apt-costs-loading?
@@ -456,7 +464,13 @@
                                                :on-unmark-nk-outstanding    (when can-create?
                                                                               (fn [id]
                                                                                 (re-frame/dispatch
-                                                                                 [::cost-events/delete-nk-outstanding id])))}])
+                                                                                 [::cost-events/delete-nk-outstanding id])))
+                                               :contract-templates            contract-templates
+                                               :contract-template-paragraphs  contract-template-paragraphs
+                                               :on-assign-contract-template   (when can-create?
+                                                                                (fn [tenant-id template-id]
+                                                                                  (re-frame/dispatch
+                                                                                   [::rent-events/assign-contract-template tenant-id template-id])))}])
            :rentSaving         rent-saving?
            :bankAccounts       (clj->js bank-accounts)
            :onSaveBankAccount  (when can-create?
@@ -929,6 +943,49 @@
            :allAptCosts        (clj->js all-apt-costs)
            :allRentPayments    (clj->js all-rent-payments)
            :garagePayments     (clj->js garage-payments)
+           :contractTemplates           (clj->js contract-templates)
+           :contractTemplatesSaving     contract-templates-saving?
+           :contractTemplateParagraphs  (clj->js contract-template-paragraphs)
+           :contractTemplateParagraphsSaving contract-template-paragraphs-saving?
+           :onAddContractTemplate       (when can-create?
+                                          (fn [data]
+                                            (let [d (js->clj data :keywordize-keys true)]
+                                              (re-frame/dispatch
+                                               [::rent-events/create-contract-template
+                                                {:name (:name d)}]))))
+           :onUpdateContractTemplate    (when can-create?
+                                          (fn [data]
+                                            (let [d (js->clj data :keywordize-keys true)]
+                                              (re-frame/dispatch
+                                               [::rent-events/update-contract-template
+                                                {:id (:id d) :name (:name d)}]))))
+           :onDeleteContractTemplate    (when can-create?
+                                          (fn [id]
+                                            (re-frame/dispatch [::rent-events/delete-contract-template id])))
+           :onAddContractTemplateParagraph
+             (when can-create?
+               (fn [data]
+                 (let [d (js->clj data :keywordize-keys true)]
+                   (re-frame/dispatch
+                    [::rent-events/create-contract-template-paragraph
+                     {:template-id (:templateId d)
+                      :order       (:order d)
+                      :heading     (:heading d)
+                      :body        (:body d)}]))))
+           :onUpdateContractTemplateParagraph
+             (when can-create?
+               (fn [data]
+                 (let [d (js->clj data :keywordize-keys true)]
+                   (re-frame/dispatch
+                    [::rent-events/update-contract-template-paragraph
+                     (cond-> {:id (:id d)}
+                       (some? (:order d))   (assoc :order (:order d))
+                       (some? (:heading d)) (assoc :heading (:heading d))
+                       (some? (:body d))    (assoc :body (:body d)))]))))
+           :onDeleteContractTemplateParagraph
+             (when can-create?
+               (fn [id]
+                 (re-frame/dispatch [::rent-events/delete-contract-template-paragraph id])))
            :taxConfigs         (clj->js tax-configs)
            :taxLoans           (clj->js tax-loans)
            :userRole            user-role

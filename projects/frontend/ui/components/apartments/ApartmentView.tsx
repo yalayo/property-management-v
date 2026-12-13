@@ -3,7 +3,7 @@ import {
   ArrowLeft, CalendarClock, ChevronLeft, ChevronRight, Trash2, Loader2,
   DoorOpen, DoorClosed, UserPlus, Clock, CheckCircle2,
   Search, Pencil, Check, X, AlertCircle, Copy, Plus, UserCheck, Euro, Landmark, Ban,
-  EyeOff, Eye,
+  EyeOff, Eye, FileSignature,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../../hooks/use-toast";
@@ -22,6 +22,9 @@ import ApartmentBillingPanel from "../billing/ApartmentBillingPanel";
 import { markCostSyncYear, markCostSyncYearsForDateChange } from "../../lib/aptCostSync";
 import { writeNavState } from "../../lib/navPersistence";
 import { formatDate } from "../../lib/date";
+import { downloadPdf } from "../billing/pdfGenerator";
+import { generateContractPdf } from "../contracts/contractPdfGenerator";
+import { buildContractTokens, substitutePlaceholders } from "../../lib/contractTokens";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
@@ -62,6 +65,9 @@ type Tenant = {
   "nebenkosten-warm"?: number | string;
   "residents-count"?: number | string | null;
   deposit?: number | string | null;
+  street?: string | null;
+  "postal-city"?: string | null;
+  "contract-template-id"?: string | number | null;
 };
 
 type TenantUpdateData = {
@@ -73,6 +79,8 @@ type TenantUpdateData = {
   endDate?: string;
   residentsCount?: number;
   deposit?: number;
+  street?: string;
+  postalCity?: string;
 };
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string; "distribution-method"?: string };
@@ -163,6 +171,10 @@ type Props = {
   nkOutstandings?: any[];
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  garages?: any[];
+  contractTemplates?: any[];
+  contractTemplateParagraphs?: any[];
+  onAssignContractTemplate?: (tenantId: string, templateId: string | null) => void;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -353,6 +365,10 @@ export default function ApartmentView({
   nkOutstandings = [],
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  garages = [],
+  contractTemplates = [],
+  contractTemplateParagraphs = [],
+  onAssignContractTemplate,
 }: Props) {
   const { t }         = useTranslation("apartments");
   const { t: tCosts } = useTranslation("costs");
@@ -1047,6 +1063,8 @@ export default function ApartmentView({
       endDate:        tenant["end-date"] ?? "",
       residentsCount: rc != null && !isNaN(Number(rc)) ? Number(rc) : undefined,
       deposit:        dep != null && !isNaN(Number(dep)) ? Number(dep) : undefined,
+      street:         tenant.street ?? "",
+      postalCity:     tenant["postal-city"] ?? "",
     });
   };
 
@@ -1067,6 +1085,8 @@ export default function ApartmentView({
     const origDep = orig?.deposit;
     const origDepNum = origDep != null && !isNaN(Number(origDep)) ? Number(origDep) : undefined;
     if ((editForm.deposit ?? undefined) !== origDepNum)                            changed.deposit = editForm.deposit;
+    if ((editForm.street     ?? "") !== (orig?.street        ?? ""))               changed.street     = editForm.street;
+    if ((editForm.postalCity ?? "") !== (orig?.["postal-city"] ?? ""))             changed.postalCity = editForm.postalCity;
     if (Object.keys(changed).length > 0) {
       // Date corrections re-target the affected years' cost allocations
       if (changed.startDate !== undefined) markCostSyncYearsForDateChange(orig?.["start-date"], editForm.startDate);
@@ -1076,6 +1096,27 @@ export default function ApartmentView({
     }
     setEditingTenantId(null);
     setEditForm({});
+  };
+
+  const generateContract = async (tenant: Tenant) => {
+    const templateId = tenant["contract-template-id"];
+    if (templateId == null) return;
+    const template = contractTemplates.find((t: any) => String(t.id) === String(templateId));
+    if (!template) return;
+    const paragraphs = contractTemplateParagraphs
+      .filter((p: any) => String(p["template-id"]) === String(templateId))
+      .sort((a: any, b: any) => Number(a.order) - Number(b.order));
+    const garage = garages.find((g: any) => String(g["tenant-id"]) === String(tenant.id));
+    const tokens = buildContractTokens({ tenant, apartment, property, garage });
+    const bytes = await generateContractPdf({
+      title: "Mietvertrag",
+      footerLabel: `Mietvertrag ${apartment?.code ?? ""}`.trim(),
+      paragraphs: paragraphs.map((p: any) => ({
+        heading: p.heading ? substitutePlaceholders(p.heading, tokens) : undefined,
+        body: substitutePlaceholders(p.body ?? "", tokens),
+      })),
+    });
+    downloadPdf(bytes, `Mietvertrag-${tenantDisplayName(tenant).replace(/\s+/g, "_") || tenant.id}.pdf`);
   };
 
   // ── Inline sub-components ─────────────────────────────────────────────────
@@ -1735,6 +1776,20 @@ export default function ApartmentView({
                           </div>
                           <div className="space-y-1">
                             <Label className="text-xs">
+                              {tT("fields.street")}
+                              <span className="ml-1 text-muted-foreground font-normal">({tCommon("optional")})</span>
+                            </Label>
+                            <Input value={editForm.street ?? ""} placeholder={tT("placeholders.street")} onChange={e => setEditForm(f => ({ ...f, street: e.target.value }))} disabled={tenantsSaving} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">
+                              {tT("fields.postalCity")}
+                              <span className="ml-1 text-muted-foreground font-normal">({tCommon("optional")})</span>
+                            </Label>
+                            <Input value={editForm.postalCity ?? ""} placeholder={tT("placeholders.postalCity")} onChange={e => setEditForm(f => ({ ...f, postalCity: e.target.value }))} disabled={tenantsSaving} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">
                               Kaution (€)
                               <span className="ml-1 text-muted-foreground font-normal">({tCommon("optional")})</span>
                             </Label>
@@ -1777,7 +1832,40 @@ export default function ApartmentView({
                         {tCommon("edit")}
                       </Button>
                     )}
+                  </div>
 
+                  {editingTenantId !== mgmtTenant.id && (
+                    <div className="border-t p-4 space-y-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs">{tT("contractTemplate.label")}</Label>
+                        <Select
+                          value={mgmtTenant["contract-template-id"] != null ? String(mgmtTenant["contract-template-id"]) : "none"}
+                          disabled={isReadOnly}
+                          onValueChange={(v) => onAssignContractTemplate?.(String(mgmtTenant.id), v === "none" ? null : v)}
+                        >
+                          <SelectTrigger className="sm:max-w-[60%]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">{tT("contractTemplate.none")}</SelectItem>
+                            {contractTemplates.map((template: any) => (
+                              <SelectItem key={template.id} value={String(template.id)}>{template.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {mgmtTenant["contract-template-id"] != null ? (
+                        <Button variant="outline" size="sm" onClick={() => generateContract(mgmtTenant)}>
+                          <FileSignature className="h-3.5 w-3.5 mr-1.5" />
+                          {tT("contractTemplate.generate")}
+                        </Button>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">{tT("contractTemplate.selectFirst")}</p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="p-4 space-y-4">
                   {/* Person-count history for the selected year */}
                   {editingTenantId !== mgmtTenant.id && (() => {
                     const tenantChanges = personsChanges

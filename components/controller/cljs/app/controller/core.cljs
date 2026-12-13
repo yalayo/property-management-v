@@ -530,7 +530,7 @@
       (let [result ((:process core) {:command :create-tenant :data data})]
         (if (:error result)
           result
-          (let [{:keys [apartment-id first-name last-name email phone start-date end-date birthday household-members]} (:entity result)
+          (let [{:keys [apartment-id first-name last-name email phone start-date end-date birthday household-members street postal-city]} (:entity result)
                 {:keys [kaltmiete nebenkosten-warm residents-count deposit]} data
                 miete-year (if (seq start-date)
                              (js/parseInt (.substring start-date 0 4))
@@ -558,7 +558,9 @@
                                                (some? kaltmiete)        (assoc :tenant/kaltmiete kaltmiete)
                                                (some? nebenkosten-warm) (assoc :tenant/nebenkosten-warm nebenkosten-warm)
                                                (some? residents-count)  (assoc :tenant/residents-count residents-count)
-                                               (some? deposit)          (assoc :tenant/deposit deposit))] nil)]
+                                               (some? deposit)          (assoc :tenant/deposit deposit)
+                                               (some? street)           (assoc :tenant/street street)
+                                               (some? postal-city)      (assoc :tenant/postal-city postal-city))] nil)]
                                           (let [tenant-id (first entity-ids)]
                                             (if (or (some? kaltmiete) (some? nebenkosten-warm))
                                               (js-await [_ ((:transact! storage)
@@ -592,7 +594,7 @@
                     (let [result ((:process core) {:command :update-tenant :data data})]
                       (if (:error result)
                         result
-                        (let [{:keys [first-name last-name email phone start-date end-date birthday household-members residents-count kaltmiete nebenkosten-warm deposit]} (:updates result)
+                        (let [{:keys [first-name last-name email phone start-date end-date birthday household-members residents-count kaltmiete nebenkosten-warm deposit street postal-city]} (:updates result)
                               facts (cond-> {:db/id eid}
                                       (some? first-name)        (assoc :tenant/first-name first-name)
                                       (some? last-name)         (assoc :tenant/last-name last-name)
@@ -605,7 +607,9 @@
                                       (some? residents-count)   (assoc :tenant/residents-count residents-count)
                                       (some? kaltmiete)         (assoc :tenant/kaltmiete kaltmiete)
                                       (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm)
-                                      (some? deposit)           (assoc :tenant/deposit deposit))]
+                                      (some? deposit)           (assoc :tenant/deposit deposit)
+                                      (some? street)            (assoc :tenant/street street)
+                                      (some? postal-city)       (assoc :tenant/postal-city postal-city))]
                           (js-await [{:keys [tx-id]}
                                      ((:transact! storage)
                                       [facts] nil)]
@@ -1754,6 +1758,127 @@
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
+
+;; ---------------------------------------------------------------------------
+;; Contract template handlers — reusable Mietvertrag templates, each made of
+;; ordered paragraphs with {{token}} placeholders filled from tenant/apartment
+;; /property/garage data at PDF-generation time (client-side, see
+;; ui/lib/contractTokens.ts). A tenant references at most one template via
+;; :tenant/contract-template-id, set through the dedicated assign command
+;; below rather than through :update-tenant.
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-all-contract-templates! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids      ((:find-by-attr storage) :contract-template/organization-id org-id)
+                 templates (pull-many+ storage eids '[*])]
+                {:contract-templates templates}))))
+
+(defn- handle-create-contract-template! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [name]} data]
+        (js-await [{:keys [tx-id entity-ids]}
+                   ((:transact! storage)
+                    [{:db/type                       "contract-template"
+                      :contract-template/organization-id org-id
+                      :contract-template/name        name
+                      :contract-template/created-at  (.toISOString (js/Date.))}] nil)]
+                  {:tx-id tx-id :contract-template-id (first entity-ids)})))))
+
+(defn- handle-update-contract-template! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:contract-template/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id]}
+                               ((:transact! storage)
+                                [(cond-> {:db/id eid}
+                                   (some? (:name data)) (assoc :contract-template/name (:name data)))] nil)]
+                              {:tx-id tx-id})))))))
+
+(defn- handle-delete-contract-template! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:contract-template/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-get-all-contract-template-paragraphs! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids       ((:find-by-attr storage) :contract-template-paragraph/organization-id org-id)
+                 paragraphs (pull-many+ storage eids '[*])]
+                {:contract-template-paragraphs paragraphs}))))
+
+(defn- handle-create-contract-template-paragraph! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [template-id order heading body]} data]
+        (js-await [template ((:pull storage) template-id '*)]
+                  (if (not= (:contract-template/organization-id template) org-id)
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id entity-ids]}
+                               ((:transact! storage)
+                                [(cond-> {:db/type                                 "contract-template-paragraph"
+                                          :contract-template-paragraph/organization-id org-id
+                                          :contract-template-paragraph/template-id template-id
+                                          :contract-template-paragraph/order       order
+                                          :contract-template-paragraph/body        (or body "")}
+                                   (some? heading) (assoc :contract-template-paragraph/heading heading))] nil)]
+                              {:tx-id tx-id :contract-template-paragraph-id (first entity-ids)})))))))
+
+(defn- handle-update-contract-template-paragraph! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:contract-template-paragraph/organization-id entity) org-id)
+                    {:error :not-found}
+                    (let [{:keys [order heading body]} data
+                          facts (cond-> {:db/id eid}
+                                  (some? order)   (assoc :contract-template-paragraph/order order)
+                                  (some? heading) (assoc :contract-template-paragraph/heading heading)
+                                  (some? body)    (assoc :contract-template-paragraph/body body))]
+                      (js-await [{:keys [tx-id]}
+                                 ((:transact! storage) [facts] nil)]
+                                {:tx-id tx-id}))))))))
+
+(defn- handle-delete-contract-template-paragraph! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:contract-template-paragraph/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-assign-contract-template-to-tenant! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [tenant-id template-id]} data]
+        (js-await [tenant ((:pull storage) tenant-id '*)]
+                  (if (not= (:tenant/organization-id tenant) org-id)
+                    {:error :not-found}
+                    (if (nil? template-id)
+                      (js-await [{:keys [tx-id]}
+                                 ((:transact! storage)
+                                  [{:db/id tenant-id :tenant/contract-template-id nil}] nil)]
+                                {:tx-id tx-id})
+                      (js-await [template ((:pull storage) template-id '*)]
+                                (if (not= (:contract-template/organization-id template) org-id)
+                                  {:error :not-found}
+                                  (js-await [{:keys [tx-id]}
+                                             ((:transact! storage)
+                                              [{:db/id tenant-id :tenant/contract-template-id template-id}] nil)]
+                                            {:tx-id tx-id}))))))))))
 
 (defn- handle-assign-tenant-to-apartment! [storage data user]
   (with-org user
@@ -3173,6 +3298,15 @@
     :admin-send-lead-email           (handle-admin-send-lead-email! storage data user env)
     :find-lead-by-unique-id          (handle-find-lead-by-unique-id! storage data)
     :link-lead-to-account            (handle-link-lead-to-account! storage data user)
+    :get-all-contract-templates           (handle-get-all-contract-templates! storage user)
+    :create-contract-template             (handle-create-contract-template! storage data user)
+    :update-contract-template             (handle-update-contract-template! storage data user)
+    :delete-contract-template             (handle-delete-contract-template! storage data user)
+    :get-all-contract-template-paragraphs (handle-get-all-contract-template-paragraphs! storage user)
+    :create-contract-template-paragraph   (handle-create-contract-template-paragraph! storage data user)
+    :update-contract-template-paragraph   (handle-update-contract-template-paragraph! storage data user)
+    :delete-contract-template-paragraph   (handle-delete-contract-template-paragraph! storage data user)
+    :assign-contract-template-to-tenant   (handle-assign-contract-template-to-tenant! storage data user)
     {:error :unknown-command})))
 
 (defn- trial-access-live? [storage user]

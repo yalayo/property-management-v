@@ -35,3 +35,23 @@
  ::miete-saving?
  (fn [db _]
    (get-in db [:tenant-mieten :saving?] false)))
+
+(re-frame/reg-sub
+ ::contract-templates
+ (fn [db _]
+   (get-in db [:contract-templates :list] [])))
+
+(re-frame/reg-sub
+ ::contract-templates-saving?
+ (fn [db _]
+   (get-in db [:contract-templates :saving?] false)))
+
+(re-frame/reg-sub
+ ::contract-template-paragraphs
+ (fn [db _]
+   (get-in db [:contract-template-paragraphs :list] [])))
+
+(re-frame/reg-sub
+ ::contract-template-paragraphs-saving?
+ (fn [db _]
+   (get-in db [:contract-template-paragraphs :saving?] false)))

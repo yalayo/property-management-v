@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -21,6 +21,7 @@ import LanguageSwitcher from "../components/common/LanguageSwitcher";
 import BankStatement from "../components/bank/BankStatement";
 import NebenkostenAbrechnung from "../components/billing/NebenkostenAbrechnung";
 import NebenkostenZahlungen from "../components/billing/NebenkostenZahlungen";
+import ContractTemplatesPage from "../components/contracts/ContractTemplatesPage";
 import PendingTasksWidget from "../components/dashboard/PendingTasksWidget";
 import TrialBanner from "../components/trial/TrialBanner";
 import TreeNav from "../components/nav/TreeNav";
@@ -77,6 +78,9 @@ function SidebarContent({
     // capability — it reuses the same nk-settlement/nk-outstanding commands,
     // which are already gated under "section-abrechnung".
     if (navId === "nkPayments") return featureSet.has("section-abrechnung");
+    // Contract templates are assigned per tenant, so they ride the same
+    // "section-tenants" capability rather than a brand new feature flag.
+    if (navId === "contractTemplates") return featureSet.has("section-tenants");
     return featureSet.has(`section-${navId}`);
   };
 
@@ -85,6 +89,7 @@ function SidebarContent({
     { id: "properties",  label: t("properties"),  icon: Building },
     { id: "apartments",  label: t("apartments"),  icon: Building2 },
     { id: "tenants",     label: t("tenants"),     icon: Users },
+    { id: "contractTemplates", label: t("contractTemplates"), icon: FileSignature },
     { id: "bank",        label: t("bank"),        icon: Landmark },
     { id: "abrechnung",  label: t("abrechnung"),  icon: Receipt },
     { id: "nkPayments",  label: t("nkPayments"),  icon: Banknote },
@@ -105,6 +110,7 @@ function SidebarContent({
     featureEnabled(item.id) &&
     (!allowedSections || allowedSections.has(item.id) ||
       (item.id === "nkPayments" && allowedSections.has("abrechnung")) ||
+      (item.id === "contractTemplates" && allowedSections.has("tenants")) ||
       item.id === "team" || item.id === "audit" || item.id === "admin"));
 
   return (
@@ -823,6 +829,20 @@ export default function Dashboard(props) {
               nkOutstandings={props.nkOutstandings}
               onAddNebenkostenSettlement={props.onAddNebenkostenSettlement}
               onDeleteNebenkostenSettlement={props.onDeleteNebenkostenSettlement}
+            />
+          )}
+          {activeTab === "contractTemplates" && (
+            <ContractTemplatesPage
+              templates={props.contractTemplates}
+              templatesSaving={props.contractTemplatesSaving}
+              paragraphs={props.contractTemplateParagraphs}
+              paragraphsSaving={props.contractTemplateParagraphsSaving}
+              onAddTemplate={props.onAddContractTemplate}
+              onUpdateTemplate={props.onUpdateContractTemplate}
+              onDeleteTemplate={props.onDeleteContractTemplate}
+              onAddParagraph={props.onAddContractTemplateParagraph}
+              onUpdateParagraph={props.onUpdateContractTemplateParagraph}
+              onDeleteParagraph={props.onDeleteContractTemplateParagraph}
             />
           )}
           {activeTab === "expenses" && props.expensesView}
