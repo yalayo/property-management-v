@@ -682,11 +682,11 @@
 
 (re-frame/reg-event-fx
  ::delete-nk-outstanding
- (fn [{:keys [db]} [_ id]]
+ (fn [{:keys [db]} [_ id reason]]
    {:db       (assoc-in db [:nk-outstandings :saving?] true)
     :dispatch [:app.core-ui.events/command
                :delete-nk-outstanding
-               {:id id}
+               {:id id :reason reason}
                [::nk-outstanding-mutated]
                [::nk-outstanding-error]]}))
 

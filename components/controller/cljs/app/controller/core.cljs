@@ -1217,11 +1217,12 @@
 (defn- handle-delete-nk-outstanding! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [eid (:id data)]
+      (let [eid    (:id data)
+            reason (:reason data)]
         (js-await [entity ((:pull storage) eid '*)]
                   (if (not= (:nk-outstanding/organization-id entity) org-id)
                     {:error :not-found}
-                    (js-await [_ ((:excise! storage) eid nil)]
+                    (js-await [_ ((:excise! storage) eid (when (seq reason) {:reason reason}))]
                               {:ok true})))))))
 
 ;; ---------------------------------------------------------------------------

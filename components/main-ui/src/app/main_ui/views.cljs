@@ -462,9 +462,9 @@
                                                                                      :date         (:date d)
                                                                                      :source       (:source d)}]))))
                                                :on-unmark-nk-outstanding    (when can-create?
-                                                                              (fn [id]
+                                                                              (fn [id reason]
                                                                                 (re-frame/dispatch
-                                                                                 [::cost-events/delete-nk-outstanding id])))
+                                                                                 [::cost-events/delete-nk-outstanding id reason])))
                                                :contract-templates            contract-templates
                                                :contract-template-paragraphs  contract-template-paragraphs
                                                :on-assign-contract-template   (when can-create?
@@ -1068,8 +1068,8 @@
                       :source       (:source d)}]))))
            :onUnmarkNkOutstanding
              (when can-create?
-               (fn [id]
-                 (re-frame/dispatch [::cost-events/delete-nk-outstanding id])))
+               (fn [id reason]
+                 (re-frame/dispatch [::cost-events/delete-nk-outstanding id reason])))
            :taxIncomes    (clj->js tax-incomes)
            :taxExpenses   (clj->js tax-expenses)
            :onAddTaxIncome

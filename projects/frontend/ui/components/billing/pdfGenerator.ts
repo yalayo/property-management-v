@@ -60,16 +60,19 @@ export interface BillingData {
    * and folded into the final total, never silently merged into this year's
    * Nachzahlung/Gutschrift figure. */
   priorYearOutstanding?: Array<{ year: number; amount: number }>;
+  /** Date shown top-right on the letter, as "yyyy-mm-dd". Defaults to today
+   *  when omitted — lets a user backdate/postdate a reprinted letter. */
+  printDate?: string;
 }
 
 function formatEur(v: number): string {
   return v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function germanDate(): string {
+function germanDate(d: Date = new Date()): string {
   return new Intl.DateTimeFormat("de-DE", {
     day: "numeric", month: "long", year: "numeric",
-  }).format(new Date());
+  }).format(d);
 }
 
 function isLeapYear(y: number): boolean {
@@ -98,7 +101,8 @@ export async function generateBillingPdf(data: BillingData): Promise<Uint8Array>
 
   // ── Date + return address on the same line (top) ─────────────────────────
   const topY = height - 52;
-  const dateStr = `${data.city}, ${germanDate()}`;
+  const printDate = data.printDate ? new Date(data.printDate + "T00:00:00") : new Date();
+  const dateStr = `${data.city}, ${germanDate(printDate)}`;
   const dateW   = fontR.widthOfTextAtSize(dateStr, 9);
   page.drawText(dateStr, { x: R - dateW, y: topY, font: fontR, size: 9, color: black });
 

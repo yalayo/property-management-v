@@ -30,6 +30,7 @@ type Props = {
   nkOutstandings?: any[];
   onAddNebenkostenSettlement?: (data: any) => void;
   onDeleteNebenkostenSettlement?: (id: string) => void;
+  onUnmarkNkOutstanding?: (id: string, reason: string) => void;
 };
 
 export default function NebenkostenZahlungen({
@@ -44,12 +45,14 @@ export default function NebenkostenZahlungen({
   nkOutstandings = [],
   onAddNebenkostenSettlement,
   onDeleteNebenkostenSettlement,
+  onUnmarkNkOutstanding,
 }: Props) {
   const { t } = useTranslation("abrechnung");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [settlementForms, setSettlementForms] = useState<Record<string, SettlementForm | null>>({});
+  const [unmarkForms, setUnmarkForms] = useState<Record<string, string | null>>({});
 
   useEffect(() => { setPage(0); }, [search]);
 
@@ -121,7 +124,7 @@ export default function NebenkostenZahlungen({
       let status: "paid" | "partial" | "pending" | "credit" = "paid";
       if (owed > 0.005 && remaining > 0.005) status = settled > 0.005 ? "partial" : "pending";
       else if (owed < -0.005) status = "credit";
-      return { year: y, owed, settled, remaining, status, settlements };
+      return { year: y, owed, settled, remaining, status, settlements, marker };
     });
 
     return { tenant, apartment, property, aptId, yearInfos };
@@ -181,6 +184,43 @@ export default function NebenkostenZahlungen({
                     <span className="text-muted-foreground">{t("payments.owed")}</span>
                     <span className="tabular-nums">€ {formatEur(info.owed)}</span>
                   </div>
+                  {info.marker && (info.status === "pending" || info.status === "partial") && (
+                    unmarkForms[key] == null ? (
+                      onUnmarkNkOutstanding && (
+                        <button
+                          className="flex items-center gap-1 text-xs text-amber-700 hover:text-amber-900 underline underline-offset-2"
+                          onClick={() => setUnmarkForms(prev => ({ ...prev, [key]: "" }))}
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          {t("settlement.unmark")}
+                        </button>
+                      )
+                    ) : (
+                      <div className="flex flex-wrap items-end gap-2 rounded border border-amber-300 bg-amber-50 p-2">
+                        <div className="space-y-0.5 flex-1 min-w-[140px]">
+                          <p className="text-[10px] text-muted-foreground">{t("settlement.unmarkReason")}</p>
+                          <Input
+                            className="h-7 text-xs"
+                            value={unmarkForms[key] ?? ""}
+                            onChange={e => setUnmarkForms(prev => ({ ...prev, [key]: e.target.value }))}
+                          />
+                        </div>
+                        <Button
+                          size="sm" variant="destructive" className="h-7 text-xs"
+                          disabled={!unmarkForms[key]}
+                          onClick={() => {
+                            onUnmarkNkOutstanding?.(String(info.marker.id), unmarkForms[key]!);
+                            setUnmarkForms(prev => ({ ...prev, [key]: null }));
+                          }}
+                        >
+                          {t("settlement.unmarkConfirm")}
+                        </Button>
+                        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setUnmarkForms(prev => ({ ...prev, [key]: null }))}>
+                          {t("settlement.cancel")}
+                        </Button>
+                      </div>
+                    )
+                  )}
                   {info.settlements.length > 0 && (
                     <div className="space-y-1.5">
                       {info.settlements.map((s: any) => (

@@ -829,6 +829,7 @@ export default function Dashboard(props) {
               nkOutstandings={props.nkOutstandings}
               onAddNebenkostenSettlement={props.onAddNebenkostenSettlement}
               onDeleteNebenkostenSettlement={props.onDeleteNebenkostenSettlement}
+              onUnmarkNkOutstanding={props.onUnmarkNkOutstanding}
             />
           )}
           {activeTab === "contractTemplates" && (

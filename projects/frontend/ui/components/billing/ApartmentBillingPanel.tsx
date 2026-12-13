@@ -76,11 +76,12 @@ export default function ApartmentBillingPanel({
   const [landlordNameInput, setLandlordNameInput] = useState("");
   const [landlordStreetInput, setLandlordStreetInput] = useState("");
   const [landlordPostalCityInput, setLandlordPostalCityInput] = useState("");
+  const [printDateInput, setPrintDateInput] = useState("");
   const [settlementForms, setSettlementForms] = useState<Record<string, { date: string; amount: string; notes: string } | null>>({});
   const [manualPriorForms, setManualPriorForms] = useState<Record<string, { year: string; amount: string } | null>>({});
 
   // Reset tab when year or apartment changes
-  useEffect(() => { setSelectedTenantIdx(0); }, [year, apartment?.id]);
+  useEffect(() => { setSelectedTenantIdx(0); setPrintDateInput(""); }, [year, apartment?.id]);
 
   // Sync bank info inputs when property changes
   useEffect(() => {
@@ -403,6 +404,7 @@ export default function ApartmentBillingPanel({
         billingPeriodEnd:    fmtGermanDate(effEnd),
         personDays,
         priorYearOutstanding,
+        printDate: printDateInput || undefined,
       });
 
       const fname = tenantDisplayName(tenant).replace(/\s+/g, "_");
@@ -451,6 +453,16 @@ export default function ApartmentBillingPanel({
               })}
             </div>
           )}
+          <div className="mt-3 pt-3 border-t flex items-center gap-2">
+            <span className="text-xs text-muted-foreground shrink-0">{t("printDate")}</span>
+            <Input
+              type="date"
+              className="h-7 text-sm w-40"
+              value={printDateInput}
+              onChange={e => setPrintDateInput(e.target.value)}
+            />
+            <span className="text-[11px] text-muted-foreground">{t("printDateHint")}</span>
+          </div>
           <div className="mt-3 pt-3 border-t">
             <div className="flex items-center justify-between mb-2">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("bankInfo")}</p>
