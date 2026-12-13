@@ -6,7 +6,8 @@ import { Button } from '../ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { useToast } from '../../hooks/use-toast';
 import { Separator } from '../ui/separator';
-import { format, parseISO, startOfMonth, subMonths } from 'date-fns';
+import { parseISO, startOfMonth, subMonths } from 'date-fns';
+import { formatDate as formatDateDMY } from '../../lib/date';
 import { IncomeChart } from '../accounting/IncomeChart';
 import { ExpensesByCategory } from '../accounting/ExpensesByCategory';
 import { PropertyFinancialSummary } from '../accounting/PropertyFinancialSummary';
@@ -367,7 +368,7 @@ export default function AccountingDashboard() {
                         <div>
                           <p className="font-medium">{transaction.description}</p>
                           <p className="text-sm text-muted-foreground">
-                            {transaction.categoryName || `Category ${transaction.categoryId}`} • {format(new Date(transaction.date), 'PPP')}
+                            {transaction.categoryName || `Category ${transaction.categoryId}`} • {formatDateDMY(transaction.date)}
                           </p>
                         </div>
                       </div>

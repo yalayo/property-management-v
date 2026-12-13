@@ -13,6 +13,7 @@ import { Switch } from "../ui/switch";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
+import { formatDate } from "../../lib/date";
 
 type Apartment = {
   id: number;
@@ -426,13 +427,13 @@ export default function ManageApartment({
                           {selectedTenant["start-date"] && (
                             <div className="flex justify-between">
                               <span className="text-muted-foreground">{tTenants("fields.startDate")}</span>
-                              <span>{selectedTenant["start-date"]}</span>
+                              <span>{formatDate(selectedTenant["start-date"])}</span>
                             </div>
                           )}
                           {selectedTenant["end-date"] && (
                             <div className="flex justify-between">
                               <span className="text-muted-foreground">{tTenants("fields.endDate")}</span>
-                              <span>{selectedTenant["end-date"]}</span>
+                              <span>{formatDate(selectedTenant["end-date"])}</span>
                             </div>
                           )}
                         </div>

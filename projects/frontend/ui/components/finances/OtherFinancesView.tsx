@@ -5,6 +5,7 @@ import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { formatDate } from "../../lib/date";
 
 type Property = { id: string; name: string };
 
@@ -172,7 +173,7 @@ export default function OtherFinancesView({
                 <p className="text-sm font-medium truncate">{item.description}</p>
                 {(item.category || item.date) && (
                   <p className="text-xs text-muted-foreground">
-                    {[item.category, item.date].filter(Boolean).join(" · ")}
+                    {[item.category, item.date ? formatDate(item.date) : null].filter(Boolean).join(" · ")}
                   </p>
                 )}
               </div>
@@ -266,7 +267,7 @@ export default function OtherFinancesView({
                 <p className="text-sm font-medium truncate">{item.description}</p>
                 {(item.category || item.date) && (
                   <p className="text-xs text-muted-foreground">
-                    {[item.category, item.date].filter(Boolean).join(" · ")}
+                    {[item.category, item.date ? formatDate(item.date) : null].filter(Boolean).join(" · ")}
                   </p>
                 )}
               </div>

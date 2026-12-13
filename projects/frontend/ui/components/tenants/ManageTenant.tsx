@@ -8,6 +8,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { markCostSyncYear, markCostSyncYearsForDateChange } from "../../lib/aptCostSync";
+import { formatDate } from "../../lib/date";
 
 type HouseholdMember = {
   name: string;
@@ -307,7 +308,7 @@ export default function ManageTenant({
                     .sort((a, b) => (`${a.year}-${a["from-date"]}`).localeCompare(`${b.year}-${b["from-date"]}`))
                     .map(ch => (
                       <div key={ch.id} className="flex items-center justify-between text-sm text-muted-foreground">
-                        <span>ab {ch["from-date"]} ({ch.year}): <span className="font-medium text-foreground">{ch.count} Personen</span></span>
+                        <span>ab {formatDate(ch["from-date"])} ({ch.year}): <span className="font-medium text-foreground">{ch.count} Personen</span></span>
                         {!isReadOnly && (
                           <button
                             type="button"
@@ -386,7 +387,7 @@ export default function ManageTenant({
                     <div>
                       <span className="text-sm font-medium">{m.name}</span>
                       {m.birthday && (
-                        <span className="text-xs text-muted-foreground ml-2">{m.birthday}</span>
+                        <span className="text-xs text-muted-foreground ml-2">{formatDate(m.birthday)}</span>
                       )}
                     </div>
                     <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => handleRemoveMember(i)}>

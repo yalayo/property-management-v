@@ -1,7 +1,7 @@
 import * as React from "react";
-import { format } from "date-fns";
 import { Calendar as CalendarIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { formatDate } from "../../lib/date";
 import { Button } from "../ui/button";
 import { Calendar } from "../ui/calendar";
 import {
@@ -37,7 +37,7 @@ export function DatePicker({
           )}
         >
           <CalendarIcon className="mr-2 h-4 w-4" />
-          {selected ? format(selected, "PPP") : <span>{placeholder}</span>}
+          {selected ? formatDate(selected) : <span>{placeholder}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">

@@ -11,6 +11,7 @@ import { Button } from "../ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Badge } from "../ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { formatDate } from "../../lib/date";
 
 const MONTH_NAMES_DE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -631,7 +632,7 @@ export default function UserAnalytics({
                                 }
                               </td>
                               <td className="py-2 px-3 text-muted-foreground text-xs whitespace-nowrap">
-                                {row.startDate ? `${row.startDate} → ${row.endDate || t("openEnded")}` : "—"}
+                                {row.startDate ? `${formatDate(row.startDate)} → ${row.endDate ? formatDate(row.endDate) : t("openEnded")}` : "—"}
                               </td>
                               <td className="text-right py-2 px-3 text-blue-600">
                                 {row.kaltmiete != null ? fmt(Number(row.kaltmiete)) : "—"}

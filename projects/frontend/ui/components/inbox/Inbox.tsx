@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Skeleton } from "../ui/skeleton";
+import { formatDateTime } from "../../lib/date";
 
 type EmailSummary = {
   id: string;
@@ -31,7 +32,7 @@ type Props = {
 
 function formatDate(ts?: number): string {
   if (!ts) return "";
-  return new Date(ts).toLocaleString();
+  return formatDateTime(ts);
 }
 
 export default function Inbox({

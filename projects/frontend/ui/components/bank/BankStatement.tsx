@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { cn } from "../../lib/utils";
+import { formatDate } from "../../lib/date";
 
 // ── PDF.js CDN ────────────────────────────────────────────────────────────────
 
@@ -980,7 +981,7 @@ export default function BankStatement({
                     {/* Header */}
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs tabular-nums text-muted-foreground">{tx.date}</p>
+                        <p className="text-xs tabular-nums text-muted-foreground">{formatDate(tx.date)}</p>
                         <p className="text-sm mt-0.5 truncate">{tx.description}</p>
                       </div>
                       <p className={cn("text-sm font-semibold tabular-nums shrink-0",
@@ -1307,7 +1308,7 @@ export default function BankStatement({
                         <div className="divide-y border-t">
                           {txs.map((tx, j) => (
                             <div key={j} className="flex items-center gap-2 py-1 text-xs">
-                              <span className="text-muted-foreground tabular-nums shrink-0 w-24">{tx.date}</span>
+                              <span className="text-muted-foreground tabular-nums shrink-0 w-24">{formatDate(tx.date)}</span>
                               <span className="truncate flex-1 min-w-0 text-foreground">{tx.description}</span>
                               <span className={cn("tabular-nums shrink-0 font-medium", tx.type === "rent" ? "text-green-700" : "text-red-600")}>
                                 {tx.type === "rent" ? "+" : "−"}&#8364;&nbsp;{fmtAbs(tx.amount)}

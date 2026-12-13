@@ -19,7 +19,7 @@ import { Progress } from '../ui/progress';
 import { FileUpload } from '../ui/file-upload';
 import { Label } from '../ui/label';
 import { Check, ChevronLeft, ChevronRight, Loader2, Save } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatDate as formatDateDMY } from '../../lib/date';
 
 // Schema for Personal Information
 const personalInfoSchema = z.object({
@@ -952,11 +952,11 @@ const AgreementStep: React.FC<{ form: any }> = ({ form }) => {
         <div className="text-sm space-y-2">
           <div className="flex justify-between">
             <span className="font-medium">Move-in Date:</span>
-            <span>{form.getValues('moveInDate') && format(form.getValues('moveInDate'), 'PPP')}</span>
+            <span>{form.getValues('moveInDate') && formatDateDMY(form.getValues('moveInDate'))}</span>
           </div>
           <div className="flex justify-between">
             <span className="font-medium">Lease Start Date:</span>
-            <span>{form.getValues('leaseStartDate') && format(form.getValues('leaseStartDate'), 'PPP')}</span>
+            <span>{form.getValues('leaseStartDate') && formatDateDMY(form.getValues('leaseStartDate'))}</span>
           </div>
           <div className="flex justify-between">
             <span className="font-medium">Lease Duration:</span>

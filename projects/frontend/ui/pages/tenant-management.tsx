@@ -39,6 +39,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import * as z from 'zod';
 import { apiRequest, queryClient } from '../lib/queryClient';
+import { formatDate as formatDateDMY } from '../lib/date';
 import { Loader2, Plus, Star, Edit, Trash2, Eye, FileText, User, Unlock, Users } from 'lucide-react';
 import { 
   Select,
@@ -393,16 +394,16 @@ const TenantPortalTab = () => {
                   <div className="flex items-center justify-between">
                     <span>Last Login:</span>
                     <span>
-                      {credential.lastLogin 
-                        ? new Date(credential.lastLogin).toLocaleDateString() 
+                      {credential.lastLogin
+                        ? formatDateDMY(credential.lastLogin)
                         : 'Never'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span>Expires:</span>
                     <span>
-                      {credential.expiryDate 
-                        ? new Date(credential.expiryDate).toLocaleDateString() 
+                      {credential.expiryDate
+                        ? formatDateDMY(credential.expiryDate)
                         : 'Never'}
                     </span>
                   </div>
@@ -873,7 +874,7 @@ const DocumentRepositoryTab = () => {
                     <span>Created:</span>
                     <span>
                       {document.createdAt
-                        ? new Date(document.createdAt).toLocaleDateString()
+                        ? formatDateDMY(document.createdAt)
                         : 'Unknown'}
                     </span>
                   </div>
@@ -1017,12 +1018,12 @@ const DocumentRepositoryTab = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         {assignment.createdAt
-                          ? new Date(assignment.createdAt).toLocaleDateString()
+                          ? formatDateDMY(assignment.createdAt)
                           : 'Unknown'}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         {assignment.expiryDate
-                          ? new Date(assignment.expiryDate).toLocaleDateString()
+                          ? formatDateDMY(assignment.expiryDate)
                           : 'Never'}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
@@ -1508,7 +1509,7 @@ const TenantRatingTab = () => {
                       
                       <div className="flex justify-between items-center mt-2">
                         <p className="text-xs text-muted-foreground">
-                          {new Date(rating.ratingDate).toLocaleDateString()}
+                          {formatDateDMY(rating.ratingDate)}
                         </p>
                         <div className="flex space-x-1">
                           <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => handleEditRating(rating)}>

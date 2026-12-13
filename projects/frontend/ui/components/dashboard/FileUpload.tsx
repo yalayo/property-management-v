@@ -5,7 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { 
+import { formatDate } from "../../lib/date";
+import {
   UploadCloud, 
   FileSpreadsheet, 
   FileText, 
@@ -213,7 +214,7 @@ export default function FileUpload() {
               </div>
               <div>
                 <p><span className="font-medium">Statement Period:</span> {file.extractedData.statement_period?.start_date ? (
-                  `${file.extractedData.statement_period.start_date} to ${file.extractedData.statement_period.end_date || 'present'}`
+                  `${formatDate(file.extractedData.statement_period.start_date)} to ${file.extractedData.statement_period.end_date ? formatDate(file.extractedData.statement_period.end_date) : 'present'}`
                 ) : 'Not specified'}</p>
               </div>
             </div>
@@ -304,7 +305,7 @@ export default function FileUpload() {
               <tbody className="bg-white divide-y divide-gray-200">
                 {transactions.map((transaction: any, index: number) => (
                   <tr key={index} className={index % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
-                    <td className="px-4 py-2 whitespace-nowrap">{transaction.date}</td>
+                    <td className="px-4 py-2 whitespace-nowrap">{formatDate(transaction.date)}</td>
                     <td className="px-4 py-2">{transaction.description}</td>
                     <td className={`px-4 py-2 whitespace-nowrap font-medium ${transaction.type === 'income' ? 'text-green-600' : 'text-red-600'}`}>
                       {transaction.type === 'income' ? '+' : '-'}€{Math.abs(parseFloat(transaction.amount)).toFixed(2)}
@@ -420,7 +421,7 @@ export default function FileUpload() {
                     <div className="flex-1">
                       <p className="font-medium">{file.filename}</p>
                       <p className="text-xs text-gray-500">
-                        Uploaded {new Date(file.uploadDate).toLocaleDateString()} at {new Date(file.uploadDate).toLocaleTimeString()}
+                        Uploaded {formatDate(file.uploadDate)} at {new Date(file.uploadDate).toLocaleTimeString()}
                       </p>
                     </div>
                     <Badge variant={file.processed ? (file.extractedData?.processingFailed ? "destructive" : "default") : "outline"} className="mr-2">
@@ -448,7 +449,7 @@ export default function FileUpload() {
                             {file.filename}
                           </DialogTitle>
                           <DialogDescription>
-                            Uploaded on {new Date(file.uploadDate).toLocaleDateString()} at {new Date(file.uploadDate).toLocaleTimeString()}
+                            Uploaded on {formatDate(file.uploadDate)} at {new Date(file.uploadDate).toLocaleTimeString()}
                           </DialogDescription>
                         </DialogHeader>
                         

@@ -5,6 +5,7 @@ import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader } from "../ui/card";
 import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
+import { formatDate } from "../../lib/date";
 import {
   tenantDaysInYear, computeTenantYearNet, tenantDisplayName,
 } from "../../lib/nebenkostenCalc";
@@ -186,7 +187,7 @@ export default function NebenkostenZahlungen({
                         <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
                           <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
                           <span className="flex-1">
-                            {t("settlement.paid")} {s.date}:{" "}
+                            {t("settlement.paid")} {formatDate(s.date)}:{" "}
                             <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span>
                           </span>
                           {s.notes && <span className="truncate max-w-[140px]">{s.notes}</span>}

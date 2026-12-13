@@ -8,6 +8,7 @@ import { Dialog, DialogContent } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "../ui/pagination";
+import { formatDate } from "../../lib/date";
 
 const PAGE_SIZE = 9;
 
@@ -263,7 +264,7 @@ export default function ApartmentsList({
                           const days = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
                           return (
                             <p className="text-xs text-muted-foreground">
-                              {curTenant["start-date"]} → {curTenant["end-date"] || t("openEnded", { defaultValue: "unbefristet" })}
+                              {formatDate(curTenant["start-date"])} → {curTenant["end-date"] ? formatDate(curTenant["end-date"]) : t("openEnded", { defaultValue: "unbefristet" })}
                               <span className="ml-1 tabular-nums">({days} Tage)</span>
                             </p>
                           );

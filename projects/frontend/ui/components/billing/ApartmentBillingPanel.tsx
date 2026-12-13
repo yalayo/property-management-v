@@ -5,6 +5,7 @@ import { Button } from "../ui/button";
 import { Card, CardContent } from "../ui/card";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
+import { formatDate } from "../../lib/date";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import {
@@ -816,7 +817,7 @@ export default function ApartmentBillingPanel({
                   {tenantSettlements.map((s: any) => (
                     <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
                       <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
-                      <span className="flex-1">{t("settlement.paid")} {s.date}: <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span></span>
+                      <span className="flex-1">{t("settlement.paid")} {formatDate(s.date)}: <span className="font-medium tabular-nums text-foreground">€ {formatEur(Number(s.amount))}</span></span>
                       {s.notes && <span className="truncate max-w-[120px]">{s.notes}</span>}
                       {onDeleteNebenkostenSettlement && (
                         <button className="ml-1 hover:text-destructive" onClick={() => onDeleteNebenkostenSettlement(String(s.id))}>

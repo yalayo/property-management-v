@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
-import { format } from 'date-fns';
+import { formatDate as formatDateDMY } from '../../lib/date';
 import { 
   Form,
   FormControl,
@@ -416,7 +416,7 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                               className="w-full pl-3 text-left font-normal"
                             >
                               {field.value ? (
-                                format(field.value, "PPP")
+                                formatDateDMY(field.value)
                               ) : (
                                 <span>Pick a date</span>
                               )}
@@ -554,7 +554,7 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                                   className="w-full pl-3 text-left font-normal"
                                 >
                                   {field.value ? (
-                                    format(field.value, "PPP")
+                                    formatDateDMY(field.value)
                                   ) : (
                                     <span>Pick a date</span>
                                   )}
@@ -1045,7 +1045,7 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                               className="w-full pl-3 text-left font-normal"
                             >
                               {field.value ? (
-                                format(field.value, "PPP")
+                                formatDateDMY(field.value)
                               ) : (
                                 <span>Pick a date</span>
                               )}
@@ -1081,7 +1081,7 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                               className="w-full pl-3 text-left font-normal"
                             >
                               {field.value ? (
-                                format(field.value, "PPP")
+                                formatDateDMY(field.value)
                               ) : (
                                 <span>Pick a date</span>
                               )}
@@ -1571,7 +1571,7 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                       <p className="text-sm font-medium">Date of Birth</p>
                       <p className="text-sm">
                         {formData.personalInfo?.dateOfBirth 
-                          ? format(formData.personalInfo.dateOfBirth, 'PPP') 
+                          ? formatDateDMY(formData.personalInfo.dateOfBirth)
                           : 'Not provided'}
                       </p>
                     </div>
@@ -1620,7 +1620,7 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                           <p className="text-sm font-medium">Employment Start Date</p>
                           <p className="text-sm">
                             {formData.employmentInfo?.employmentStartDate 
-                              ? format(formData.employmentInfo.employmentStartDate, 'PPP') 
+                              ? formatDateDMY(formData.employmentInfo.employmentStartDate)
                               : 'Not provided'}
                           </p>
                         </div>
@@ -1762,14 +1762,14 @@ export function OnboardingWizard({ propertyId, availableProperties = [] }: Onboa
                     <div>
                       <p className="text-sm font-medium">Lease Start Date</p>
                       <p className="text-sm">
-                        {formData.leaseInfo?.leaseStart ? format(formData.leaseInfo.leaseStart, 'PPP') : 'Not provided'}
+                        {formData.leaseInfo?.leaseStart ? formatDateDMY(formData.leaseInfo.leaseStart) : 'Not provided'}
                       </p>
                     </div>
                     <div>
                       <p className="text-sm font-medium">Lease End Date</p>
                       <p className="text-sm">
                         {formData.leaseInfo?.leaseEnd 
-                          ? format(formData.leaseInfo.leaseEnd, 'PPP') 
+                          ? formatDateDMY(formData.leaseInfo.leaseEnd)
                           : 'Open-ended lease'}
                       </p>
                     </div>

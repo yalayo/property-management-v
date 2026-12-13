@@ -11,6 +11,7 @@ import { Label } from "../ui/label";
 import { Skeleton } from "../ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { generateAnlageVPdf, downloadPdf, type AnlageVLine, type AnlageVPdfData } from "./anlageVPdf";
+import { formatDate } from "../../lib/date";
 
 type Property = {
   id: string;
@@ -793,7 +794,7 @@ export default function AnlageV({
                       {taxConfig["afa-start-date"] && (
                         <div>
                           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t("config.afaStartDate")}</p>
-                          <p className="text-sm mt-0.5">{taxConfig["afa-start-date"]}</p>
+                          <p className="text-sm mt-0.5">{formatDate(taxConfig["afa-start-date"])}</p>
                         </div>
                       )}
                     </div>

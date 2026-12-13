@@ -24,7 +24,7 @@ import { Textarea } from '../ui/textarea';
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 import { Checkbox } from '../ui/checkbox';
 import { CalendarIcon, ArrowLeft } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatDate as formatDateDMY } from '../../../lib/date';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { Calendar } from '../ui/calendar';
 import { Link } from 'wouter';
@@ -217,7 +217,7 @@ export default function NewTransaction() {
                               className="w-full pl-3 text-left font-normal"
                             >
                               {field.value ? (
-                                format(field.value, 'PPP')
+                                formatDateDMY(field.value)
                               ) : (
                                 <span>Pick a date</span>
                               )}

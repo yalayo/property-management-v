@@ -7,6 +7,7 @@ import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { format, subMonths, parseISO, isAfter } from 'date-fns';
+import { formatDate as formatDateDMY } from '../../lib/date';
 import { TransactionsTable } from './TransactionsTable';
 import { Transaction } from '@shared/schema';
 
@@ -412,8 +413,8 @@ export function PropertyFinancialSummary({ properties, transactions }: PropertyF
                                       <div className="flex justify-between">
                                         <span className="text-muted-foreground">Acquisition Date:</span>
                                         <span>
-                                          {getPropertyById(property.id)?.acquisitionDate 
-                                            ? format(new Date(getPropertyById(property.id)?.acquisitionDate as Date), 'PPP')
+                                          {getPropertyById(property.id)?.acquisitionDate
+                                            ? formatDateDMY(getPropertyById(property.id)?.acquisitionDate as any)
                                             : '-'}
                                         </span>
                                       </div>

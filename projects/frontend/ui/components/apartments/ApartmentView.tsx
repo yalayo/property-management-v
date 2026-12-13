@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import ApartmentBillingPanel from "../billing/ApartmentBillingPanel";
 import { markCostSyncYear, markCostSyncYearsForDateChange } from "../../lib/aptCostSync";
 import { writeNavState } from "../../lib/navPersistence";
+import { formatDate } from "../../lib/date";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
@@ -1537,9 +1538,9 @@ export default function ApartmentView({
                     >
                       <span className="truncate block font-semibold">{tenantDisplayName(tn)}</span>
                       <span className="block text-xs font-normal text-muted-foreground truncate">
-                        {tn["start-date"] ?? ""}
+                        {formatDate(tn["start-date"])}
                         {" – "}
-                        {tn["end-date"] || t("openEnded")}
+                        {tn["end-date"] ? formatDate(tn["end-date"]) : t("openEnded")}
                         {tn["start-date"] && (() => {
                           const days = tenantDaysInYear(tn, year);
                           return days > 0 ? <span className="ml-1 tabular-nums">({days} Tage)</span> : null;
@@ -1565,8 +1566,8 @@ export default function ApartmentView({
                       return (
                         <div className="space-y-0.5">
                           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">{t("leasePeriod")}</p>
-                          <p className="text-sm">{mgmtTenant["start-date"]}</p>
-                          <p className="text-sm text-muted-foreground">→ {mgmtTenant["end-date"] || t("openEnded")}</p>
+                          <p className="text-sm">{formatDate(mgmtTenant["start-date"])}</p>
+                          <p className="text-sm text-muted-foreground">→ {mgmtTenant["end-date"] ? formatDate(mgmtTenant["end-date"]) : t("openEnded")}</p>
                           {days > 0 && <p className="text-xs text-muted-foreground tabular-nums">({days} Tage in {year})</p>}
                         </div>
                       );
@@ -1798,7 +1799,7 @@ export default function ApartmentView({
                           </div>
                           {tenantChanges.map(ch => (
                             <div key={ch.id} className="flex items-center justify-between text-sm px-1">
-                              <span className="text-muted-foreground">ab {ch["from-date"]}</span>
+                              <span className="text-muted-foreground">ab {formatDate(ch["from-date"])}</span>
                               <div className="flex items-center gap-2">
                                 <span className="font-medium">{ch.count} Personen</span>
                                 {!isReadOnly && (
@@ -2155,7 +2156,7 @@ export default function ApartmentView({
                             <div key={s.id} className="flex items-center justify-between px-4 py-3 border-b last:border-b-0 gap-2">
                               <div className="min-w-0">
                                 <p className="text-sm">
-                                  {tCosts("nkSettlementRow", { year: s.year, date: s.date })}
+                                  {tCosts("nkSettlementRow", { year: s.year, date: formatDate(s.date) })}
                                 </p>
                                 <p className="text-xs text-muted-foreground truncate">
                                   {tn ? tenantDisplayName(tn) : ""}{s.notes ? ` — ${s.notes}` : ""}

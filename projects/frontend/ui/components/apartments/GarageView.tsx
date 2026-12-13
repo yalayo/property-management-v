@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Card, CardContent } from "../ui/card";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
+import { formatDate } from "../../lib/date";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../../lib/utils";
 
@@ -183,12 +184,12 @@ export default function GarageView({
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">
                         {"Mietzeit"}
                       </p>
-                      <p>{assignedTenant["start-date"] ?? "—"}</p>
+                      <p>{assignedTenant["start-date"] ? formatDate(assignedTenant["start-date"]) : "—"}</p>
                       {!assignedTenant["end-date"] && (
                         <p className="text-muted-foreground">{"→ unbefristet"}</p>
                       )}
                       {assignedTenant["end-date"] && (
-                        <p className="text-muted-foreground">{`→ ${assignedTenant["end-date"]}`}</p>
+                        <p className="text-muted-foreground">{`→ ${formatDate(assignedTenant["end-date"])}`}</p>
                       )}
                     </div>
                   )}

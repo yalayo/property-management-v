@@ -8,6 +8,7 @@ import { Dialog, DialogContent } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "../ui/pagination";
+import { formatDate } from "../../lib/date";
 
 const PAGE_SIZE = 9;
 
@@ -164,8 +165,8 @@ export default function TenantsList({
                       <div className="space-y-0.5">
                         <p className="text-xs text-muted-foreground">
                           {tenant["end-date"]
-                            ? t("fromTo", { from: tenant["start-date"], to: tenant["end-date"] })
-                            : t("from", { from: tenant["start-date"] })}
+                            ? t("fromTo", { from: formatDate(tenant["start-date"]), to: formatDate(tenant["end-date"]) })
+                            : t("from", { from: formatDate(tenant["start-date"]) })}
                           {rentDays != null && (
                             <span className="ml-1 tabular-nums">({rentDays} Tage)</span>
                           )}

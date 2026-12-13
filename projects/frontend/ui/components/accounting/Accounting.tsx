@@ -8,6 +8,7 @@ import { Label } from "../ui/label";
 import { ACCOUNTS, accountLabel, account, OPENING_ASSET_ACCOUNTS, OPENING_LIABILITY_ACCOUNTS } from "./chartOfAccounts";
 import { deriveJournal, trialBalance, guv, bilanz, ledger } from "./engine";
 import type { AccountingData, JournalLine } from "./engine";
+import { formatDate as fmtDate } from "../../lib/date";
 
 type Props = {
   properties?: any[];
@@ -40,11 +41,6 @@ function fmt(n: number): string {
 function pNum(v: any): number {
   if (v === null || v === undefined || v === "") return 0;
   return parseFloat(String(v).replace(",", ".")) || 0;
-}
-
-function fmtDate(d: string): string {
-  const [y, m, day] = d.split("-");
-  return `${day}.${m}.${y}`;
 }
 
 type Tab = "journal" | "susa" | "guv" | "bilanz" | "konten";

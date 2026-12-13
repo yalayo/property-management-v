@@ -32,7 +32,8 @@ import { Calendar } from '../ui/calendar';
 import { Checkbox } from '../ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { Transaction } from '@shared/schema';
-import { format, parseISO, isWithinInterval, startOfDay, endOfDay, subDays } from 'date-fns';
+import { parseISO, isWithinInterval, startOfDay, endOfDay, subDays } from 'date-fns';
+import { formatDate as formatDateDMY } from '../../lib/date';
 import { 
   ArrowUpDown,
   CalendarIcon, 
@@ -218,7 +219,7 @@ export function TransactionsTable({
             <PopoverTrigger asChild>
               <Button variant="outline" className="flex gap-2 whitespace-nowrap">
                 <CalendarIcon className="h-4 w-4" />
-                {selectedDate ? format(selectedDate, 'PPP') : 'Filter by date'}
+                {selectedDate ? formatDateDMY(selectedDate) : 'Filter by date'}
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-auto p-0" align="end">
@@ -328,7 +329,7 @@ export function TransactionsTable({
               <TableRow key={transaction.id}>
                 <TableCell className="font-medium">
                   <div className="flex flex-col">
-                    <span>{format(new Date(transaction.date), 'PPP')}</span>
+                    <span>{formatDateDMY(transaction.date)}</span>
                     {transaction.recurring && (
                       <Badge variant="outline" className="w-fit text-xs mt-1">Recurring</Badge>
                     )}

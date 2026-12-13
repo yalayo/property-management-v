@@ -6,6 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import SurveyAnalytics from "../components/dashboard/SurveyAnalytics";
 import { DataTable } from "../components/ui/data-table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { formatDate as formatDateDMY } from "../lib/date";
 
 export default function SurveyResults() {
   // Fetch waiting list data
@@ -17,7 +18,7 @@ export default function SurveyResults() {
   // Format date for display
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
-    return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
+    return formatDateDMY(date) + ' ' + date.toLocaleTimeString();
   };
 
   return (

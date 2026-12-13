@@ -15,6 +15,7 @@ import PropertyNebenkostenPanel from "../billing/PropertyNebenkostenPanel";
 import PropertyAbrechnungenPanel from "../billing/PropertyAbrechnungenPanel";
 import PropertyControllingPanel from "./PropertyControllingPanel";
 import { readNavState, writeNavState } from "../../lib/navPersistence";
+import { formatDate } from "../../lib/date";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
 
@@ -345,8 +346,8 @@ function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tT
                   {tenant["start-date"] && (
                     <p className="text-xs text-muted-foreground">
                       {tenant["end-date"]
-                        ? tTenants("fromTo", { from: tenant["start-date"], to: tenant["end-date"] })
-                        : tTenants("from", { from: tenant["start-date"] })}
+                        ? tTenants("fromTo", { from: formatDate(tenant["start-date"]), to: formatDate(tenant["end-date"]) })
+                        : tTenants("from", { from: formatDate(tenant["start-date"]) })}
                     </p>
                   )}
                 </CardContent>
@@ -485,11 +486,7 @@ function StammdatenTab({ property, t, tProps, i18nLanguage }: {
   const money = (v: any) => { const n = num(v); return n == null || isNaN(n) ? null : `€ ${formatEur(n)}`; };
   const area  = (v: any) => { const n = num(v); return n == null || isNaN(n) ? null : `${n.toLocaleString("de-DE")} m²`; };
   const pct   = (v: any) => { const n = num(v); return n == null || isNaN(n) ? null : `${(n * 100).toLocaleString("de-DE")} %`; };
-  const fmtDate = (v: any) => {
-    if (!v) return null;
-    const d = new Date(String(v) + (String(v).length === 10 ? "T00:00:00" : ""));
-    return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString(i18nLanguage === "de" ? "de-DE" : "en-US");
-  };
+  const fmtDate = (v: any) => (v ? formatDate(v) : null);
   const usageKey: Record<string, string> = {
     "full-rental": "fullRental", "partial-rental": "partialRental",
     "owner-occupied": "ownerOccupied", "mixed": "mixed",
