@@ -1,22 +1,27 @@
 (ns app.business-ui.graph-view
-  "Renders a process-graph's shape as a titanoboa-gui-style node/edge
-  diagram - boxes connected by actual lines, grouped into columns by
-  dependency depth (leaf inputs in column 0, each computed node one column
-  past its deepest dependency), rather than the earlier version's plain
-  per-column list with no drawn edges.
+  "Renders a process-graph's shape as a Hydrant-style node/edge diagram:
+  label above a pill-shaped box, a colored status bar on the box's inner
+  right edge, dashed borders for raw/leaf observations, and curved (not
+  straight) edges colored by what kind of node they come from — amber from a
+  leaf/raw observation, slate from a computed node. Nodes are grouped into
+  columns by dependency depth (leaves in column 0, each computed node one
+  column past its deepest dependency).
 
   No canvas/graph-drawing library: this repo has no verified way to install
   and browser-test a new npm dependency in this environment. Nodes are
-  absolute-positioned divs, edges an SVG line overlay sharing the same
-  coordinate space - titanoboa-gui itself draws its graph with d3-force
-  (a free-form, non-reproducible-per-run layout); this uses the same
-  deterministic layered layout as before so re-evaluating a process never
-  reshuffles node positions underneath you.")
+  absolute-positioned divs, edges an SVG bezier-path overlay sharing the
+  same coordinate space — Hydrant itself (and titanoboa-gui, which it was
+  modeled after visually) draws with a JS graph library; this reproduces the
+  look with plain SVG/divs and a deterministic layered layout instead, so
+  re-evaluating a process never reshuffles node positions underneath you.")
 
 (def ^:private node-width 170)
-(def ^:private node-height 44)
-(def ^:private col-gap 230)
-(def ^:private row-gap 64)
+(def ^:private node-height 40)
+(def ^:private label-height 16)
+(def ^:private label-gap 4)
+(def ^:private box-y-offset (+ label-height label-gap))
+(def ^:private col-gap 240)
+(def ^:private row-gap (+ box-y-offset node-height 16))
 (def ^:private top-pad 6)
 
 (defn- leaf-keys [nodes]
@@ -43,8 +48,8 @@
           (recur (merge acc ready) not-ready (dec guard)))))))
 
 (defn- positions
-  "node-or-leaf-key -> {:x :y :depth} — a plain layered layout: one column
-  per dependency depth, nodes within a column stacked top to bottom."
+  "node-or-leaf-key -> {:x :y :depth} — the top-left of the whole node cell
+  (label + box), one column per dependency depth, stacked top to bottom."
   [{:keys [nodes]}]
   (let [depth    (depths nodes)
         leaves   (leaf-keys nodes)
@@ -72,44 +77,71 @@
   (let [s (pr-str v)]
     (if (> (count s) 48) (str (subs s 0 45) "...") s)))
 
-(defn- node-colors [{:keys [leaf? selected? kind has-value?]}]
+(defn- node-style
+  "Visual treatment by role: a leaf (raw observation) is a dashed blue
+  outline with no status bar — it isn't computed, so 'done/pending' doesn't
+  apply to it the way it does to an inference node. :acquire (something this
+  process still needs to go fetch) gets Hydrant's dashed pink/red look.
+  Everything else is a solid pill with a status bar (green once it has a
+  value, gray while still pending)."
+  [{:keys [leaf? selected? kind has-value?]}]
   (cond
-    selected?          {:border "#2563eb" :bg "#eff6ff"}
-    (= kind "acquire") {:border "#f59e0b" :bg "#fff7ed"}
-    (= kind "effect")  {:border "#3b82f6" :bg "#eff6ff"}
-    leaf?              {:border "#cbd5e1" :bg "#fff"}
-    has-value?         {:border "#334155" :bg "#fff"}
-    :else              {:border "#cbd5e1" :bg "#f8fafc"}))
+    (= kind "acquire") {:border-style "dashed" :border-color "#ec4899" :bg "#fff"    :status nil}
+    (= kind "effect")  {:border-style "solid"  :border-color "#3b82f6" :bg "#eff6ff" :status (if has-value? "#22c55e" "#cbd5e1")}
+    leaf?              {:border-style "dashed" :border-color "#60a5fa" :bg "#fff"    :status nil}
+    selected?          {:border-style "solid"  :border-color "#2563eb" :bg "#eef2ff" :status (if has-value? "#22c55e" "#cbd5e1")}
+    :else              {:border-style "solid"  :border-color "#cbd5e1" :bg "#f3f0fb" :status (if has-value? "#22c55e" "#cbd5e1")}))
 
 (defn- node-box [{:keys [node-key pos leaf? value has-value? selected? on-select]}]
-  (let [{:keys [border bg]} (node-colors {:leaf? leaf? :selected? selected?
-                                           :kind (node-kind node-key) :has-value? has-value?})]
-    [:div {:on-click (when-not leaf? #(on-select node-key))
-           :style {:position      "absolute"
-                   :left          (:x pos) :top (:y pos)
-                   :width         node-width :min-height node-height
-                   :box-sizing    "border-box"
-                   :border        (str "1.5px solid " border)
-                   :background    bg
-                   :border-radius 8
-                   :padding       "6px 10px"
-                   :cursor        (when-not leaf? "pointer")
-                   :font-family   "monospace"
-                   :font-size     12
-                   :box-shadow    (when selected? "0 0 0 3px rgba(37,99,235,.15)")}}
-     [:div {:style {:font-weight 600 :color (if leaf? "#64748b" "#0f172a")}}
-      (str (when leaf? "· ") node-key)]
-     (when has-value?
-       [:div {:style {:color "#475569" :margin-top 2 :word-break "break-all"}}
-        (short-value value)])]))
+  (let [{:keys [border-style border-color bg status]}
+        (node-style {:leaf? leaf? :selected? selected? :kind (node-kind node-key) :has-value? has-value?})]
+    [:div {:style {:position "absolute" :left (:x pos) :top (:y pos) :width node-width}}
+     [:div {:style {:font-size     11
+                    :color         "#475569"
+                    :margin-bottom label-gap
+                    :text-align    "center"
+                    :white-space   "nowrap"
+                    :overflow      "hidden"
+                    :text-overflow "ellipsis"}}
+      (str node-key)]
+     [:div {:on-click (when-not leaf? #(on-select node-key))
+            :style {:position      "relative"
+                    :height        node-height
+                    :box-sizing    "border-box"
+                    :border        (str "1.5px " border-style " " border-color)
+                    :background    bg
+                    :border-radius 10
+                    :cursor        (when-not leaf? "pointer")
+                    :box-shadow    (when selected? "0 0 0 3px rgba(37,99,235,.15)")
+                    :overflow      "hidden"}}
+      (when status
+        [:div {:style {:position "absolute" :top 0 :right 0 :bottom 0 :width 6 :background status}}])
+      (when has-value?
+        [:div {:style {:padding     "5px 10px"
+                       :font-family "monospace"
+                       :font-size   11
+                       :color       "#475569"
+                       :word-break  "break-all"}}
+         (short-value value)])]]))
 
-(defn- edge-line [pos-a pos-b]
+(defn- right-anchor [pos]
+  {:x (+ (:x pos) node-width) :y (+ (:y pos) box-y-offset (/ node-height 2))})
+
+(defn- left-anchor [pos]
+  {:x (:x pos) :y (+ (:y pos) box-y-offset (/ node-height 2))})
+
+(defn- edge-path [from-leaf? pos-a pos-b]
   (when (and pos-a pos-b)
-    (let [x1 (+ (:x pos-a) node-width) y1 (+ (:y pos-a) (/ node-height 2))
-          x2 (:x pos-b)                y2 (+ (:y pos-b) (/ node-height 2))]
-      [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2
-              :stroke "#cbd5e1" :strokeWidth 1.5
-              :markerEnd "url(#fire-arrow)"}])))
+    (let [{x1 :x y1 :y} (right-anchor pos-a)
+          {x2 :x y2 :y} (left-anchor pos-b)
+          dx            (/ (- x2 x1) 2)
+          color         (if from-leaf? "#f59e0b" "#1e293b")
+          marker        (if from-leaf? "url(#fire-arrow-amber)" "url(#fire-arrow-slate)")]
+      [:path {:d (str "M" x1 "," y1
+                       " C" (+ x1 dx) "," y1
+                       " " (- x2 dx) "," y2
+                       " " x2 "," y2)
+              :fill "none" :stroke color :strokeWidth 1.75 :markerEnd marker}])))
 
 (defn graph-column-view
   "`graph` is one entry from :get-graph-definitions's :graphs — {:graph/id
@@ -123,7 +155,7 @@
         xs     (map :x (vals pos))
         ys     (map :y (vals pos))
         width  (+ (apply max 0 xs) node-width 4)
-        height (+ (apply max 0 ys) node-height top-pad)]
+        height (+ (apply max 0 ys) box-y-offset node-height 8)]
     [:div
      [:div {:style {:font-weight 700 :margin-bottom 10}}
       (str (name (:graph/id graph)) " (v" (:graph/version graph) ")")]
@@ -131,12 +163,15 @@
       [:svg {:width width :height height
              :style {:position "absolute" :top 0 :left 0 :pointer-events "none"}}
        [:defs
-        [:marker {:id "fire-arrow" :markerWidth 8 :markerHeight 8
+        [:marker {:id "fire-arrow-amber" :markerWidth 8 :markerHeight 8
                   :refX 7 :refY 4 :orient "auto"}
-         [:path {:d "M0,0 L8,4 L0,8 Z" :fill "#cbd5e1"}]]]
+         [:path {:d "M0,0 L8,4 L0,8 Z" :fill "#f59e0b"}]]
+        [:marker {:id "fire-arrow-slate" :markerWidth 8 :markerHeight 8
+                  :refX 7 :refY 4 :orient "auto"}
+         [:path {:d "M0,0 L8,4 L0,8 Z" :fill "#1e293b"}]]]
        (for [[a b] edges*]
          ^{:key (str a "->" b)}
-         [edge-line (get pos a) (get pos b)])]
+         [edge-path (contains? leaves a) (get pos a) (get pos b)])]
       (for [[k p] pos]
         ^{:key k}
         [node-box {:node-key   k

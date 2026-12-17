@@ -33,27 +33,53 @@
                    :color (case status :open "#16a34a" :error "#b91c1c" "#94a3b8")}}
    (case status :open "● live" :error "● error" "○ not connected")])
 
-(defn- process-panel []
-  (let [process-id @(re-frame/subscribe [::subs/process-id])
-        outbox      @(re-frame/subscribe [::subs/outbox])
+;; ── Top bar — Hydrant-style: an "Entity:"-labelled id field + refresh on the
+;; left, the app title centered, sign-out on the right, instead of the plain
+;; <h2>+button row this used to be. The process-id input/Load button that used
+;; to live in a separate panel below now lives here, as "Entity:"/"Refresh".
+(defn- top-bar []
+  (let [process-id    @(re-frame/subscribe [::subs/process-id])
         stream-status @(re-frame/subscribe [::subs/stream-status])]
-    [:div {:style {:margin-bottom 20}}
-     [:input {:placeholder "process-id" :value process-id
-              :style {:padding 8 :width 280 :margin-right 8 :font-family "monospace"}
-              :on-change #(re-frame/dispatch [::events/set-process-id (.. % -target -value)])}]
-     [:button {:on-click #(re-frame/dispatch [::events/load-process-evaluations])} "Load"]
-     [stream-indicator stream-status]
-     (when (seq outbox)
-       [:div {:style {:margin-top 12}}
-        [:div {:style {:font-weight 600 :margin-bottom 4}} "Outbox"]
-        [:table {:style {:font-family "monospace" :font-size 12 :border-collapse "collapse"}}
-         [:tbody
-          (for [row outbox]
-            ^{:key (:id row)}
-            [:tr
-             [:td {:style {:padding "2px 10px 2px 0"}} (:status row)]
-             [:td {:style {:padding "2px 10px 2px 0"}} (:effect-type row)]
-             [:td {:style {:padding "2px 10px 2px 0" :color "#64748b"}} (:created-at row)]])]]])]))
+    [:div {:style {:display         "flex"
+                   :align-items     "center"
+                   :justify-content "space-between"
+                   :padding         "10px 20px"
+                   :background      "#fff"
+                   :border-bottom   "1px solid #e2e8f0"
+                   :flex            "0 0 auto"}}
+     [:div {:style {:display "flex" :align-items "center" :gap 8}}
+      [:span {:style {:font-size 12 :color "#64748b"}} "Entity:"]
+      [:input {:placeholder "process-id" :value process-id
+               :style {:padding       "6px 8px"
+                       :width         260
+                       :font-family   "monospace"
+                       :font-size     12
+                       :border        "1px solid #cbd5e1"
+                       :border-radius 4}
+               :on-change #(re-frame/dispatch [::events/set-process-id (.. % -target -value)])}]
+      [:button {:style {:padding "6px 12px" :border-radius 4}
+                :on-click #(re-frame/dispatch [::events/load-process-evaluations])}
+       "Refresh"]
+      [stream-indicator stream-status]]
+     [:div {:style {:font-weight 700 :font-size 18 :letter-spacing 0.5 :color "#1e293b"}}
+      "FIRE process console"]
+     [:button {:style {:padding "6px 14px" :border-radius 4}
+               :on-click #(re-frame/dispatch [::events/sign-out])}
+      "Sign out"]]))
+
+(defn- outbox-panel []
+  (let [outbox @(re-frame/subscribe [::subs/outbox])]
+    (when (seq outbox)
+      [:div {:style {:margin-bottom 20}}
+       [:div {:style {:font-weight 600 :margin-bottom 4}} "Outbox"]
+       [:table {:style {:font-family "monospace" :font-size 12 :border-collapse "collapse"}}
+        [:tbody
+         (for [row outbox]
+           ^{:key (:id row)}
+           [:tr
+            [:td {:style {:padding "2px 10px 2px 0"}} (:status row)]
+            [:td {:style {:padding "2px 10px 2px 0"}} (:effect-type row)]
+            [:td {:style {:padding "2px 10px 2px 0" :color "#64748b"}} (:created-at row)]])]]])))
 
 (defonce ^:private inspector-el (atom nil))
 
@@ -65,16 +91,18 @@
   []
   (let [selected-node @(re-frame/subscribe [::subs/selected-node])
         shown?        (some? selected-node)]
-    [:div {:style {:flex (if shown? "0 0 420px" "0 0 0") :overflow "hidden"}}
-     [:div {:style {:font-weight 600 :margin-bottom 8 :display (if shown? "block" "none")}}
+    [:div {:style {:flex       (if shown? "0 0 420px" "0 0 0")
+                   :overflow   "hidden"
+                   :background "#fff"
+                   :border-left "1px solid #e2e8f0"
+                   :display    "flex"
+                   :flex-direction "column"}}
+     [:div {:style {:font-weight 600 :padding "10px 14px" :border-bottom "1px solid #e2e8f0"
+                    :display (if shown? "block" "none")}}
       "Inspector"]
      [:div {:ref   (fn [el] (when el (reset! inspector-el el)))
-            :style {:width         420
-                    :height        "calc(100vh - 180px)"
-                    :border        "1px solid #e2e8f0"
-                    :border-radius 6
-                    :overflow      "hidden"
-                    :display       (if shown? "block" "none")}}]]))
+            :style {:flex    "1 1 auto"
+                    :display (if shown? "block" "none")}}]]))
 
 (defn- graphs-view []
   (let [graphs         @(re-frame/subscribe [::subs/graphs])
@@ -100,13 +128,11 @@
                                    (inspector/inspect! @inspector-el node-key (get node-values node-key)))))}]]))]))
 
 (defn- console-view []
-  [:div {:style {:max-width 1400 :margin "32px auto" :font-family "sans-serif" :padding "0 16px"}}
-   [:div {:style {:display "flex" :justify-content "space-between" :align-items "center" :margin-bottom 20}}
-    [:h2 "FIRE process console"]
-    [:button {:on-click #(re-frame/dispatch [::events/sign-out])} "Sign out"]]
-   [:div {:style {:display "flex" :gap 24 :align-items "flex-start"}}
-    [:div {:style {:flex "1 1 auto" :min-width 0}}
-     [process-panel]
+  [:div {:style {:display "flex" :flex-direction "column" :height "100vh" :font-family "sans-serif"}}
+   [top-bar]
+   [:div {:style {:flex "1 1 auto" :display "flex" :min-height 0}}
+    [:div {:style {:flex "1 1 auto" :min-width 0 :overflow "auto" :background "#faf5ff" :padding 20}}
+     [outbox-panel]
      [graphs-view]]
     [inspector-panel]]])
 
