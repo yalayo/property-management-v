@@ -135,6 +135,21 @@
    (get-in db [:admin :org-features-email])))
 
 (re-frame/reg-sub
+ ::admin-user-feature-access
+ (fn [db _]
+   (get-in db [:admin :user-feature-access])))
+
+(re-frame/reg-sub
+ ::admin-user-feature-access-loading?
+ (fn [db _]
+   (get-in db [:admin :user-feature-access-loading?] false)))
+
+(re-frame/reg-sub
+ ::admin-user-feature-access-error
+ (fn [db _]
+   (some-> (get-in db [:admin :user-feature-access-error]) name)))
+
+(re-frame/reg-sub
  ::org-users
  (fn [db _]
    (get-in db [:team :users] [])))

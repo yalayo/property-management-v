@@ -78,6 +78,7 @@
    :org-features          :get-org-features
    :admin-features        :admin-list-features
    :admin-org-features    :admin-list-org-features
+   :admin-user-features   :admin-list-user-features
    :admin-leads           :admin-list-leads
    :admin-satisfaction-votes :admin-list-satisfaction-votes
    :survey-questions      :get-survey-questions

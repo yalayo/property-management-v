@@ -23,6 +23,11 @@
 
 (defn- fresh-storage [] (ig/init-key ::storage-iface/memory {}))
 
+(defn- fresh-storage-with-account []
+  (ig/init-key ::storage-iface/memory
+               {:tx-data [{:db/id (:user-id plain-user) :db/type "account"
+                           :account/email (:email plain-user) :account/name "Member"}]}))
+
 (deftest observe-is-blocked-without-a-user-override
   (async done
     (let [storage (fresh-storage)]
@@ -123,6 +128,84 @@
           (.then (fn [result]
                    (is (true? (get-in result ["proc-diff" :same?]))
                        "a graph compared against itself always agrees")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest admin-set-user-feature-nil-clears-the-override
+  (async done
+    (let [storage (fresh-storage)]
+      (-> (dispatch! storage :admin-set-user-feature
+                     {:user-id (:user-id plain-user) :feature-key "fire-architecture" :enabled true}
+                     super-admin)
+          (.then (fn [_] (dispatch! storage :observe
+                                    {:process-id "proc-clear" :graph-id billing-graph/graph-id :facts []}
+                                    plain-user)))
+          (.then (fn [result]
+                   (is (= :ok (:status result)) "granted before clearing")
+                   (dispatch! storage :admin-set-user-feature
+                              {:user-id (:user-id plain-user) :feature-key "fire-architecture" :enabled nil}
+                              super-admin)))
+          (.then (fn [_] (dispatch! storage :observe
+                                    {:process-id "proc-clear-2" :graph-id billing-graph/graph-id :facts []}
+                                    plain-user)))
+          (.then (fn [result]
+                   (is (= :feature-disabled (:error result))
+                       "clearing the override (not just setting false) reverts to default-off")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest admin-set-user-feature-by-email-grants-access
+  (async done
+    (let [storage (fresh-storage-with-account)]
+      (-> (dispatch! storage :admin-set-user-feature
+                     {:email (:email plain-user) :feature-key "fire-architecture" :enabled true}
+                     super-admin)
+          (.then (fn [result]
+                   (is (= {:ok true} result))
+                   (dispatch! storage :observe
+                              {:process-id "proc-email" :graph-id billing-graph/graph-id :facts []}
+                              plain-user)))
+          (.then (fn [result]
+                   (is (= :ok (:status result)) "email-granted user can now observe")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest admin-set-user-feature-reports-not-found-for-an-unknown-email
+  (async done
+    (let [storage (fresh-storage)]
+      (-> (dispatch! storage :admin-set-user-feature
+                     {:email "nobody@test.local" :feature-key "fire-architecture" :enabled true}
+                     super-admin)
+          (.then (fn [result]
+                   (is (= :not-found (:error result)))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest admin-list-user-features-reflects-the-override
+  (async done
+    (let [storage (fresh-storage-with-account)]
+      (-> (dispatch! storage :admin-list-user-features {:email (:email plain-user)} super-admin)
+          (.then (fn [result]
+                   (let [f (->> (:features result) (some #(when (= "fire-architecture" (:key %)) %)))]
+                     (is (= (:user-id plain-user) (:user-id result)))
+                     (is (some? f))
+                     (is (false? (:effective f)) "no override yet, default-on false")
+                     (dispatch! storage :admin-set-user-feature
+                                {:email (:email plain-user) :feature-key "fire-architecture" :enabled true}
+                                super-admin))))
+          (.then (fn [_] (dispatch! storage :admin-list-user-features {:email (:email plain-user)} super-admin)))
+          (.then (fn [result]
+                   (let [f (->> (:features result) (some #(when (= "fire-architecture" (:key %)) %)))]
+                     (is (true? (:effective f)) "override now makes it effective")
+                     (done))))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest admin-list-user-features-is-superadmin-only
+  (async done
+    (let [storage (fresh-storage-with-account)]
+      (-> (dispatch! storage :admin-list-user-features {:email (:email plain-user)} plain-user)
+          (.then (fn [result]
+                   (is (= :forbidden (:error result)))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 

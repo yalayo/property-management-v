@@ -375,6 +375,51 @@
                [::load-org-feature-overrides email]
                [::org-feature-overrides-error]]}))
 
+;; Super-admin: per-user overrides (e.g. fire-architecture) — a feature in
+;; userScopedFeatureKeys has no per-org override concept, only this.
+(re-frame/reg-event-fx
+ ::load-user-feature-access
+ (fn [{:keys [db]} [_ email]]
+   {:db       (-> db
+                  (assoc-in [:admin :user-feature-access-loading?] true)
+                  (assoc-in [:admin :user-feature-access-error] nil))
+    :dispatch [::core-events/query
+               {:entity :admin-user-features :email email}
+               [::user-feature-access-loaded]
+               [::user-feature-access-error]]}))
+
+(re-frame/reg-event-db
+ ::user-feature-access-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:admin :user-feature-access] response)
+       (assoc-in [:admin :user-feature-access-loading?] false))))
+
+(re-frame/reg-event-db
+ ::user-feature-access-error
+ (fn [db [_ error]]
+   (-> db
+       (assoc-in [:admin :user-feature-access] nil)
+       (assoc-in [:admin :user-feature-access-loading?] false)
+       (assoc-in [:admin :user-feature-access-error] (get-in error [:response :error])))))
+
+(re-frame/reg-event-fx
+ ::admin-set-user-feature
+ (fn [{:keys [_db]} [_ email feature-key enabled]]
+   {:dispatch [::core-events/command
+               :admin-set-user-feature
+               {:email email :feature-key feature-key :enabled enabled}
+               [::load-user-feature-access email]
+               [::user-feature-access-error]]}))
+
+(re-frame/reg-event-db
+ ::clear-user-feature-access
+ (fn [db _]
+   (-> db
+       (assoc-in [:admin :user-feature-access] nil)
+       (assoc-in [:admin :user-feature-access-loading?] false)
+       (assoc-in [:admin :user-feature-access-error] nil))))
+
 ;; ---------------------------------------------------------------------------
 ;; Impersonation
 ;; ---------------------------------------------------------------------------

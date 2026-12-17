@@ -131,6 +131,9 @@
         admin-features-loading? @(re-frame/subscribe [::subs/admin-features-loading?])
         admin-org-features   @(re-frame/subscribe [::subs/admin-org-features])
         admin-org-features-loading? @(re-frame/subscribe [::subs/admin-org-features-loading?])
+        admin-user-feature-access @(re-frame/subscribe [::subs/admin-user-feature-access])
+        admin-user-feature-access-loading? @(re-frame/subscribe [::subs/admin-user-feature-access-loading?])
+        admin-user-feature-access-error   @(re-frame/subscribe [::subs/admin-user-feature-access-error])
         admin-password-status @(re-frame/subscribe [::subs/admin-password-status])
         admin-leads           @(re-frame/subscribe [::subs/admin-leads])
         admin-leads-loading?  @(re-frame/subscribe [::subs/admin-leads-loading?])
@@ -1213,6 +1216,15 @@
                                                            (re-frame/dispatch [::events/load-org-feature-overrides email]))
                                     :onSetOrgFeature     (fn [email feature-key enabled]
                                                            (re-frame/dispatch [::events/admin-set-org-feature email feature-key enabled]))
+                                    :userScopedFeatureKeys     #js ["fire-architecture"]
+                                    :userFeatureAccess         (when admin-user-feature-access (clj->js admin-user-feature-access))
+                                    :userFeatureAccessLoading  admin-user-feature-access-loading?
+                                    :userFeatureAccessError    admin-user-feature-access-error
+                                    :onLoadUserFeatureAccess   (fn [email]
+                                                                 (re-frame/dispatch [::events/load-user-feature-access email]))
+                                    :onSetUserFeature          (fn [email feature-key enabled]
+                                                                 (re-frame/dispatch [::events/admin-set-user-feature email feature-key enabled]))
+                                    :onClearUserFeatureAccess  #(re-frame/dispatch [::events/clear-user-feature-access])
                                     ;; lead maps/emails already come back flat from the
                                     ;; backend (see app.controller.core/normalize-lead) —
                                     ;; no namespaced keys to strip here.

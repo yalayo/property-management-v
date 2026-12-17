@@ -166,6 +166,15 @@ type Props = {
   orgFeaturesLoading?: boolean;
   onLoadOrgFeatures?: (email: string) => void;
   onSetOrgFeature?: (email: string, featureKey: string, enabled: boolean | null) => void;
+  // Per-user feature overrides (e.g. fire-architecture) — a feature in
+  // userScopedFeatureKeys has no per-org override concept, only this.
+  userScopedFeatureKeys?: string[];
+  userFeatureAccess?: { email: string; "user-id": string | number; features: OrgFeature[] } | null;
+  userFeatureAccessLoading?: boolean;
+  userFeatureAccessError?: string | null;
+  onLoadUserFeatureAccess?: (email: string) => void;
+  onSetUserFeature?: (email: string, featureKey: string, enabled: boolean | null) => void;
+  onClearUserFeatureAccess?: () => void;
   // Leads CRM
   leads?: Lead[];
   leadsLoading?: boolean;
@@ -259,6 +268,8 @@ function FeatureManagementCard({
   onCreate,
   onUpdate,
   onDelete,
+  userScopedFeatureKeys = [],
+  onManageUserAccess,
 }: {
   features: Feature[];
   loading: boolean;
@@ -266,6 +277,8 @@ function FeatureManagementCard({
   onCreate?: Props["onCreateFeature"];
   onUpdate?: Props["onUpdateFeature"];
   onDelete?: Props["onDeleteFeature"];
+  userScopedFeatureKeys?: string[];
+  onManageUserAccess?: (featureKey: string, featureName: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ key: "", name: "", description: "", category: "module", defaultOn: true });
@@ -374,6 +387,17 @@ function FeatureManagementCard({
                         {f.description && <p className="text-xs text-muted-foreground truncate mt-0.5">{f.description}</p>}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {userScopedFeatureKeys.includes(f.key) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs border-amber-300 text-amber-700 hover:bg-amber-100"
+                            onClick={() => onManageUserAccess?.(f.key, f.name || f.key)}
+                          >
+                            <UserCheck className="h-3.5 w-3.5 mr-1" />
+                            Users
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"
@@ -968,6 +992,108 @@ function FeatureOverridesDialog({
   );
 }
 
+function UserFeatureAccessDialog({
+  featureKey,
+  featureName,
+  open,
+  onClose,
+  data,
+  loading,
+  error,
+  onLookup,
+  onSet,
+}: {
+  featureKey: string | null;
+  featureName: string;
+  open: boolean;
+  onClose: () => void;
+  data?: { email: string; "user-id": string | number; features: OrgFeature[] } | null;
+  loading?: boolean;
+  error?: string | null;
+  onLookup: (email: string) => void;
+  onSet: (email: string, key: string, enabled: boolean | null) => void;
+}) {
+  const [email, setEmail] = useState("");
+
+  useEffect(() => { if (open) setEmail(""); }, [open, featureKey]);
+
+  const submitLookup = () => {
+    const trimmed = email.trim();
+    if (trimmed) onLookup(trimmed);
+  };
+
+  const found = data && featureKey ? data.features.find((f) => f.key === featureKey) : undefined;
+  const stateOf = (f: OrgFeature): "default" | "on" | "off" =>
+    f.override === true ? "on" : f.override === false ? "off" : "default";
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-sm font-semibold flex items-center gap-2">
+            <UserCheck className="h-4 w-4 text-amber-600" />
+            {featureName} — per-user access
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            This feature is granted per individual user, not per organization. Look up a user by
+            email, then grant, revoke, or clear their override.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex gap-2 py-1">
+          <Input
+            className="h-8 text-sm"
+            placeholder="user@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") submitLookup(); }}
+            autoFocus
+          />
+          <Button size="sm" className="h-8 bg-amber-600 hover:bg-amber-700 text-white" onClick={submitLookup} disabled={!email.trim()}>
+            Look up
+          </Button>
+        </div>
+
+        {loading && <p className="text-sm text-muted-foreground text-center py-4">Loading…</p>}
+
+        {!loading && error === "not-found" && (
+          <p className="text-sm text-destructive text-center py-4">No user with that email.</p>
+        )}
+
+        {!loading && found && (
+          <div className="rounded-lg border px-3 py-2 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${found.effective ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-500"}`}>
+                {found.effective ? "on for this user" : "off for this user"}
+              </span>
+              {found.enabled === false && <span className="text-[10px] text-destructive">globally off</span>}
+            </div>
+            <div className="flex rounded-md border overflow-hidden">
+              {(["default", "on", "off"] as const).map((opt) => {
+                const st = stateOf(found);
+                const masterOff = found.enabled === false;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={masterOff && opt !== "default"}
+                    onClick={() => onSet(data!.email, featureKey!, opt === "default" ? null : opt === "on")}
+                    className={`flex-1 px-2 py-1 text-xs capitalize transition-colors ${
+                      st === opt ? "bg-amber-600 text-white" : "bg-white text-muted-foreground hover:bg-amber-50"
+                    } ${masterOff && opt !== "default" ? "opacity-40 cursor-not-allowed" : ""}`}
+                  >
+                    {opt === "default" ? `default (${found["default-on"] !== false ? "on" : "off"})` : opt}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function PasswordDialog({
   email,
   status,
@@ -1089,6 +1215,13 @@ export default function AdminPanel({
   orgFeaturesLoading = false,
   onLoadOrgFeatures,
   onSetOrgFeature,
+  userScopedFeatureKeys = [],
+  userFeatureAccess,
+  userFeatureAccessLoading = false,
+  userFeatureAccessError,
+  onLoadUserFeatureAccess,
+  onSetUserFeature,
+  onClearUserFeatureAccess,
   leads = [],
   leadsLoading = false,
   onLoadLeads,
@@ -1112,6 +1245,7 @@ export default function AdminPanel({
 }: Props) {
   const [setting, setSetting] = useState<string | null>(null);
   const [featuresEmail, setFeaturesEmail] = useState<string | null>(null);
+  const [userAccessFeature, setUserAccessFeature] = useState<{ key: string; name: string } | null>(null);
   const [passwordEmail, setPasswordEmail] = useState<string | null>(null);
   const [extendEmail, setExtendEmail] = useState<string | null>(null);
   const [extendDays, setExtendDays] = useState("7");
@@ -1677,6 +1811,8 @@ export default function AdminPanel({
         onCreate={onCreateFeature}
         onUpdate={onUpdateFeature}
         onDelete={onDeleteFeature}
+        userScopedFeatureKeys={userScopedFeatureKeys}
+        onManageUserAccess={(key, name) => { onClearUserFeatureAccess?.(); setUserAccessFeature({ key, name }); }}
       />
 
       {featuresEmail && (
@@ -1688,6 +1824,20 @@ export default function AdminPanel({
           onClose={() => setFeaturesEmail(null)}
           onLoad={onLoadOrgFeatures}
           onSet={onSetOrgFeature}
+        />
+      )}
+
+      {userAccessFeature && (
+        <UserFeatureAccessDialog
+          featureKey={userAccessFeature.key}
+          featureName={userAccessFeature.name}
+          open={!!userAccessFeature}
+          onClose={() => { setUserAccessFeature(null); onClearUserFeatureAccess?.(); }}
+          data={userFeatureAccess}
+          loading={userFeatureAccessLoading}
+          error={userFeatureAccessError}
+          onLookup={(email) => onLoadUserFeatureAccess?.(email)}
+          onSet={(email, key, enabled) => onSetUserFeature?.(email, key, enabled)}
         />
       )}
 

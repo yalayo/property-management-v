@@ -3077,25 +3077,77 @@
              ovs (user-feature-overrides storage (:user-id user))]
             {:features (features/resolve-user-enabled fs ovs)}))
 
-(defn- handle-admin-set-user-feature!
-  "Superadmin-only: grants or revokes `feature-key` for one user-id. Upserts
-  the feature-user-override entity (creates it on first grant/revoke)."
+(defn- resolve-user-id-by-email [storage email]
+  (js-await [account-eids ((:find-by-attr storage) :account/email email)]
+            (first account-eids)))
+
+(defn- handle-admin-list-user-features!
+  "Superadmin-only: every *user-scoped* feature's (see
+  features/user-scoped-feature-keys — currently just fire-architecture)
+  effective on/off for one user, by email. The per-user mirror of
+  handle-admin-list-org-features!, restricted to user-scoped keys only:
+  org-scoped features (the majority of the catalog) have no per-user
+  override concept, so they're left out of this list rather than shown with
+  a toggle that wouldn't do anything."
   [storage data user]
   (admin-guard user
     (fn []
-      (let [{:keys [user-id feature-key enabled]} data]
-        (js-await [ov-eids ((:q storage) {:where [['?e :feature-user-override/user-id      user-id]
-                                                   ['?e :feature-user-override/feature-key feature-key]]})]
-                  (if-let [oeid (first ov-eids)]
-                    (js-await [_ ((:transact! storage)
-                                  [{:db/id oeid :feature-user-override/enabled (boolean enabled)}] nil)]
-                              {:ok true})
-                    (js-await [_ ((:transact! storage)
-                                  [{:db/type                           "feature-user-override"
-                                    :feature-user-override/user-id     user-id
-                                    :feature-user-override/feature-key feature-key
-                                    :feature-user-override/enabled     (boolean enabled)}] nil)]
-                              {:ok true})))))))
+      (let [{:keys [email]} data]
+        (js-await [user-id (resolve-user-id-by-email storage email)]
+                  (if (nil? user-id)
+                    {:error :not-found}
+                    (js-await [_   (ensure-features-seeded! storage)
+                               fs  (all-features storage)
+                               ovs (user-feature-overrides storage user-id)]
+                              (let [ov-by-key (into {} (map (fn [o] [(:feature-user-override/feature-key o) o]) ovs))
+                                    fs         (filterv #(contains? features/user-scoped-feature-keys (:feature/key %)) fs)]
+                                {:email    email
+                                 :user-id  user-id
+                                 :features (mapv (fn [f]
+                                                    (let [ov (get ov-by-key (:feature/key f))]
+                                                      {:key         (:feature/key f)
+                                                       :name        (:feature/name f)
+                                                       :description (:feature/description f)
+                                                       :category    (:feature/category f)
+                                                       :default-on  (:feature/default-on f)
+                                                       :enabled     (:feature/enabled f)
+                                                       :override    (when ov (:feature-user-override/enabled ov))
+                                                       :effective   (features/user-feature-effective? f ov)}))
+                                                  fs)}))))))))
+
+(defn- handle-admin-set-user-feature!
+  "Superadmin-only: grants, revokes, or clears `feature-key` for one user.
+  `enabled` true/false upserts an explicit override; `enabled` nil (vs. an
+  explicit `false`) removes any override entirely, reverting the user to the
+  feature's global default — the same three-state default/on/off semantics
+  handle-admin-set-org-feature! already has for orgs. Accepts either
+  `user-id` directly, or `email` (resolved to the account's id here — the
+  AdminPanel, like every other admin action in this panel, works by email
+  rather than asking the admin to know a user's internal id)."
+  [storage data user]
+  (admin-guard user
+    (fn []
+      (let [{:keys [user-id email feature-key enabled]} data]
+        (js-await [user-id' (if user-id (js/Promise.resolve user-id) (resolve-user-id-by-email storage email))]
+                  (if (nil? user-id')
+                    {:error :not-found}
+                    (js-await [ov-eids ((:q storage) {:where [['?e :feature-user-override/user-id      user-id']
+                                                               ['?e :feature-user-override/feature-key feature-key]]})]
+                              (let [oeid (first ov-eids)]
+                                (if (nil? enabled)
+                                  (if oeid
+                                    (js-await [_ ((:excise! storage) oeid nil)] {:ok true})
+                                    (js/Promise.resolve {:ok true}))
+                                  (if oeid
+                                    (js-await [_ ((:transact! storage)
+                                                  [{:db/id oeid :feature-user-override/enabled (boolean enabled)}] nil)]
+                                              {:ok true})
+                                    (js-await [_ ((:transact! storage)
+                                                  [{:db/type                           "feature-user-override"
+                                                    :feature-user-override/user-id     user-id'
+                                                    :feature-user-override/feature-key feature-key
+                                                    :feature-user-override/enabled     (boolean enabled)}] nil)]
+                                              {:ok true})))))))))))
 
 (defn- handle-observe!
   "FIRE entry point — records an observation and evaluates its process's
@@ -3369,6 +3421,7 @@
     :get-public-features             (handle-get-public-features! storage)
     :get-my-features                 (handle-get-my-features! storage user)
     :admin-set-user-feature          (handle-admin-set-user-feature! storage data user)
+    :admin-list-user-features        (handle-admin-list-user-features! storage data user)
     :observe                         (handle-observe! storage data user)
     :get-graph-definitions           (handle-get-graph-definitions! storage user)
     :get-process-evaluations         (handle-get-process-evaluations! storage data user)
