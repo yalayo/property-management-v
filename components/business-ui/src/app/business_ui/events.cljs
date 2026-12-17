@@ -196,8 +196,10 @@
     (let [process-id (:process-id db)
           token      (get-in db [:auth :token])]
       (when (seq process-id)
-        {:dispatch [::command :get-process-evaluations {:process-id process-id :limit 20}
-                    [::process-evaluations-loaded] [::process-evaluations-failed]]
+        {:dispatch-n [[::command :get-process-evaluations {:process-id process-id :limit 20}
+                       [::process-evaluations-loaded] [::process-evaluations-failed]]
+                      [::command :get-process-history {:process-id process-id}
+                       [::process-history-loaded] [::process-history-failed]]]
          ::open-process-stream {:process-id process-id :token token}}))))
 
 (re-frame/reg-event-db ::process-evaluations-loaded
@@ -211,6 +213,15 @@
   (fn [db [_ error]]
     (js/console.warn "Loading process evaluations failed:" (clj->js error))
     db))
+
+(re-frame/reg-event-db ::process-history-loaded
+  (fn [db [_ {:keys [history]}]]
+    (assoc db :history history)))
+
+(re-frame/reg-event-db ::process-history-failed
+  (fn [db [_ error]]
+    (js/console.warn "Loading process history failed:" (clj->js error))
+    (assoc db :history [])))
 
 (re-frame/reg-event-db ::select-node
   (fn [db [_ node-key]]

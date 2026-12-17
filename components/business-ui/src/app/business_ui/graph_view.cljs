@@ -104,7 +104,8 @@
                     :overflow      "hidden"
                     :text-overflow "ellipsis"}}
       (str node-key)]
-     [:div {:on-click (when-not leaf? #(on-select node-key))
+     [:div {:data-fire-node "true"
+            :on-click (when-not leaf? #(on-select node-key))
             :style {:position      "relative"
                     :height        node-height
                     :box-sizing    "border-box"

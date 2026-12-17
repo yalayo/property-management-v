@@ -3179,6 +3179,18 @@
                    outbox      ((:recent-outbox storage) process-id {})]
                   {:evaluations evaluations :outbox outbox})))))
 
+(defn- handle-get-process-history!
+  "Full attribute-change timeline for one process-id (every fact ever
+  transacted against it, in tx-id order) — feeds the business-ui
+  visualizer's generation-by-attribute matrix. See
+  app.storage.interface/history."
+  [storage data user]
+  (fire-feature-guard storage user
+    (fn []
+      (let [{:keys [process-id]} data]
+        (js-await [history ((:history storage) process-id)]
+                  {:history history})))))
+
 (defn- handle-admin-diff-process-graphs!
   "Phase 4 shadow-mode safety tool: compares two already-registered graph
   versions (e.g. :billing-readiness vs. a candidate :billing-readiness-v2)
@@ -3425,6 +3437,7 @@
     :observe                         (handle-observe! storage data user)
     :get-graph-definitions           (handle-get-graph-definitions! storage user)
     :get-process-evaluations         (handle-get-process-evaluations! storage data user)
+    :get-process-history             (handle-get-process-history! storage data user)
     :admin-diff-process-graphs       (handle-admin-diff-process-graphs! storage data user)
     :admin-export                    (handle-admin-export! storage data user)
     :admin-import                    (handle-admin-import! storage data user)

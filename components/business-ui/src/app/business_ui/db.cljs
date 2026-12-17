@@ -10,6 +10,7 @@
    :process-id ""
    :evaluations []
    :outbox      []
+   :history     []
    :selected-node nil
    :stream-status :closed})
 

@@ -22,8 +22,14 @@
              :iframe-parent el})
     (add-tap #'p/submit)))
 
-(defn inspect! [el node-key value]
+(defn inspect!
+  "Clears whatever was previously tapped before tapping `value` — Portal's
+  own view otherwise just keeps growing a scrollback of every value ever
+  tapped, so without this, selecting a new node would show it alongside
+  every node inspected before it instead of replacing that view."
+  [el node-key value]
   (open! el)
+  (p/clear)
   (tap> {:node node-key :value value}))
 
 (defn close!
