@@ -3312,6 +3312,17 @@
         (js-await [history ((:history storage) process-id)]
                   {:history history})))))
 
+(defn- handle-list-processes!
+  "All process-ids that have at least one recorded evaluation, most recently
+  evaluated first — lets the business-ui visualizer offer a pick list to
+  debug from instead of requiring a process-id to already be known."
+  [storage data user]
+  (fire-feature-guard storage user
+    (fn []
+      (let [{:keys [limit]} data]
+        (js-await [processes ((:list-processes storage) {:limit limit})]
+                  {:processes processes})))))
+
 (defn- handle-admin-diff-process-graphs!
   "Phase 4 shadow-mode safety tool: compares two already-registered graph
   versions (e.g. :billing-readiness vs. a candidate :billing-readiness-v2)
@@ -3559,6 +3570,7 @@
     :get-graph-definitions           (handle-get-graph-definitions! storage user)
     :get-process-evaluations         (handle-get-process-evaluations! storage data user)
     :get-process-history             (handle-get-process-history! storage data user)
+    :list-processes                  (handle-list-processes! storage data user)
     :admin-diff-process-graphs       (handle-admin-diff-process-graphs! storage data user)
     :admin-export                    (handle-admin-export! storage data user)
     :admin-import                    (handle-admin-import! storage data user)

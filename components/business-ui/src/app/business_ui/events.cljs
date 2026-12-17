@@ -161,7 +161,8 @@
                         (assoc-in [:features :loaded?] true)
                         (assoc-in [:features :set] features'))]
       (cond-> {:db db'}
-        (contains? features' "fire-architecture") (assoc :dispatch [::load-graphs])))))
+        (contains? features' "fire-architecture")
+        (assoc :dispatch-n [[::load-graphs] [::load-processes]])))))
 
 (re-frame/reg-event-db ::my-features-failed
   (fn [db [_ error]]
@@ -185,11 +186,86 @@
     (js/console.warn "Loading graph definitions failed:" (clj->js error))
     (assoc-in db [:graphs :loaded?] true)))
 
+;; ── Known process-ids ────────────────────────────────────────────────────────
+;; Lets the console offer a pick list instead of requiring a process-id to
+;; already be known — see app.controller.core/handle-list-processes!.
+
+(re-frame/reg-event-fx ::load-processes
+  (fn [_ _]
+    {:dispatch [::command :list-processes {} [::processes-loaded] [::processes-failed]]}))
+
+(re-frame/reg-event-db ::processes-loaded
+  (fn [db [_ {:keys [processes]}]]
+    (-> db
+        (assoc-in [:processes :loaded?] true)
+        (assoc-in [:processes :list] processes))))
+
+(re-frame/reg-event-db ::processes-failed
+  (fn [db [_ error]]
+    (js/console.warn "Loading processes failed:" (clj->js error))
+    (assoc-in db [:processes :loaded?] true)))
+
+(re-frame/reg-event-db ::set-processes-panel-open
+  (fn [db [_ open?]]
+    (assoc db :processes-panel-open? open?)))
+
+;; ── Start a process (manual :observe, for debugging) ────────────────────────
+;; The console's own way to kick off a new process-id without first needing
+;; a real tenant/cost/payment/property write elsewhere in the app — posts
+;; the generic :observe command (app.controller.core/handle-observe!) with a
+;; caller-chosen process-id, graph-id and initial leaf facts.
+
+(re-frame/reg-event-db ::open-new-process-form
+  (fn [db _]
+    (assoc db :new-process-form
+           {:open?      true
+            :process-id ""
+            :graph-id   (get-in db [:graphs :list 0 :graph/id])
+            :facts      {}
+            :error      nil})))
+
+(re-frame/reg-event-db ::close-new-process-form
+  (fn [db _] (assoc-in db [:new-process-form :open?] false)))
+
+(re-frame/reg-event-db ::set-new-process-field
+  (fn [db [_ field value]] (assoc-in db [:new-process-form field] value)))
+
+(re-frame/reg-event-db ::set-new-process-fact
+  (fn [db [_ leaf-key value]] (assoc-in db [:new-process-form :facts leaf-key] value)))
+
+(re-frame/reg-event-fx ::start-process
+  (fn [{:keys [db]} _]
+    (let [{:keys [process-id graph-id facts]} (:new-process-form db)]
+      (if (and (seq process-id) graph-id)
+        {:dispatch [::command :observe
+                    {:process-id process-id
+                     :graph-id   graph-id
+                     :facts      (mapv (fn [[k v]] [:db/add process-id k v]) facts)}
+                    [::process-started process-id] [::start-process-failed]]}
+        {:db (assoc-in db [:new-process-form :error] :process-id-and-graph-required)}))))
+
+(re-frame/reg-event-fx ::process-started
+  (fn [{:keys [db]} [_ process-id _result]]
+    {:db         (-> db
+                      (assoc :process-id process-id)
+                      (assoc-in [:new-process-form :open?] false))
+     :dispatch-n [[::load-process-evaluations] [::load-processes]]}))
+
+(re-frame/reg-event-db ::start-process-failed
+  (fn [db [_ error]]
+    (js/console.warn "Starting process failed:" (clj->js error))
+    (assoc-in db [:new-process-form :error] (or (:error (:response error)) :start-failed))))
+
 ;; ── Process evaluations ──────────────────────────────────────────────────────
 
 (re-frame/reg-event-db ::set-process-id
   (fn [db [_ process-id]]
     (assoc db :process-id process-id)))
+
+(re-frame/reg-event-fx ::select-process
+  (fn [{:keys [db]} [_ process-id]]
+    {:db       (assoc db :process-id process-id)
+     :dispatch [::load-process-evaluations]}))
 
 (re-frame/reg-event-fx ::load-process-evaluations
   (fn [{:keys [db]} _]

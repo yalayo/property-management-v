@@ -240,6 +240,20 @@
         (take (or limit 50))
         vec)))
 
+(defn list-processes+
+  "Mirrors eav.cljs's list-processes+: one row per distinct process-id,
+  taken from its most recent evaluation, newest first."
+  [state {:keys [limit]}]
+  (js/Promise.resolve
+   (->> (:evaluations @state)
+        (group-by :process-id)
+        (map (fn [[_ rows]]
+               (select-keys (apply max-key :tx-id rows)
+                             [:process-id :graph-id :tx-id :created-at])))
+        (sort-by :tx-id >)
+        (take (or limit 100))
+        vec)))
+
 (defn mark-outbox-status!+ [state id status]
   (swap! state update :outbox
          (fn [rows]

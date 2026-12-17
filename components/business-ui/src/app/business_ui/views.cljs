@@ -1,5 +1,6 @@
 (ns app.business-ui.views
-  (:require [re-frame.core :as re-frame]
+  (:require [clojure.string :as str]
+            [re-frame.core :as re-frame]
             [app.business-ui.events :as events]
             [app.business-ui.subs :as subs]
             [app.business-ui.graph-view :as graph-view]
@@ -60,6 +61,10 @@
       [:button {:style {:padding "6px 12px" :border-radius 4}
                 :on-click #(re-frame/dispatch [::events/load-process-evaluations])}
        "Refresh"]
+      [:button {:style {:padding "6px 12px" :border-radius 4 :margin-left 4
+                        :background "#4f46e5" :color "#fff" :border "none"}
+                :on-click #(re-frame/dispatch [::events/open-new-process-form])}
+       "+ New process"]
       [stream-indicator stream-status]]
      [:div {:style {:font-weight 700 :font-size 18 :letter-spacing 0.5 :color "#1e293b"}}
       "FIRE process console"]
@@ -119,6 +124,64 @@
             :style {:flex    "1 1 auto"
                     :display (if shown? "block" "none")}}]]))
 
+;; ── Processes panel — all known process-ids (one row per process that has
+;; ever had an evaluation recorded), newest first, so a process can be found
+;; and loaded for debugging without already knowing its id. Clicking a row
+;; is the same as typing its id into the "Entity:" field and hitting Refresh.
+(defn- processes-panel []
+  (let [processes   @(re-frame/subscribe [::subs/processes])
+        loaded?     @(re-frame/subscribe [::subs/processes-loaded?])
+        current-pid @(re-frame/subscribe [::subs/process-id])
+        open?       @(re-frame/subscribe [::subs/processes-panel-open?])]
+    (if (not open?)
+      ;; Collapsed strip — the only way to reopen it, since the X below is
+      ;; the only way to close it.
+      [:div {:on-click #(re-frame/dispatch [::events/set-processes-panel-open true])
+             :style {:display "flex" :align-items "center" :justify-content "space-between"
+                     :padding "10px 14px" :border-bottom "1px solid #e2e8f0"
+                     :cursor "pointer" :color "#64748b"}}
+       [:span {:style {:font-weight 600 :font-size 13}} "Processes"]
+       [:span {:style {:font-size 12}} "▸"]]
+      [:div {:style {:flex "0 0 220px" :display "flex" :flex-direction "column"
+                     :min-height 0 :border-bottom "1px solid #e2e8f0"}}
+       [:div {:style {:display "flex" :align-items "center" :justify-content "space-between"
+                      :padding "10px 14px" :border-bottom "1px solid #e2e8f0"}}
+        [:span {:style {:font-weight 600}} "Processes"]
+        [:div {:style {:display "flex" :align-items "center" :gap 4}}
+         [:button {:title "Refresh"
+                   :on-click #(re-frame/dispatch [::events/load-processes])
+                   :style {:border "none" :background "none" :cursor "pointer"
+                           :color "#64748b" :font-size 13}}
+          "↻"]
+         [:button {:title "Close"
+                   :on-click #(re-frame/dispatch [::events/set-processes-panel-open false])
+                   :style {:border "none" :background "none" :cursor "pointer"
+                           :font-size 16 :line-height 1 :color "#64748b" :padding "0 2px"}}
+          "×"]]]
+       [:div {:style {:overflow "auto" :flex "1 1 auto"}}
+        (cond
+          (empty? processes)
+          [:p {:style {:padding "10px 14px" :color "#94a3b8" :font-size 12}}
+           (if loaded? "No processes yet." "Loading...")]
+
+          :else
+          [:table {:style {:width "100%" :border-collapse "collapse"
+                           :font-family "monospace" :font-size 11}}
+           [:tbody
+            (for [{:keys [process-id graph-id]} processes]
+              ^{:key process-id}
+              [:tr {:on-click #(re-frame/dispatch [::events/select-process process-id])
+                    :title    process-id
+                    :style    {:cursor "pointer"
+                               :background (when (= process-id current-pid) "#fef3c7")}}
+               [:td {:style {:padding "6px 10px" :border-bottom "1px solid #f1f5f9"
+                             :white-space "nowrap" :overflow "hidden" :text-overflow "ellipsis"
+                             :max-width 150}}
+                process-id]
+               [:td {:style {:padding "6px 10px" :border-bottom "1px solid #f1f5f9"
+                             :color "#64748b" :text-align "right"}}
+                (name graph-id)]])]])]])))
+
 (defn- graphs-view []
   (let [graphs         @(re-frame/subscribe [::subs/graphs])
         evaluation     @(re-frame/subscribe [::subs/latest-evaluation])
@@ -149,8 +212,7 @@
       (let [gens        (->> history (map :tx-id) distinct sort)
             attrs       (->> history (map :attribute) distinct sort)
             changed-set (into #{} (map (juxt :attribute :tx-id)) history)]
-        [:div {:style {:flex "0 0 280px" :border-right "1px solid #e2e8f0"
-                       :background "#fff" :display "flex" :flex-direction "column"
+        [:div {:style {:flex "1 1 auto" :display "flex" :flex-direction "column"
                        :min-height 0}}
          [:div {:style {:font-weight 600 :padding "10px 14px" :border-bottom "1px solid #e2e8f0"}}
           "History"]
@@ -186,6 +248,73 @@
                     (when (contains? changed-set [attr g])
                       [:span {:style {:display "inline-block" :width 7 :height 7
                                      :background "#475569" :border-radius 1}}])])]))]]]]))))
+
+;; ── Start-a-process modal — posts the generic :observe command with a
+;; caller-chosen process-id/graph-id/initial facts. Leaf inputs (the facts a
+;; graph expects to be observed rather than computed) are derived from the
+;; chosen graph's :nodes shape, so this isn't hard-coded to billing-readiness.
+(defn- new-process-modal []
+  (let [{:keys [open? process-id graph-id facts error]} @(re-frame/subscribe [::subs/new-process-form])
+        graphs @(re-frame/subscribe [::subs/graphs])
+        leaves @(re-frame/subscribe [::subs/selected-graph-leaves])]
+    (when open?
+      [:div {:on-click #(when (= (.-target %) (.-currentTarget %))
+                           (re-frame/dispatch [::events/close-new-process-form]))
+             :style {:position "fixed" :inset 0 :background "rgba(15,23,42,0.4)"
+                     :display "flex" :align-items "center" :justify-content "center"
+                     :z-index 50}}
+       [:div {:style {:background "#fff" :border-radius 8 :padding 20 :width 380
+                      :font-family "sans-serif" :box-shadow "0 10px 30px rgba(0,0,0,0.2)"}}
+        [:div {:style {:display "flex" :align-items "center" :justify-content "space-between"
+                       :margin-bottom 12}}
+         [:span {:style {:font-weight 700}} "Start a new process"]
+         [:button {:on-click #(re-frame/dispatch [::events/close-new-process-form])
+                   :style {:border "none" :background "none" :cursor "pointer" :font-size 16}}
+          "×"]]
+        (when error
+          [:div {:style {:color "#b91c1c" :font-size 12 :margin-bottom 8}} (str error)])
+        [:label {:style {:display "block" :font-size 12 :color "#64748b" :margin-bottom 2}}
+         "Process id"]
+        [:input {:value process-id
+                 :placeholder "e.g. nk-readiness:apt-123:2026"
+                 :style {:width "100%" :padding "6px 8px" :margin-bottom 10 :box-sizing "border-box"
+                         :font-family "monospace" :font-size 12
+                         :border "1px solid #cbd5e1" :border-radius 4}
+                 :on-change #(re-frame/dispatch [::events/set-new-process-field
+                                                  :process-id (.. % -target -value)])}]
+        [:label {:style {:display "block" :font-size 12 :color "#64748b" :margin-bottom 2}}
+         "Graph"]
+        [:select {:value (some-> graph-id name)
+                  :style {:width "100%" :padding "6px 8px" :margin-bottom 10
+                          :border "1px solid #cbd5e1" :border-radius 4}
+                  :on-change #(re-frame/dispatch [::events/set-new-process-field
+                                                   :graph-id (keyword (.. % -target -value))])}
+         (for [g graphs]
+           ^{:key (:graph/id g)}
+           [:option {:value (name (:graph/id g))} (name (:graph/id g))])]
+        (when (seq leaves)
+          [:div {:style {:margin-bottom 10}}
+           [:span {:style {:display "block" :font-size 12 :color "#64748b" :margin-bottom 4}}
+            "Initial facts"]
+           (for [leaf leaves]
+             ^{:key leaf}
+             [:div {:style {:display "flex" :align-items "center" :gap 8 :margin-bottom 4}}
+              (if (str/ends-with? (name leaf) "?")
+                [:input {:type "checkbox"
+                         :checked (boolean (get facts leaf))
+                         :on-change #(re-frame/dispatch [::events/set-new-process-fact
+                                                          leaf (.. % -target -checked)])}]
+                [:input {:type "text" :value (get facts leaf "")
+                         :style {:flex "1 1 auto" :padding "4px 6px" :box-sizing "border-box"
+                                 :border "1px solid #cbd5e1" :border-radius 4 :font-size 12}
+                         :on-change #(re-frame/dispatch [::events/set-new-process-fact
+                                                          leaf (.. % -target -value)])}])
+              [:span {:style {:font-size 12 :font-family "monospace"}} (name leaf)]])])
+        [:button {:disabled (or (str/blank? process-id) (nil? graph-id))
+                  :style {:width "100%" :padding "8px" :border-radius 4 :border "none"
+                          :background "#4f46e5" :color "#fff" :font-weight 600 :cursor "pointer"}
+                  :on-click #(re-frame/dispatch [::events/start-process])}
+         "Start process"]]])))
 
 ;; ── Canvas panning + click-to-deselect ───────────────────────────────────────
 ;; A node element always carries data-fire-node, so `.closest` on the click
@@ -237,7 +366,11 @@
   [:div {:style {:display "flex" :flex-direction "column" :height "100vh" :font-family "sans-serif"}}
    [top-bar]
    [:div {:style {:flex "1 1 auto" :display "flex" :min-height 0}}
-    [generations-panel]
+    [:div {:style {:flex "0 0 280px" :border-right "1px solid #e2e8f0"
+                   :background "#fff" :display "flex" :flex-direction "column"
+                   :min-height 0}}
+     [processes-panel]
+     [generations-panel]]
     [:div {:ref (fn [el] (when el (reset! canvas-el el)))
            :on-mouse-down canvas-mouse-down
            :on-click      canvas-click
@@ -245,7 +378,8 @@
                    :padding 20 :cursor "grab"}}
      [outbox-panel]
      [graphs-view]]
-    [inspector-panel]]])
+    [inspector-panel]]
+   [new-process-modal]])
 
 (defn root []
   (let [logged-in?     @(re-frame/subscribe [::subs/logged-in?])

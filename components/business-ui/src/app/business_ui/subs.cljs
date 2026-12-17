@@ -22,6 +22,33 @@
 (re-frame/reg-sub ::graphs
   (fn [db _] (get-in db [:graphs :list])))
 
+(re-frame/reg-sub ::processes-loaded?
+  (fn [db _] (get-in db [:processes :loaded?])))
+
+(re-frame/reg-sub ::processes
+  (fn [db _] (get-in db [:processes :list])))
+
+(re-frame/reg-sub ::processes-panel-open?
+  (fn [db _] (get db :processes-panel-open? true)))
+
+(re-frame/reg-sub ::new-process-form
+  (fn [db _] (:new-process-form db)))
+
+;; Leaf inputs for the form's currently-chosen graph: every key any node
+;; declares in :in that isn't itself a node key in this graph — i.e. a value
+;; the graph expects to be observed/transacted rather than computed.
+(re-frame/reg-sub ::selected-graph-leaves
+  :<- [::graphs]
+  :<- [::new-process-form]
+  (fn [[graphs form] _]
+    (when-let [graph (first (filter #(= (:graph/id %) (:graph-id form)) graphs))]
+      (let [nodes (:nodes graph)]
+        (->> (vals nodes)
+             (mapcat :in)
+             distinct
+             (remove (set (keys nodes)))
+             sort)))))
+
 (re-frame/reg-sub ::process-id
   (fn [db _] (:process-id db)))
 

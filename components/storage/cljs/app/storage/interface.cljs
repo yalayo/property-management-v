@@ -78,6 +78,7 @@
            :record-evaluation!  (fn [evaluation] (eav/record-evaluation!+ db prefix evaluation))
            :recent-evaluations  (fn [process-id opts] (eav/recent-evaluations+ db prefix process-id opts))
            :recent-outbox       (fn [process-id opts] (eav/recent-outbox+ db prefix process-id opts))
+           :list-processes      (fn [opts] (eav/list-processes+ db prefix opts))
            :mark-outbox-status! (fn [id status] (eav/mark-outbox-status!+ db prefix id status))}]
     (reset! impl s)
     s))
@@ -126,6 +127,7 @@
              :record-evaluation!  (fn [evaluation] (mem/record-evaluation!+ state evaluation))
              :recent-evaluations  (fn [process-id opts] (mem/recent-evaluations+ state process-id opts))
              :recent-outbox       (fn [process-id opts] (mem/recent-outbox+ state process-id opts))
+             :list-processes      (fn [opts] (mem/list-processes+ state opts))
              :mark-outbox-status! (fn [id status] (mem/mark-outbox-status!+ state id status))}]
       (reset! impl s)
       s)))
@@ -179,6 +181,7 @@
 (defn record-evaluation!  [evaluation]          ((:record-evaluation!  @impl) evaluation))
 (defn recent-evaluations  [process-id opts]     ((:recent-evaluations  @impl) process-id opts))
 (defn recent-outbox       [process-id opts]     ((:recent-outbox       @impl) process-id opts))
+(defn list-processes      [opts]                ((:list-processes      @impl) opts))
 (defn mark-outbox-status! [id status]           ((:mark-outbox-status! @impl) id status))
 
 (defn excise!

@@ -343,6 +343,29 @@
                         :created-at  (.-created_at row)})
                      (array-seq (.-results r)))))))
 
+(defn list-processes+
+  "One row per distinct process-id that has ever had an evaluation recorded,
+  taken from that process-id's most recent evaluation row, newest first —
+  lets a caller (the business-ui visualizer) offer a pick list of known
+  process-ids instead of requiring one to already be known."
+  [^js db prefix {:keys [limit]}]
+  (-> (.prepare db (str "SELECT e.process_id AS process_id, e.graph_id AS graph_id,
+                           e.tx_id AS tx_id, e.created_at AS created_at
+                    FROM " (tbl prefix "evaluations") " e
+                    WHERE e.tx_id = (SELECT MAX(tx_id) FROM " (tbl prefix "evaluations") " e2
+                                     WHERE e2.process_id = e.process_id)
+                    ORDER BY e.tx_id DESC
+                    LIMIT ?"))
+      (.bind (or limit 100))
+      .all
+      (.then (fn [^js r]
+               (mapv (fn [^js row]
+                       {:process-id (.-process_id row)
+                        :graph-id   (keyword (.-graph_id row))
+                        :tx-id      (.-tx_id row)
+                        :created-at (.-created_at row)})
+                     (array-seq (.-results r)))))))
+
 (defn mark-outbox-status!+ [^js db prefix id status]
   (-> (.prepare db (str "UPDATE " (tbl prefix "outbox") "
                     SET status = ?, attempts = attempts + 1

@@ -7,6 +7,9 @@
    :login-form {:user "" :password "" :loading? false :error nil}
    :features   {:loaded? false :set #{}}
    :graphs     {:loaded? false :list []}
+   :processes  {:loaded? false :list []}
+   :processes-panel-open? true
+   :new-process-form {:open? false :process-id "" :graph-id nil :facts {} :error nil}
    :process-id ""
    :evaluations []
    :outbox      []
