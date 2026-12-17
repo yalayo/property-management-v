@@ -24,6 +24,11 @@
    ["/hmrc/submit-quarterly"     {:post {:handler (handler/hmrc-submit-quarterly    core storage controller) :auth-required? true}}]
    ["/hmrc/submit-final"         {:post {:handler (handler/hmrc-submit-final        core storage controller) :auth-required? true}}]
    ["/hmrc/obligations/refresh"  {:post {:handler (handler/hmrc-refresh-obligations core storage controller) :auth-required? true}}]
+   ;; No :auth-required? — a WebSocket handshake can't carry an Authorization
+   ;; header, so this accepts the JWT via ?token= (see handler/process-stream,
+   ;; which still fully authenticates + fire-architecture-feature-gates before
+   ;; forwarding the upgrade).
+   ["/process/:id/stream"              {:get {:handler (handler/process-stream core storage controller)}}]
    ["/admin/leads/:id/inbox"           {:get {:handler (handler/admin-lead-inbox-list core storage controller) :auth-required? true}}]
    ["/admin/leads/:id/inbox/:email-id" {:get {:handler (handler/admin-lead-inbox-get  core storage controller) :auth-required? true}}]
    ;; No :auth-required? — a plain browser download link can't set an

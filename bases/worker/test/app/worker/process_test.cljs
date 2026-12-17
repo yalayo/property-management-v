@@ -51,6 +51,14 @@
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 
+(deftest broadcast!-sends-to-every-connected-socket-and-skips-dead-ones
+  (let [sent (atom [])
+        ok-sock #js {:send (fn [data] (swap! sent conj data))}
+        dead-sock #js {:send (fn [_] (throw (js/Error. "socket closed")))}
+        ctx #js {:getWebSockets (fn [] #js [ok-sock dead-sock])}]
+    (process/broadcast! ctx "{:tx-id 1}")
+    (is (= ["{:tx-id 1}"] @sent))))
+
 (deftest drain-outbox-persists-process-id-for-a-later-alarm
   ;; .alarm() (the Cloudflare Alarm API callback, no payload) relies on this
   ;; write to know which process it's for — see app.worker.process/alarm.

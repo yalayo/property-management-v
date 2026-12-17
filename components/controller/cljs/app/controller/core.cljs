@@ -3127,6 +3127,19 @@
                    outbox      ((:recent-outbox storage) process-id {})]
                   {:evaluations evaluations :outbox outbox})))))
 
+(defn- handle-admin-diff-process-graphs!
+  "Phase 4 shadow-mode safety tool: compares two already-registered graph
+  versions (e.g. :billing-readiness vs. a candidate :billing-readiness-v2)
+  against a set of real process-ids' current facts, before cutting real
+  traffic over to the new version. See
+  app.fire-engine.interface/diff-process-graphs!. Superadmin-only, like
+  every other admin-* command here — not also fire-feature-guard'd, since
+  admin-guard is already the strictly narrower check (every superadmin
+  bypasses fire-feature-guard anyway)."
+  [storage data user]
+  (admin-guard user
+    (fn [] (fire-engine/diff-process-graphs! storage data))))
+
 (defn- handle-admin-impersonate! [storage data user env]
   (admin-guard user
     (fn []
@@ -3359,6 +3372,7 @@
     :observe                         (handle-observe! storage data user)
     :get-graph-definitions           (handle-get-graph-definitions! storage user)
     :get-process-evaluations         (handle-get-process-evaluations! storage data user)
+    :admin-diff-process-graphs       (handle-admin-diff-process-graphs! storage data user)
     :admin-export                    (handle-admin-export! storage data user)
     :admin-import                    (handle-admin-import! storage data user)
     :pause-trial                     (handle-pause-trial! storage user)

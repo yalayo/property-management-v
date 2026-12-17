@@ -62,3 +62,36 @@
     (.then ((:transact! storage) facts tx-meta')
            (fn [{:keys [tx-id]}]
              (evaluate-process storage graph-id process-id extra-inputs tx-id)))))
+
+(defn diff-process-graphs!
+  "Shadow-mode safety check (Phase 4): for each process-id in `process-ids`,
+  pulls its current facts and evaluates them against both `graph-id-a` and
+  `graph-id-b` (looked up from the process-graph registry — register a
+  candidate new graph version under its own id, e.g. :billing-readiness-v2,
+  without touching the id real traffic uses), diffing the results via
+  app.process-graph.interface/diff-evaluations.
+
+  Purely read-only — persists nothing. Meant to be run ad hoc (e.g. via the
+  :admin-diff-process-graphs controller command) before cutting real traffic
+  over to a new graph version. Evaluates against each process's *current*
+  facts only, the same documented simplification observe! makes — no
+  as-of/historical replay (D1/EAV has no captured-db-value abstraction to
+  replay against, unlike Datahike).
+
+  Resolves to {process-id {:same? bool :diffs {...}}, ...}, or
+  {:error :unknown-graph :graph-id k} if either id isn't registered."
+  [storage {:keys [process-ids graph-id-a graph-id-b extra-inputs]}]
+  (let [graph-a (pg/graph-for graph-id-a)
+        graph-b (pg/graph-for graph-id-b)]
+    (if (or (nil? graph-a) (nil? graph-b))
+      (js/Promise.resolve {:error :unknown-graph
+                            :graph-id (if (nil? graph-a) graph-id-a graph-id-b)})
+      (.then (js/Promise.all
+              (into-array
+               (map (fn [process-id]
+                      (.then ((:pull storage) process-id '*)
+                             (fn [current-facts]
+                               (let [inputs (merge (dissoc current-facts :db/id) extra-inputs)]
+                                 [process-id (pg/diff-evaluations graph-a graph-b inputs)]))))
+                    process-ids)))
+             (fn [pairs] (into {} pairs))))))

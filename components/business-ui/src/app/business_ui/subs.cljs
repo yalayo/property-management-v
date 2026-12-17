@@ -31,6 +31,9 @@
 (re-frame/reg-sub ::outbox
   (fn [db _] (:outbox db)))
 
+(re-frame/reg-sub ::stream-status
+  (fn [db _] (:stream-status db)))
+
 (re-frame/reg-sub ::latest-evaluation
   :<- [::evaluations]
   (fn [evaluations _] (first evaluations)))

@@ -1,5 +1,6 @@
 (ns app.business-ui.events
-  (:require [re-frame.core :as re-frame :refer [after]]
+  (:require [clojure.string :as str]
+            [re-frame.core :as re-frame :refer [after]]
             [cljs.reader]
             [day8.re-frame.http-fx]
             [ajax.edn :as ajax-edn]
@@ -9,6 +10,50 @@
 
 (defn- api-url []
   (if goog.DEBUG "http://localhost:8787" "https://immo-api.busqandote.com"))
+
+(defn- stream-url [process-id token]
+  (str (str/replace (api-url) #"^http" "ws")
+       "/api/process/" (js/encodeURIComponent process-id) "/stream"
+       "?token=" (js/encodeURIComponent token)))
+
+;; ── Live updates (Phase 4) ───────────────────────────────────────────────────
+;; One WebSocket at a time, scoped to whatever process-id is currently loaded
+;; — see app.worker.handler/process-stream and app.worker.process/broadcast!.
+;; Kept as a plain atom (not re-frame db) since a live socket isn't data to
+;; render, the same way app.core-ui.rules keeps its odoyle session in an atom.
+
+(defonce ^:private stream (atom nil))
+
+(defn- close-stream! []
+  (when-let [^js ws @stream]
+    (set! (.-onclose ws) nil) ;; avoid firing ::stream-closed on our own close
+    (.close ws))
+  (reset! stream nil))
+
+(re-frame/reg-fx ::open-process-stream
+  (fn [{:keys [process-id token]}]
+    (close-stream!)
+    (let [^js ws (js/WebSocket. (stream-url process-id token))]
+      (reset! stream ws)
+      (set! (.-onopen ws)    (fn [_] (re-frame/dispatch [::stream-status :open])))
+      (set! (.-onclose ws)   (fn [_] (re-frame/dispatch [::stream-status :closed])))
+      (set! (.-onerror ws)   (fn [_] (re-frame/dispatch [::stream-status :error])))
+      (set! (.-onmessage ws)
+            (fn [^js event]
+              (try
+                (re-frame/dispatch [::evaluation-pushed (cljs.reader/read-string (.-data event))])
+                (catch :default e (js/console.warn "process-stream: bad message" e))))))))
+
+(re-frame/reg-fx ::close-process-stream (fn [_] (close-stream!)))
+
+(re-frame/reg-event-db ::stream-status
+  (fn [db [_ status]] (assoc db :stream-status status)))
+
+(re-frame/reg-event-db ::evaluation-pushed
+  (fn [db [_ evaluation]]
+    (-> db
+        (update :evaluations #(into [evaluation] %))
+        (assoc :selected-node nil))))
 
 ;; ── Cofx ─────────────────────────────────────────────────────────────────────
 
@@ -93,7 +138,8 @@
 (re-frame/reg-event-fx ::sign-out
   [->local-store]
   (fn [_ _]
-    {:db db/default-db}))
+    {:db db/default-db
+     ::close-process-stream nil}))
 
 ;; ── Feature flag ─────────────────────────────────────────────────────────────
 
@@ -140,10 +186,12 @@
 
 (re-frame/reg-event-fx ::load-process-evaluations
   (fn [{:keys [db]} _]
-    (let [process-id (:process-id db)]
+    (let [process-id (:process-id db)
+          token      (get-in db [:auth :token])]
       (when (seq process-id)
         {:dispatch [::command :get-process-evaluations {:process-id process-id :limit 20}
-                    [::process-evaluations-loaded] [::process-evaluations-failed]]}))))
+                    [::process-evaluations-loaded] [::process-evaluations-failed]]
+         ::open-process-stream {:process-id process-id :token token}}))))
 
 (re-frame/reg-event-db ::process-evaluations-loaded
   (fn [db [_ {:keys [evaluations outbox]}]]

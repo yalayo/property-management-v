@@ -10,7 +10,8 @@
    :process-id ""
    :evaluations []
    :outbox      []
-   :selected-node nil})
+   :selected-node nil
+   :stream-status :closed})
 
 (defn db->local-store [db]
   (.setItem js/localStorage ls-key (str (select-keys db [:auth]))))

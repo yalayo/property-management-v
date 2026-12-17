@@ -18,7 +18,17 @@
   itself. Today only the async effect-drain loop goes through here; the
   :observe command still calls app.fire-engine.interface/observe! directly
   from app.controller.core, so two concurrent :observe calls for the same
-  process-id are not yet serialized."
+  process-id are not yet serialized.
+
+  Also doubles (Phase 4) as the live-update WebSocket endpoint: a browser
+  can open a WS connection scoped to this process-id (via
+  app.worker.handler/process-stream, which authenticates + feature-gates
+  before forwarding the upgrade here — this DO itself trusts whatever
+  reaches `fetch`), and gets every subsequent evaluation pushed to it as an
+  EDN string, broadcast by app.worker.handler/notify-process! right after a
+  successful :observe. Uses the Hibernatable WebSocket API
+  (ctx.acceptWebSocket/ctx.getWebSockets) instead of a plain JS field for
+  the socket list, so this needs no extra defclass field."
   (:require ["cloudflare:workers" :refer [DurableObject]]
             [integrant.core :as ig]
             [app.worker.durable-objects :as do]
@@ -77,6 +87,16 @@
                 (js/console.error "fire: effect dispatch failed for outbox row" (:id row) e)
                 {:failed true}))))
 
+(defn broadcast!
+  "Sends `payload` (an already-EDN-encoded string — see
+  app.worker.handler/notify-process!) to every WebSocket currently accepted
+  by this DO instance. There's exactly one instance per process-id, so every
+  such socket already belongs to this process; no extra bookkeeping needed.
+  Public so tests can drive it with a fake ctx."
+  [^js ctx payload]
+  (doseq [^js sock (.getWebSockets ctx)]
+    (try (.send sock payload) (catch :default _ nil))))
+
 (defn drain-outbox!
   "Persists `process-id` onto this DO instance's own storage (so a later
   alarm — which gets no payload — knows which process it's for), then drains
@@ -114,6 +134,10 @@
             "drain-outbox"
             (drain-outbox! (d1-storage env) ctx (aget payload "process-id"))
 
+            "broadcast"
+            (do (broadcast! ctx (aget payload "payload"))
+                (clj->js {:ok true}))
+
             (clj->js {:error (str "Unknown action: " (.-action payload))}))
           (catch :default e
             (clj->js {:error (or (.-message e) (str e))}))))
@@ -124,4 +148,29 @@
          (-> (do/storage-get+ ctx "process-id")
              (.then (fn [pid]
                       (when pid
-                        (drain-outbox! (d1-storage env) ctx pid)))))))
+                        (drain-outbox! (d1-storage env) ctx pid))))))
+
+  ;; ── Live updates (Phase 4) ─────────────────────────────────────────────
+  ;; Standard Workers fetch handler — invoked when app.worker.handler/
+  ;; process-stream forwards an already-authenticated+feature-gated upgrade
+  ;; request via `(.fetch stub request)`. Everything below is unauthenticated
+  ;; *within* the DO on purpose: auth/feature-gating happens once, in the
+  ;; Worker, before the request ever reaches here (components/bases
+  ;; boundary — this DO has no concept of users or feature flags).
+  (fetch [this ^js request]
+         (if (not= "websocket" (.get (.-headers request) "Upgrade"))
+           (js/Response. "Expected Upgrade: websocket" #js {:status 426})
+           (let [^js pair   (js/WebSocketPair.)
+                 ^js client (aget pair 0)
+                 ^js server (aget pair 1)
+                 ^js state  ctx]
+             (.acceptWebSocket state server)
+             (js/Response. nil #js {:status 101 :webSocket client}))))
+
+  ;; Required by the Hibernatable WebSocket API once acceptWebSocket is used.
+  ;; Clients only ever receive broadcasts here, never send anything the
+  ;; server needs to act on, so this is a no-op.
+  (webSocketMessage [this ^js _ws _message] nil)
+
+  (webSocketClose [this ^js ws code reason _wasClean]
+                  (try (.close ws code reason) (catch :default _ nil))))

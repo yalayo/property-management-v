@@ -8,8 +8,9 @@
             [app.payment.interface :as payment]))
 
 (def allowed-origins
-  ;; http://localhost:8082 is the `business` FIRE console (projects/business)
-  ;; — its production origin isn't added yet, pending a domain decision.
+  ;; http://localhost:8082 is the `backoffice` FIRE console
+  ;; (projects/backoffice) — its production origin isn't added yet, pending
+  ;; a domain decision.
   #{"http://localhost:8081"
     "http://localhost:8082"
     "https://miete.busqandote.com"})
@@ -79,7 +80,15 @@
              (if (and auth-required? (nil? user))
                (add-cors-response (cf/response-edn {:error :unauthenticated} {:status 401}) origin)
                (-> (js/Promise.resolve (handler {:route route :request request :env env :execution-ctx ctx :user user}))
-                 (.then (fn [resp] (add-cors-response resp origin)))
+                 (.then (fn [resp]
+                          ;; A WebSocket-upgrade Response (status 101) carries
+                          ;; a special .webSocket pair that add-cors-response's
+                          ;; Response reconstruction would silently drop —
+                          ;; return it untouched instead (see
+                          ;; app.worker.handler/process-stream).
+                          (if (and (instance? js/Response resp) (= 101 (.-status resp)))
+                            resp
+                            (add-cors-response resp origin))))
                  (.catch (fn [err]
                            (js/console.error "Handler error:" err)
                            (let [status (if (= "schema-missing" (aget err "code")) 503 500)]

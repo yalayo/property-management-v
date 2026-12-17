@@ -1,0 +1,19 @@
+{
+  "name": "@poly/backoffice",
+  "description": "FIRE process console — internal visualizer/debugger for process-graphs, gated behind the fire-architecture feature flag.",
+  "version": "0.0.1",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "dev": "shadow-cljs watch backoffice -A:dev",
+    "release": "shadow-cljs release backoffice -A:dev"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "shadow-cljs": "^3.2.0"
+  }
+}

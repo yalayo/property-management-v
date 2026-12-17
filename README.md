@@ -2,6 +2,86 @@
 
 A comprehensive property management platform leveraging cutting-edge technology to simplify and enhance landlord-tenant interactions, with a focus on intuitive user experience and intelligent automation.
 
+## Running the development environment
+
+This is the current, accurate description of how the app actually runs today: a
+[Polylith](https://polylith.gitbook.io/) Clojure/ClojureScript monorepo, compiled with
+`shadow-cljs`, deployed to **Cloudflare Workers** (backend) + **Cloudflare Pages** (frontends),
+with **D1** (SQLite) as the only database — no PostgreSQL, no Node server, in any environment.
+See [CLAUDE.md](CLAUDE.md) for the component/base/project layout and [TESTING.md](TESTING.md)
+for the test layers. (Everything from "Deployment Instructions" onward below describes an
+earlier, pre-Polylith iteration of this project — Express + PostgreSQL + Vite — and no longer
+reflects how the app is built, run, or deployed. It's left in place rather than deleted as part
+of this change; ask if you'd like it cleaned up separately.)
+
+### Prerequisites
+
+- Node.js + npm
+- [Clojure CLI](https://clojure.org/guides/install_clojure) (`clj`)
+- `projects/cloudflare/.dev.vars` must exist locally with at least `JWT_SECRET` set — it's
+  gitignored on purpose; ask a teammate for a dev value or generate your own, it only needs to
+  be consistent for your own local tokens.
+
+### One-time setup
+
+```bash
+cd projects/cloudflare && npm install
+cd projects/frontend   && npm install
+cd projects/backoffice && npm install
+```
+
+### Running everything locally
+
+Three independent processes, each in its own terminal:
+
+1. **Backend (Worker + D1 + Durable Objects)** — two steps, since `shadow-cljs` only compiles
+   the bundle and `wrangler` is what actually serves it:
+   ```bash
+   cd projects/cloudflare && npm run dev        # shadow-cljs watch — recompiles on save
+   ```
+   ```bash
+   cd projects/cloudflare && npx wrangler dev   # serves http://localhost:8787, local D1 + DOs
+   ```
+2. **Main app** (tenants/landlords):
+   ```bash
+   cd projects/frontend && npm run dev          # http://localhost:8081
+   ```
+3. **Backoffice** — the internal FIRE process console (visualizes/debugs `process-graph`
+   evaluations; see `components/business-ui`):
+   ```bash
+   cd projects/backoffice && npm run dev        # http://localhost:8082
+   ```
+   Backoffice talks to the exact same backend and D1 database as the main app over the same
+   `/api/command` endpoint — it has no database or backend of its own. It's gated behind the
+   `fire-architecture` feature flag, which is **off by default and granted per individual
+   user**, so your account needs an explicit grant before anything in it will work. A
+   superadmin grants it by calling the `:admin-set-user-feature` command, e.g.:
+   ```bash
+   curl -s http://localhost:8787/api/command \
+     -H "Authorization: Bearer <superadmin JWT>" \
+     -H "Content-Type: text/edn" \
+     -d '{:command :admin-set-user-feature :data {:user-id "<your user-id>" :feature-key "fire-architecture" :enabled true}}'
+   ```
+   There is no admin-UI screen for this yet — it's command-only.
+
+### Running tests
+
+```bash
+cd projects/cloudflare && npm test
+```
+
+This compiles and runs every unit/integration/fugato test across every component and base that
+project depends on (see `TESTING.md`). Frontend/backoffice UI code has no automated test runner
+yet — verify those by hand in the browser.
+
+### Polylith workspace commands
+
+`CLAUDE.md` documents `clj -M:poly info` / `clj -M:poly check` for workspace-wide status and
+architecture validation. As of this writing there's no top-level `workspace.edn` in this repo
+for those commands to run against, so they aren't actually runnable yet as written — flagging
+this rather than silently working around it, since setting one up is a real decision (which
+components/bases/projects it should track) and out of scope for this change.
+
 ## Deployment Instructions
 
 This application is configured to deploy to Cloudflare Workers with D1 SQL database for production environments. Development environments will continue to use PostgreSQL for local development.

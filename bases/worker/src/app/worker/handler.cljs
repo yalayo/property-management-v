@@ -7,6 +7,11 @@
    [app.worker.hmrc :as hmrc]
    [app.worker.email :as email]))
 
+(defn- process-stub [^js env process-id]
+  (when-let [^js binding (and env (aget env "PROCESS"))]
+    (let [^js id (.idFromName binding process-id)]
+      (.get binding id))))
+
 (defn- kick-process-outbox!
   "Fire-and-forget: tells that process's ProcessDurableObject to drain its
   outbox right away instead of waiting for the retry alarm. The outbox row
@@ -17,13 +22,30 @@
   app.controller.core, so the controller component stays Cloudflare-agnostic."
   [^js env process-id]
   (try
-    (when-let [^js binding (and env (aget env "PROCESS"))]
-      (let [^js id   (.idFromName binding process-id)
-            ^js stub (.get binding id)]
-        (-> (.step stub (clj->js {:action "drain-outbox" :process-id process-id}))
-            (.catch (fn [e] (js/console.error "fire: drain-outbox kick failed for" process-id e))))))
+    (when-let [^js stub (process-stub env process-id)]
+      (-> (.step stub (clj->js {:action "drain-outbox" :process-id process-id}))
+          (.catch (fn [e] (js/console.error "fire: drain-outbox kick failed for" process-id e)))))
     (catch :default e
       (js/console.error "fire: drain-outbox kick threw for" process-id e))))
+
+(defn- notify-process!
+  "Fire-and-forget (Phase 4): pushes `result` (the :observe command's
+  response) to any browser currently connected to that process's live
+  WebSocket stream (see app.worker.handler/process-stream and
+  app.worker.process/broadcast!). EDN-encoded here, once, rather than in
+  the Durable Object, so the EDN convention this whole API already uses
+  stays in one place; the DO just forwards an opaque string to sockets it
+  holds. A missing PROCESS binding or a failed kick is silent — nobody is
+  necessarily listening, and :observe's own response already carries the
+  same data for the caller that triggered it."
+  [^js env process-id result]
+  (try
+    (when-let [^js stub (process-stub env process-id)]
+      (let [payload (pr-str (select-keys result [:tx-id :status :values :effects]))]
+        (-> (.step stub (clj->js {:action "broadcast" :process-id process-id :payload payload}))
+            (.catch (fn [e] (js/console.error "fire: broadcast kick failed for" process-id e))))))
+    (catch :default e
+      (js/console.error "fire: broadcast kick threw for" process-id e))))
 
 (defn command
   "Returns a Reitit route handler that delegates to the controller.
@@ -34,8 +56,10 @@
               (let [{:keys [command data]} body]
                 (js-await [result (controller {:command command :data data :user user :env env})]
                           (do
-                            (when (and (= command :observe) (seq (:effects result)))
-                              (kick-process-outbox! env (:process-id data)))
+                            (when (and (= command :observe) (not (:error result)))
+                              (when (seq (:effects result))
+                                (kick-process-outbox! env (:process-id data)))
+                              (notify-process! env (:process-id data) result))
                             (if (:error result)
                               (cf/response-edn result {:status 400})
                               (cf/response-edn result {:status 200}))))))))
@@ -353,3 +377,32 @@
                               (cf/response-edn {:error :not-found} {:status 404})
                               (js/Response. (.-body obj)
                                             #js {:headers #js {"Content-Type" (or (.. obj -httpMetadata -contentType) "application/octet-stream")}}))))))))
+
+;; ── FIRE process live updates (Phase 4) ─────────────────────────────────────
+;; A WebSocket upgrade, forwarded to ProcessDurableObject/fetch once this
+;; handler has done the one thing the DO can't: authenticate the caller and
+;; check the fire-architecture feature flag for them. Same ?token= pattern as
+;; admin-lead-attachment above, for the same reason — a plain WebSocket
+;; handshake can't carry an Authorization header.
+
+(defn process-stream
+  [_core _storage controller]
+  (fn [{:keys [route request env]}]
+    (let [process-id (-> route :path-params :id)
+          token      (get-in route [:query-params :token])]
+      (js-await [raw-user (when token (auth/verify-jwt token (aget env "JWT_SECRET")))]
+                (let [user (when raw-user (js->clj raw-user :keywordize-keys true))]
+                  (if (nil? user)
+                    (cf/response-edn {:error :unauthenticated} {:status 401})
+                    (js-await [features (controller {:command :get-my-features :data {} :user user :env env})]
+                              (cond
+                                (:error features)
+                                (cf/response-edn features {:status 400})
+
+                                (not (contains? (set (:features features)) "fire-architecture"))
+                                (cf/response-edn {:error :feature-disabled :feature "fire-architecture"} {:status 403})
+
+                                :else
+                                (if-let [^js stub (process-stub env process-id)]
+                                  (.fetch stub request)
+                                  (cf/response-edn {:error :unavailable} {:status 503}))))))))))

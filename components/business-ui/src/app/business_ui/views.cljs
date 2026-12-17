@@ -28,14 +28,21 @@
    [:p "The fire-architecture feature isn't turned on for your account yet. Ask an admin to grant it via the :admin-set-user-feature command."]
    [:button {:on-click #(re-frame/dispatch [::events/sign-out])} "Sign out"]])
 
+(defn- stream-indicator [status]
+  [:span {:style {:margin-left 10 :font-size 12 :font-family "monospace"
+                   :color (case status :open "#16a34a" :error "#b91c1c" "#94a3b8")}}
+   (case status :open "● live" :error "● error" "○ not connected")])
+
 (defn- process-panel []
   (let [process-id @(re-frame/subscribe [::subs/process-id])
-        outbox      @(re-frame/subscribe [::subs/outbox])]
+        outbox      @(re-frame/subscribe [::subs/outbox])
+        stream-status @(re-frame/subscribe [::subs/stream-status])]
     [:div {:style {:margin-bottom 20}}
      [:input {:placeholder "process-id" :value process-id
               :style {:padding 8 :width 280 :margin-right 8 :font-family "monospace"}
               :on-change #(re-frame/dispatch [::events/set-process-id (.. % -target -value)])}]
      [:button {:on-click #(re-frame/dispatch [::events/load-process-evaluations])} "Load"]
+     [stream-indicator stream-status]
      (when (seq outbox)
        [:div {:style {:margin-top 12}}
         [:div {:style {:font-weight 600 :margin-bottom 4}} "Outbox"]
