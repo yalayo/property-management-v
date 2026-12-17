@@ -282,6 +282,76 @@
       (js/Promise.resolve []))))
 
 ;; ---------------------------------------------------------------------------
+;; FIRE — evaluations + outbox (process-graph evaluation results/effects).
+;; Separate from transact!+'s batch on purpose: an evaluation is derived from
+;; facts already committed by a prior transact!+ call, not part of the same
+;; atomic write.
+;; ---------------------------------------------------------------------------
+
+(defn record-evaluation!+
+  [^js db prefix {:keys [process-id tx-id graph-id graph-version node-values effects]}]
+  (let [eval-stmt (-> (.prepare db (str "INSERT INTO " (tbl prefix "evaluations") "
+                                    (process_id, tx_id, graph_id, graph_version, node_values, effects)
+                                    VALUES (?, ?, ?, ?, ?, ?)"))
+                      (.bind process-id tx-id (core/attr->sql graph-id) graph-version
+                             (core/encode-value node-values) (core/encode-value effects)))
+        outbox-stmts (mapv (fn [effect]
+                             (-> (.prepare db (str "INSERT INTO " (tbl prefix "outbox") "
+                                               (tx_id, process_id, effect_type, payload)
+                                               VALUES (?, ?, ?, ?)"))
+                                 (.bind tx-id process-id (str (:type effect)) (core/encode-value effect))))
+                           effects)]
+    (-> (.batch db (into-array (cons eval-stmt outbox-stmts)))
+        (.then (fn [_] {:success true})))))
+
+(defn recent-evaluations+ [^js db prefix process-id {:keys [limit]}]
+  (-> (.prepare db (str "SELECT process_id, tx_id, graph_id, graph_version, node_values, effects, created_at
+                    FROM " (tbl prefix "evaluations") "
+                    WHERE process_id = ?
+                    ORDER BY tx_id DESC
+                    LIMIT ?"))
+      (.bind process-id (or limit 50))
+      .all
+      (.then (fn [^js r]
+               (mapv (fn [^js row]
+                       {:process-id    (.-process_id row)
+                        :tx-id         (.-tx_id row)
+                        :graph-id      (keyword (.-graph_id row))
+                        :graph-version (.-graph_version row)
+                        :node-values   (core/decode-value (.-node_values row))
+                        :effects       (core/decode-value (.-effects row))
+                        :created-at    (.-created_at row)})
+                     (array-seq (.-results r)))))))
+
+(defn recent-outbox+ [^js db prefix process-id {:keys [status limit]}]
+  (-> (.prepare db (str "SELECT id, tx_id, process_id, effect_type, payload, status, attempts, created_at
+                    FROM " (tbl prefix "outbox") "
+                    WHERE process_id = ? AND (? IS NULL OR status = ?)
+                    ORDER BY id DESC
+                    LIMIT ?"))
+      (.bind process-id status status (or limit 50))
+      .all
+      (.then (fn [^js r]
+               (mapv (fn [^js row]
+                       {:id          (.-id row)
+                        :tx-id       (.-tx_id row)
+                        :process-id  (.-process_id row)
+                        :effect-type (.-effect_type row)
+                        :payload     (core/decode-value (.-payload row))
+                        :status      (.-status row)
+                        :attempts    (.-attempts row)
+                        :created-at  (.-created_at row)})
+                     (array-seq (.-results r)))))))
+
+(defn mark-outbox-status!+ [^js db prefix id status]
+  (-> (.prepare db (str "UPDATE " (tbl prefix "outbox") "
+                    SET status = ?, attempts = attempts + 1
+                    WHERE id = ?"))
+      (.bind status id)
+      .run
+      (.then (fn [_] {:success true}))))
+
+;; ---------------------------------------------------------------------------
 ;; Admin export / import — raw row dump and restore
 ;; ---------------------------------------------------------------------------
 

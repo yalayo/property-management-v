@@ -8,7 +8,10 @@
             [app.payment.interface :as payment]))
 
 (def allowed-origins
+  ;; http://localhost:8082 is the `business` FIRE console (projects/business)
+  ;; — its production origin isn't added yet, pending a domain decision.
   #{"http://localhost:8081"
+    "http://localhost:8082"
     "https://miete.busqandote.com"})
 
 (defn cors-headers-for [origin]

@@ -1,0 +1,86 @@
+(ns app.business-ui.views
+  (:require [re-frame.core :as re-frame]
+            [app.business-ui.events :as events]
+            [app.business-ui.subs :as subs]
+            [app.business-ui.graph-view :as graph-view]
+            [app.business-ui.inspector :as inspector]))
+
+(defn- login-view []
+  (let [{:keys [user password loading? error]} @(re-frame/subscribe [::subs/login-form])]
+    [:div {:style {:max-width 360 :margin "80px auto" :font-family "sans-serif"}}
+     [:h2 "FIRE process console"]
+     (when error
+       [:div {:style {:color "#b91c1c" :margin-bottom 8}} (str error)])
+     [:input {:type "email" :placeholder "Email" :value user
+              :style {:display "block" :width "100%" :margin-bottom 8 :padding 8}
+              :on-change #(re-frame/dispatch [::events/set-login-field :user (.. % -target -value)])}]
+     [:input {:type "password" :placeholder "Password" :value password
+              :style {:display "block" :width "100%" :margin-bottom 8 :padding 8}
+              :on-change #(re-frame/dispatch [::events/set-login-field :password (.. % -target -value)])}]
+     [:button {:disabled loading?
+               :style {:padding "8px 14px"}
+               :on-click #(re-frame/dispatch [::events/sign-in])}
+      (if loading? "Signing in..." "Sign in")]]))
+
+(defn- not-enabled-view []
+  [:div {:style {:max-width 480 :margin "80px auto" :font-family "sans-serif" :text-align "center"}}
+   [:h2 "Not enabled for your account"]
+   [:p "The fire-architecture feature isn't turned on for your account yet. Ask an admin to grant it via the :admin-set-user-feature command."]
+   [:button {:on-click #(re-frame/dispatch [::events/sign-out])} "Sign out"]])
+
+(defn- process-panel []
+  (let [process-id @(re-frame/subscribe [::subs/process-id])
+        outbox      @(re-frame/subscribe [::subs/outbox])]
+    [:div {:style {:margin-bottom 20}}
+     [:input {:placeholder "process-id" :value process-id
+              :style {:padding 8 :width 280 :margin-right 8 :font-family "monospace"}
+              :on-change #(re-frame/dispatch [::events/set-process-id (.. % -target -value)])}]
+     [:button {:on-click #(re-frame/dispatch [::events/load-process-evaluations])} "Load"]
+     (when (seq outbox)
+       [:div {:style {:margin-top 12}}
+        [:div {:style {:font-weight 600 :margin-bottom 4}} "Outbox"]
+        [:table {:style {:font-family "monospace" :font-size 12 :border-collapse "collapse"}}
+         [:tbody
+          (for [row outbox]
+            ^{:key (:id row)}
+            [:tr
+             [:td {:style {:padding "2px 10px 2px 0"}} (:status row)]
+             [:td {:style {:padding "2px 10px 2px 0"}} (:effect-type row)]
+             [:td {:style {:padding "2px 10px 2px 0" :color "#64748b"}} (:created-at row)]])]]])]))
+
+(defn- graphs-view []
+  (let [graphs         @(re-frame/subscribe [::subs/graphs])
+        evaluation     @(re-frame/subscribe [::subs/latest-evaluation])
+        selected-node  @(re-frame/subscribe [::subs/selected-node])
+        node-values    (:node-values evaluation {})]
+    [:div
+     (if (empty? graphs)
+       [:p "No process-graphs registered."]
+       (for [graph graphs]
+         ^{:key (:graph/id graph)}
+         [:div {:style {:margin-bottom 32}}
+          [graph-view/graph-column-view
+           {:graph          graph
+            :node-values    node-values
+            :selected-node  selected-node
+            :on-select      (fn [node-key]
+                               (re-frame/dispatch [::events/select-node node-key])
+                               (inspector/inspect! node-key (get node-values node-key)))}]]))]))
+
+(defn- console-view []
+  [:div {:style {:max-width 960 :margin "32px auto" :font-family "sans-serif" :padding "0 16px"}}
+   [:div {:style {:display "flex" :justify-content "space-between" :align-items "center" :margin-bottom 20}}
+    [:h2 "FIRE process console"]
+    [:button {:on-click #(re-frame/dispatch [::events/sign-out])} "Sign out"]]
+   [process-panel]
+   [graphs-view]])
+
+(defn root []
+  (let [logged-in?     @(re-frame/subscribe [::subs/logged-in?])
+        features-ready? @(re-frame/subscribe [::subs/features-loaded?])
+        fire-enabled?  @(re-frame/subscribe [::subs/fire-enabled?])]
+    (cond
+      (not logged-in?) [login-view]
+      (not features-ready?) [:div {:style {:text-align "center" :margin-top 80}} "Loading..."]
+      (not fire-enabled?) [not-enabled-view]
+      :else [console-view])))

@@ -17,7 +17,8 @@
                    :modules {:main {:exports {default app.cloudflare.core/handler
                                               PresenceDurableObject app.worker.presence/PresenceDurableObject
                                               FintsDurableObject app.worker.fints/FintsDurableObject
-                                              EmailInboxDurableObject app.worker.email/EmailInboxDurableObject}}}
+                                              EmailInboxDurableObject app.worker.email/EmailInboxDurableObject
+                                              ProcessDurableObject app.worker.process/ProcessDurableObject}}}
                    :js-options {:js-provider :import}
                    :devtools {:enabled false}
                    :release

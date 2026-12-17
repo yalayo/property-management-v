@@ -4,7 +4,8 @@
             [app.worker.email :as email]
             [app.core.interface :as core]
             [app.controller.interface :as controller]
-            [app.storage.interface :as storage]))
+            [app.storage.interface :as storage]
+            [app.billing-graph.interface :as billing-graph]))
 
 ;; ::storage/d1 receives {:db <D1-binding>} injected lazily on the first
 ;; incoming request (see ensure-started!), because env is only available
@@ -24,7 +25,10 @@
   (when-not @system
     (reset! system
       (ig/init (assoc config ::storage/d1 {:db     (aget env "DB")
-                                           :prefix (or (aget env "TABLE_PREFIX") "")})))))
+                                           :prefix (or (aget env "TABLE_PREFIX") "")})))
+    ;; FIRE process-graph registry is a plain in-process atom (no Integrant
+    ;; lifecycle of its own) — register known graphs once per isolate here.
+    (billing-graph/register!)))
 
 (defn stop []
   (when @system

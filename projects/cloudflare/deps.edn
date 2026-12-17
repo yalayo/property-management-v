@@ -18,13 +18,20 @@
         poly/tenant     {:local/root "../../components/tenant"}
         poly/payment    {:local/root "../../components/payment"}
         poly/storage    {:local/root "../../components/storage"}
-        poly/dashboard  {:local/root "../../components/dashboard"}}
+        poly/dashboard  {:local/root "../../components/dashboard"}
+        poly/process-graph  {:local/root "../../components/process-graph"}
+        poly/billing-graph  {:local/root "../../components/billing-graph"}
+        poly/fire-engine    {:local/root "../../components/fire-engine"}}
  :paths ["src" "resources"]
  :aliases {:dev {:extra-deps {thheller/shadow-cljs {:mvn/version "3.2.1"}
                               binaryage/devtools {:mvn/version "1.0.7"}}}
            :test {:extra-paths ["../../bases/worker/test"
+                                ;; app.worker.process is covered by that same worker/test dir
                                 "../../components/letter/test"
-                                "../../components/controller/test"]
+                                "../../components/controller/test"
+                                "../../components/process-graph/test"
+                                "../../components/billing-graph/test"
+                                "../../components/fire-engine/test"]
                   :extra-deps {org.clojure/test.check {:mvn/version "1.1.1"}
                                polylith-kaocha/kaocha-wrapper
                                {:git/url "https://github.com/imrekoszo/polylith-kaocha"

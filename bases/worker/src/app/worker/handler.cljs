@@ -7,6 +7,24 @@
    [app.worker.hmrc :as hmrc]
    [app.worker.email :as email]))
 
+(defn- kick-process-outbox!
+  "Fire-and-forget: tells that process's ProcessDurableObject to drain its
+  outbox right away instead of waiting for the retry alarm. The outbox row
+  is already durably committed to D1 by the time this runs, so a missing
+  PROCESS binding (e.g. in a unit-test env) or a failed kick just means the
+  effect waits for the next alarm/manual drain — never a lost effect, only
+  a delayed one. Deliberately lives here (bases/worker), not in
+  app.controller.core, so the controller component stays Cloudflare-agnostic."
+  [^js env process-id]
+  (try
+    (when-let [^js binding (and env (aget env "PROCESS"))]
+      (let [^js id   (.idFromName binding process-id)
+            ^js stub (.get binding id)]
+        (-> (.step stub (clj->js {:action "drain-outbox" :process-id process-id}))
+            (.catch (fn [e] (js/console.error "fire: drain-outbox kick failed for" process-id e))))))
+    (catch :default e
+      (js/console.error "fire: drain-outbox kick threw for" process-id e))))
+
 (defn command
   "Returns a Reitit route handler that delegates to the controller.
   Called once at Integrant init time."
@@ -15,9 +33,12 @@
     (js-await [body (cf/request->edn request)]
               (let [{:keys [command data]} body]
                 (js-await [result (controller {:command command :data data :user user :env env})]
-                          (if (:error result)
-                            (cf/response-edn result {:status 400})
-                            (cf/response-edn result {:status 200})))))))
+                          (do
+                            (when (and (= command :observe) (seq (:effects result)))
+                              (kick-process-outbox! env (:process-id data)))
+                            (if (:error result)
+                              (cf/response-edn result {:status 400})
+                              (cf/response-edn result {:status 200}))))))))
 
 (def ^:private entity->command
   {:property              :get-properties

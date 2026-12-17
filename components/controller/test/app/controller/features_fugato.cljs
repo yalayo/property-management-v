@@ -23,8 +23,15 @@
 ;; The catalog starts as the canonical seed — exactly what ensure-features-seeded!
 ;; produces on first contact with an empty database.
 
+(defn- canonical-default-on
+  "Mirrors app.controller.core/ensure-features-seeded!'s seeding rule: a
+  canonical-features entry defaults to on unless it opts out via :default-on
+  (e.g. fire-architecture, which must default to off)."
+  [f]
+  (if (contains? f :default-on) (boolean (:default-on f)) true))
+
 (def initial-state
-  {:catalog   (into {} (map (fn [f] [(:key f) {:enabled true :default-on true}])
+  {:catalog   (into {} (map (fn [f] [(:key f) {:enabled true :default-on (canonical-default-on f)}])
                             features/canonical-features))
    :overrides {}})
 

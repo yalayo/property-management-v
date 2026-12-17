@@ -1,0 +1,12 @@
+{:deps true
+ :builds {:business
+          {:target :browser
+           :output-dir "./resources/public/js"
+           :asset-path "/"
+           :modules {:app {:init-fn app.business.core/init}}
+           :devtools {:watch-dir "./resources/public"
+                      :http-root "resources/public"
+                      :http-port 8082}
+           :release {:compiler-options {:optimizations :simple}
+                     :output-dir "out/public/js"}
+           :optimizations :none}}}

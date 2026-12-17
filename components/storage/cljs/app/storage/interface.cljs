@@ -74,7 +74,11 @@
                                      (fn [tx-id] (eav/excise!+ db prefix eid tx-id))))
            :dump-org      (fn [org-id account-eid membership-eid]
                             (eav/dump-org+ db prefix org-id account-eid membership-eid))
-           :restore-org!  (fn [data] (eav/restore-org!+ db prefix data))}]
+           :restore-org!  (fn [data] (eav/restore-org!+ db prefix data))
+           :record-evaluation!  (fn [evaluation] (eav/record-evaluation!+ db prefix evaluation))
+           :recent-evaluations  (fn [process-id opts] (eav/recent-evaluations+ db prefix process-id opts))
+           :recent-outbox       (fn [process-id opts] (eav/recent-outbox+ db prefix process-id opts))
+           :mark-outbox-status! (fn [id status] (eav/mark-outbox-status!+ db prefix id status))}]
     (reset! impl s)
     s))
 
@@ -118,7 +122,11 @@
              :dump-org      (fn [_org-id _account-eid _membership-eid]
                               (js/Promise.resolve {:error :not-supported}))
              :restore-org!  (fn [_data]
-                              (js/Promise.resolve {:error :not-supported}))}]
+                              (js/Promise.resolve {:error :not-supported}))
+             :record-evaluation!  (fn [evaluation] (mem/record-evaluation!+ state evaluation))
+             :recent-evaluations  (fn [process-id opts] (mem/recent-evaluations+ state process-id opts))
+             :recent-outbox       (fn [process-id opts] (mem/recent-outbox+ state process-id opts))
+             :mark-outbox-status! (fn [id status] (mem/mark-outbox-status!+ state id status))}]
       (reset! impl s)
       s)))
 
@@ -167,6 +175,11 @@
 (defn find-by-attr [attr val]   ((:find-by-attr   @impl) attr val))
 (defn q          [query]        ((:q              @impl) query))
 (defn recent-transactions [opts] ((:recent-transactions @impl) opts))
+
+(defn record-evaluation!  [evaluation]          ((:record-evaluation!  @impl) evaluation))
+(defn recent-evaluations  [process-id opts]     ((:recent-evaluations  @impl) process-id opts))
+(defn recent-outbox       [process-id opts]     ((:recent-outbox       @impl) process-id opts))
+(defn mark-outbox-status! [id status]           ((:mark-outbox-status! @impl) id status))
 
 (defn excise!
   ([eid]           ((:excise! @impl) eid nil))

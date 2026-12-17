@@ -27,6 +27,22 @@
     (is (false? (features/feature-blocked? nil nil)))
     (is (false? (features/feature-blocked? nil {:feature-override/enabled false})))))
 
+(deftest user-feature-effective-truth-table
+  (let [f  (fn [enabled default] {:feature/key "fire-architecture" :feature/enabled enabled :feature/default-on default})
+        ov (fn [v] {:feature-user-override/feature-key "fire-architecture" :feature-user-override/enabled v})]
+    (testing "master switch off ⇒ always off, even with a user override"
+      (is (false? (features/user-feature-effective? (f false false) (ov true)))))
+    (testing "master on, no override ⇒ default decides (off by default for this feature)"
+      (is (false? (features/user-feature-effective? (f true false) nil))))
+    (testing "master on, user override wins over default"
+      (is (true?  (features/user-feature-effective? (f true false) (ov true))))
+      (is (false? (features/user-feature-effective? (f true false) (ov false)))))))
+
+(deftest user-feature-blocked-missing-data-is-closed
+  (testing "unlike the org-scoped gate, missing catalog data fails CLOSED for a per-user flag"
+    (is (true? (features/user-feature-blocked? nil nil)))
+    (is (true? (features/user-feature-blocked? nil {:feature-user-override/enabled true})))))
+
 (deftest resolve-enabled-basic
   (let [fs  [{:feature/key "a" :feature/enabled true  :feature/default-on true}
              {:feature/key "b" :feature/enabled true  :feature/default-on false}

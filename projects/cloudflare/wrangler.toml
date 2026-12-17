@@ -24,6 +24,10 @@ class_name = "FintsDurableObject"
 name = "EMAIL_INBOX"
 class_name = "EmailInboxDurableObject"
 
+[[durable_objects.bindings]]
+name = "PROCESS"
+class_name = "ProcessDurableObject"
+
 [[r2_buckets]]
 binding = "LEAD_ATTACHMENTS"
 bucket_name = "props-lead-attachments-dev"
@@ -35,6 +39,10 @@ new_sqlite_classes = ["FintsDurableObject"]
 [[migrations]]
 tag = "v2-email"
 new_sqlite_classes = ["EmailInboxDurableObject"]
+
+[[migrations]]
+tag = "v3-process"
+new_sqlite_classes = ["ProcessDurableObject"]
 
 [env.production]
 name = "props-backend-production"
@@ -54,6 +62,10 @@ class_name = "FintsDurableObject"
 [[env.production.durable_objects.bindings]]
 name = "EMAIL_INBOX"
 class_name = "EmailInboxDurableObject"
+
+[[env.production.durable_objects.bindings]]
+name = "PROCESS"
+class_name = "ProcessDurableObject"
 
 [[env.production.r2_buckets]]
 binding = "LEAD_ATTACHMENTS"

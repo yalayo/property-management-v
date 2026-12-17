@@ -17,7 +17,10 @@
          :transactions {}
          :facts        []
          :entities     {}
-         :schema       {}}))
+         :schema       {}
+         :evaluations  []
+         :outbox       []
+         :next-outbox-id 0}))
 
 ;; ---------------------------------------------------------------------------
 ;; Internal helpers
@@ -193,4 +196,56 @@
   (doseq [{:keys [ident] :as attr} attrs]
     (when-not (get-in @state [:schema ident])
       (swap! state assoc-in [:schema ident] (merge {:created-tx tx-id} attr))))
+  (js/Promise.resolve {:success true}))
+
+;; ---------------------------------------------------------------------------
+;; FIRE — evaluations + outbox (mirrors eav.cljs's record-evaluation!+/
+;; recent-evaluations+/recent-outbox+/mark-outbox-status!+)
+;; ---------------------------------------------------------------------------
+
+(defn record-evaluation!+
+  [state {:keys [process-id tx-id graph-id graph-version node-values effects]}]
+  (swap! state
+         (fn [s]
+           (let [s1 (update s :evaluations conj
+                             {:process-id process-id :tx-id tx-id :graph-id graph-id
+                              :graph-version graph-version :node-values node-values
+                              :effects effects :created-at (.toISOString (js/Date.))})]
+             (reduce (fn [acc effect]
+                       (let [id (:next-outbox-id acc)]
+                         (-> acc
+                             (update :next-outbox-id inc)
+                             (update :outbox conj
+                                     {:id id :tx-id tx-id :process-id process-id
+                                      :effect-type (str (:type effect)) :payload effect
+                                      :status "pending" :attempts 0
+                                      :created-at (.toISOString (js/Date.))}))))
+                     s1 effects))))
+  (js/Promise.resolve {:success true}))
+
+(defn recent-evaluations+ [state process-id {:keys [limit]}]
+  (js/Promise.resolve
+   (->> (:evaluations @state)
+        (filter #(= (:process-id %) process-id))
+        (sort-by :tx-id >)
+        (take (or limit 50))
+        vec)))
+
+(defn recent-outbox+ [state process-id {:keys [status limit]}]
+  (js/Promise.resolve
+   (->> (:outbox @state)
+        (filter #(and (= (:process-id %) process-id)
+                      (or (nil? status) (= (:status %) status))))
+        (sort-by :id >)
+        (take (or limit 50))
+        vec)))
+
+(defn mark-outbox-status!+ [state id status]
+  (swap! state update :outbox
+         (fn [rows]
+           (mapv (fn [row]
+                   (if (= (:id row) id)
+                     (-> row (assoc :status status) (update :attempts inc))
+                     row))
+                 rows)))
   (js/Promise.resolve {:success true}))

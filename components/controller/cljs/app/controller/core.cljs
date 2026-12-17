@@ -2,6 +2,8 @@
   (:require ["jsonwebtoken" :as jwt]
             [app.worker.async :refer [js-await]]
             [app.controller.features :as features]
+            [app.process-graph.interface :as process-graph]
+            [app.fire-engine.interface :as fire-engine]
             [clojure.string :as str]))
 
 ;; ---------------------------------------------------------------------------
@@ -2895,7 +2897,9 @@
                           :feature/name        (:name f)
                           :feature/description (:description f)
                           :feature/category    (:category f)
-                          :feature/default-on  true
+                          ;; canonical-features entries default to on unless
+                          ;; the entry itself opts out (e.g. fire-architecture)
+                          :feature/default-on  (if (contains? f :default-on) (boolean (:default-on f)) true)
                           :feature/enabled     true
                           :feature/created-at  now})
                        missing) nil)))))
@@ -3027,6 +3031,101 @@
   [storage]
   (js-await [fs (all-features storage)]
             {:features (features/resolve-public fs)}))
+
+;; ---------------------------------------------------------------------------
+;; FIRE architecture — per-user feature gate ("fire-architecture"), off by
+;; default in production, enabled per individual user (not per org) so the
+;; whole feature can be deployed without affecting anyone else. See
+;; app.controller.features/user-feature-effective?.
+;; ---------------------------------------------------------------------------
+
+(defn- user-feature-overrides [storage user-id]
+  (js-await [eids ((:find-by-attr storage) :feature-user-override/user-id user-id)
+             ovs  (pull-many+ storage eids '[*])]
+            (vec ovs)))
+
+(defn- fire-feature-blocked? [storage user-id]
+  (js-await [feature-eids ((:find-by-attr storage) :feature/key "fire-architecture")]
+            (if-let [feid (first feature-eids)]
+              (js-await [feature ((:pull storage) feid '[*])
+                         ov-eids ((:q storage) {:where [['?e :feature-user-override/user-id      user-id]
+                                                        ['?e :feature-user-override/feature-key "fire-architecture"]]})]
+                        (if-let [oeid (first ov-eids)]
+                          (js-await [override ((:pull storage) oeid '[*])]
+                                    (features/user-feature-blocked? feature override))
+                          (features/user-feature-blocked? feature nil)))
+              (js/Promise.resolve (features/user-feature-blocked? nil nil)))))
+
+(defn- fire-feature-guard
+  "Guards a handler behind the per-user 'fire-architecture' flag. Superadmins
+  always pass, mirroring admin-guard/feature-gate's existing bypass."
+  [storage user f]
+  (if (:superadmin user)
+    (f)
+    (js-await [_        (ensure-features-seeded! storage)
+               blocked? (fire-feature-blocked? storage (:user-id user))]
+              (if blocked?
+                {:error :feature-disabled :feature "fire-architecture"}
+                (f)))))
+
+(defn- handle-get-my-features!
+  "Effective per-user feature keys for the authenticated user (no org
+  needed) — currently just reports whether fire-architecture is on for them."
+  [storage user]
+  (js-await [_   (ensure-features-seeded! storage)
+             fs  (all-features storage)
+             ovs (user-feature-overrides storage (:user-id user))]
+            {:features (features/resolve-user-enabled fs ovs)}))
+
+(defn- handle-admin-set-user-feature!
+  "Superadmin-only: grants or revokes `feature-key` for one user-id. Upserts
+  the feature-user-override entity (creates it on first grant/revoke)."
+  [storage data user]
+  (admin-guard user
+    (fn []
+      (let [{:keys [user-id feature-key enabled]} data]
+        (js-await [ov-eids ((:q storage) {:where [['?e :feature-user-override/user-id      user-id]
+                                                   ['?e :feature-user-override/feature-key feature-key]]})]
+                  (if-let [oeid (first ov-eids)]
+                    (js-await [_ ((:transact! storage)
+                                  [{:db/id oeid :feature-user-override/enabled (boolean enabled)}] nil)]
+                              {:ok true})
+                    (js-await [_ ((:transact! storage)
+                                  [{:db/type                           "feature-user-override"
+                                    :feature-user-override/user-id     user-id
+                                    :feature-user-override/feature-key feature-key
+                                    :feature-user-override/enabled     (boolean enabled)}] nil)]
+                              {:ok true})))))))
+
+(defn- handle-observe!
+  "FIRE entry point — records an observation and evaluates its process's
+  registered graph. See app.fire-engine.interface/observe!."
+  [storage data user]
+  (fire-feature-guard storage user
+    (fn [] (fire-engine/observe! storage data))))
+
+(defn- handle-get-graph-definitions!
+  "Registered process-graphs, with each node's function stripped (functions
+  aren't serializable) — only the :in dependency list is sent, which is all
+  the business-ui visualizer needs to draw the graph's shape."
+  [storage user]
+  (fire-feature-guard storage user
+    (fn []
+      {:graphs (mapv (fn [g]
+                        (update g :nodes
+                                (fn [nodes] (into {} (map (fn [[k v]] [k (select-keys v [:in])])) nodes))))
+                      (process-graph/all-graphs))})))
+
+(defn- handle-get-process-evaluations!
+  "Evaluation + outbox history for one process-id, for the business-ui
+  visualizer's node inspector."
+  [storage data user]
+  (fire-feature-guard storage user
+    (fn []
+      (let [{:keys [process-id limit]} data]
+        (js-await [evaluations ((:recent-evaluations storage) process-id {:limit limit})
+                   outbox      ((:recent-outbox storage) process-id {})]
+                  {:evaluations evaluations :outbox outbox})))))
 
 (defn- handle-admin-impersonate! [storage data user env]
   (admin-guard user
@@ -3255,6 +3354,11 @@
     :admin-set-org-feature           (handle-admin-set-org-feature! storage data user)
     :get-org-features                (handle-get-org-features! storage user)
     :get-public-features             (handle-get-public-features! storage)
+    :get-my-features                 (handle-get-my-features! storage user)
+    :admin-set-user-feature          (handle-admin-set-user-feature! storage data user)
+    :observe                         (handle-observe! storage data user)
+    :get-graph-definitions           (handle-get-graph-definitions! storage user)
+    :get-process-evaluations         (handle-get-process-evaluations! storage data user)
     :admin-export                    (handle-admin-export! storage data user)
     :admin-import                    (handle-admin-import! storage data user)
     :pause-trial                     (handle-pause-trial! storage user)

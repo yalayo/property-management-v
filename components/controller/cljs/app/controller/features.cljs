@@ -26,7 +26,8 @@
    {:key "trial-system"        :name "Testphase"            :category "module"  :description "Kostenlose Testphase (Pausieren/Fortsetzen)"}
    {:key "survey"              :name "Umfrage"              :category "module"  :description "Landing-Page-Umfrage"}
    {:key "data-export-import"  :name "Datenexport/-import"  :category "module"  :description "EDN-Export und -Import"}
-   {:key "impersonation"       :name "Nutzer-Ansicht"       :category "module"  :description "Als Nutzer anmelden (View as)"}])
+   {:key "impersonation"       :name "Nutzer-Ansicht"       :category "module"  :description "Als Nutzer anmelden (View as)"}
+   {:key "fire-architecture"   :name "FIRE / Business-Tools" :category "module" :description "Interner Prozessgraph-Visualizer (Hydrant-artig). Standardmäßig für niemanden aktiv — per Nutzer freigeschaltet." :default-on false}])
 
 (def feature->markets
   "Feature keys restricted to specific markets — an org's `:organization/market`
@@ -183,6 +184,53 @@
                          (map :key)
                          (remove stored-keys))]
     (vec (concat from-db missing))))
+
+(defn user-feature-effective?
+  "Like feature-effective?, but for a feature gated per-INDIVIDUAL-USER rather
+  than per-org (e.g. \"fire-architecture\"): a feature-user-override entity
+  instead of an org-scoped feature-override. Same logic otherwise — master
+  switch AND (the user's override if present, else the feature's default)."
+  [feature user-override]
+  (boolean
+   (and (:feature/enabled feature)
+        (if user-override
+          (:feature-user-override/enabled user-override)
+          (:feature/default-on feature)))))
+
+(def user-scoped-feature-keys
+  "Feature keys gated per-individual-user rather than per-org (see
+  user-feature-effective?). Currently just the internal FIRE/business
+  tooling — org-scoped features never go through this path."
+  #{"fire-architecture"})
+
+(defn user-overrides-by-key
+  "Index a seq of feature-user-override entities by their feature key."
+  [overrides]
+  (into {} (map (fn [o] [(:feature-user-override/feature-key o) o])) overrides))
+
+(defn resolve-user-enabled
+  "Given the feature entities and one user's feature-user-override entities,
+  return the vector of user-scoped feature keys effectively enabled for that
+  user. Only keys in user-scoped-feature-keys are considered."
+  [features user-overrides]
+  (let [ov     (user-overrides-by-key user-overrides)
+        by-key (into {} (map (fn [f] [(:feature/key f) f])) features)]
+    (->> user-scoped-feature-keys
+         (filter (fn [k] (user-feature-effective? (get by-key k) (get ov k))))
+         vec)))
+
+(defn user-feature-blocked?
+  "Pure resolution used by fire-feature-guard. Deliberately FAIL-CLOSED,
+  unlike feature-blocked? (which fails open for org features whose default
+  is on): missing catalog data ⇒ blocked, not enabled, since a per-user
+  internal-tool flag must default to off for everyone until the catalog is
+  seeded and an explicit user-override grants access. The guard's own
+  handler calls ensure-features-seeded! first, so in practice `feature` is
+  nil only in the brief window before the very first seed."
+  [feature user-override]
+  (if (nil? feature)
+    true
+    (not (user-feature-effective? feature user-override))))
 
 (defn feature-blocked?
   "Pure resolution used by the dispatch gate: true only when the feature entity
