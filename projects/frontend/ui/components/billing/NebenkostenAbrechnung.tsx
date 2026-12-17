@@ -300,6 +300,14 @@ export default function NebenkostenAbrechnung({
     missingCostLines.length === 0 &&
     (tenantActiveMonths.length === 0 || missingRentMonths.length === 0);
 
+  // Timestamp the FIRE pilot graph (billing-readiness) last confirmed this
+  // apartment/year as ready — independently derived, server-side, from the
+  // same underlying tenant/cost/payment/iban facts. Only present for users
+  // with the fire-architecture flag enabled; absent for everyone else, so
+  // this is purely an additive confirmation badge, never a blocker.
+  const nkFireReadyAt: string | undefined =
+    selectedApt?.["nk-ready-for-letter"]?.[String(year)];
+
   // ── Per-tenant billing info ───────────────────────────────────────────────
 
   const perTenantInfo = useMemo(() => {
@@ -1001,6 +1009,13 @@ export default function NebenkostenAbrechnung({
               </div>
             </CardContent>
           </Card>
+
+          {nkFireReadyAt && (
+            <div className="flex items-center gap-1.5 px-1 text-xs text-green-600">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              FIRE: bereit seit {fmtGermanDate(new Date(nkFireReadyAt))}
+            </div>
+          )}
 
           {/* Per-tenant prorated billing */}
           {perTenantInfo.length > 0 && (

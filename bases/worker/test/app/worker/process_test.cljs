@@ -21,10 +21,12 @@
 (deftest handle-effect-billing-ready-for-letter-writes-a-fact
   (async done
     (let [storage (fresh-storage)]
-      (-> (process/handle-effect! storage {:type "billing/ready-for-letter" :property-id "prop-1"})
-          (.then (fn [_] (storage-iface/lookup "prop-1" :billing/ready-for-letter-at)))
+      (-> (process/handle-effect! storage {:type "billing/ready-for-letter"
+                                           :property-id "prop-1"
+                                           :process-id  "nk-readiness:apt-1:2026"})
+          (.then (fn [_] (storage-iface/lookup "apt-1" :apartment/nk-ready-for-letter)))
           (.then (fn [v]
-                   (is (some? v))
+                   (is (= (set (keys v)) #{:2026}))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 
@@ -67,15 +69,16 @@
   ;; .alarm() depends on instead.
   (async done
     (let [storage (fresh-storage)
-          ctx     (make-ctx)]
+          ctx     (make-ctx)
+          pid     "nk-readiness:apt-2:2026"]
       (-> ((:record-evaluation! storage)
-           {:process-id "proc-2" :tx-id 1 :graph-id :billing-readiness :graph-version 1
+           {:process-id pid :tx-id 1 :graph-id :billing-readiness :graph-version 1
             :node-values {} :effects [{:type "billing/ready-for-letter" :property-id "prop-2"}]})
-          (.then (fn [_] (process/drain-outbox! storage ctx "proc-2")))
+          (.then (fn [_] (process/drain-outbox! storage ctx pid)))
           (.then (fn [_] (.get (.-storage ctx) "process-id")))
-          (.then (fn [pid] (is (= "proc-2" pid))))
-          (.then (fn [_] (storage-iface/lookup "prop-2" :billing/ready-for-letter-at)))
+          (.then (fn [got-pid] (is (= pid got-pid))))
+          (.then (fn [_] (storage-iface/lookup "apt-2" :apartment/nk-ready-for-letter)))
           (.then (fn [v]
-                   (is (some? v))
+                   (is (= (set (keys v)) #{:2026}))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))

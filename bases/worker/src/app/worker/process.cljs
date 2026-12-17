@@ -33,7 +33,17 @@
             [integrant.core :as ig]
             [app.worker.durable-objects :as do]
             [app.worker.cf :refer [defclass]]
-            [app.storage.interface :as storage-iface]))
+            [app.storage.interface :as storage-iface]
+            [app.billing-graph.interface :as billing-graph]))
+
+;; Registers the FIRE pilot graph for this isolate. The worker is the only
+;; place in production that needs to know this graph exists at all — the
+;; generic app.controller.core/app.fire-engine.interface code only ever deals
+;; in graph-ids, never specific graphs — so this is the one place it's wired
+;; in for real traffic (test namespaces call this themselves against their
+;; own in-memory storage; without this line here, every real :observe,
+;; :get-graph-definitions, etc. call would see no graphs registered at all).
+(billing-graph/register!)
 
 ;; ---------------------------------------------------------------------------
 ;; Effect handlers — dispatch on the decoded outbox payload's :type.
@@ -50,19 +60,37 @@
   the whole outbox."
   (fn [_storage effect] (get effect :type)))
 
+(def ^:private nk-process-id-re
+  "Matches app.controller.core/nk-process-id's \"nk-readiness:<apt>:<year>\"."
+  #"^nk-readiness:(.+):(\d+)$")
+
 (defmethod handle-effect! "billing/ready-for-letter"
-  [storage {:keys [property-id]}]
-  ;; Minimal Phase 2 effect, deliberately not wired into real letter
-  ;; generation yet (see the plan's open items) — this proves the
-  ;; observe! -> outbox -> dispatch -> new observation loop closes, without
-  ;; touching production Nebenkosten billing behaviour. Writing this fact
-  ;; back onto the property entity (not the process entity) is what makes it
-  ;; visible to the rest of the app (e.g. a future Pending Tasks check).
-  (if (nil? property-id)
-    (js/Promise.resolve nil)
-    ((:transact! storage)
-     [[:db/add property-id :billing/ready-for-letter-at (.toISOString (js/Date.))]]
-     {:effect "billing/ready-for-letter"})))
+  [storage {:keys [property-id process-id]}]
+  ;; Deliberately NOT wired into real letter generation — that's a manual,
+  ;; human-reviewed action in NebenkostenAbrechnung.tsx, and should stay one.
+  ;; This effect's job ends at recording that the apartment/year is ready.
+  ;; Parses the apartment-id/year back out of process-id (passed through by
+  ;; app.worker.process/dispatch-row+ from the outbox row, since the graph
+  ;; itself has no concept of its own process-id) so the fact is recorded
+  ;; per (apartment, year), matching how readiness itself is scoped — not as
+  ;; a single property-wide flag. Written onto the apartment entity so it
+  ;; comes back for free in every existing :get-apartments response (e.g.
+  ;; for PendingTasksWidget to read), with no new read command needed. The
+  ;; year is keyed as a keyword, not the raw regex-captured string — storage's
+  ;; JSON roundtrip always keywordizes map keys on decode (see
+  ;; app.storage.core/decode-value), so merging against an already-persisted
+  ;; map needs the same key type or every write would silently stack up a
+  ;; second, never-matching entry instead of overwriting the first.
+  (let [[_ apartment-id year] (when process-id (re-find nk-process-id-re process-id))]
+    (if (nil? apartment-id)
+      (js/Promise.resolve nil)
+      (-> ((:pull storage) apartment-id '*)
+          (.then (fn [apartment]
+                   (let [ready-by-year (merge (:apartment/nk-ready-for-letter apartment)
+                                              {(keyword year) (.toISOString (js/Date.))})]
+                     ((:transact! storage)
+                      [{:db/id apartment-id :apartment/nk-ready-for-letter ready-by-year}]
+                      {:effect "billing/ready-for-letter" :property-id property-id}))))))))
 
 (defmethod handle-effect! :default
   [_storage effect]
@@ -81,7 +109,7 @@
 (def ^:private retry-delay-ms 30000)
 
 (defn- dispatch-row+ [storage ^js ctx row]
-  (-> (handle-effect! storage (:payload row))
+  (-> (handle-effect! storage (assoc (:payload row) :process-id (:process-id row)))
       (.then (fn [_] ((:mark-outbox-status! storage) (:id row) "done")))
       (.catch (fn [e]
                 (js/console.error "fire: effect dispatch failed for outbox row" (:id row) e)

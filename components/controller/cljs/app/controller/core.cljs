@@ -4,6 +4,7 @@
             [app.controller.features :as features]
             [app.process-graph.interface :as process-graph]
             [app.fire-engine.interface :as fire-engine]
+            [app.billing-graph.interface :as billing-graph]
             [clojure.string :as str]))
 
 ;; ---------------------------------------------------------------------------
@@ -101,6 +102,7 @@
   (.. (js/crypto.randomUUID) (replace (js/RegExp. "-" "g") "") (slice 0 12)))
 
 (declare dates-overlap?)
+(declare ensure-features-seeded! fire-feature-blocked?)
 
 ;; ---------------------------------------------------------------------------
 ;; Trial helpers
@@ -236,6 +238,102 @@
                 {:ok true :plan (:tier data)}))))
 
 ;; ---------------------------------------------------------------------------
+;; FIRE: billing-readiness observation triggers
+;;
+;; The billing-readiness pilot graph (components/billing-graph) has no
+;; dedicated "start" command — a process begins the first time any of the
+;; four domain writes below observes it, and keeps advancing on every later
+;; one. One process per (apartment-id, year), mirroring how the dashboard's
+;; own Nebenkosten-readiness checks are already scoped (see
+;; PendingTasksWidget.tsx / NebenkostenAbrechnung.tsx).
+;; ---------------------------------------------------------------------------
+
+(defn- nk-process-id [apartment-id year]
+  (str "nk-readiness:" apartment-id ":" year))
+
+(defn- current-year [] (.getFullYear (js/Date.)))
+
+(defn- tenant-active-in-year? [tenant year]
+  (let [year-start (str year "-01-01")
+        year-end   (str year "-12-31")
+        start      (:tenant/start-date tenant)
+        end        (:tenant/end-date tenant)]
+    (and (or (str/blank? start) (<= (compare start year-end) 0))
+         (or (str/blank? end)   (>= (compare end year-start) 0)))))
+
+(defn- compute-nk-readiness-inputs!
+  "Pragmatic, intentionally simplified stand-in for the dashboard's own, much
+  more detailed Nebenkosten-readiness checks (mandatory-expense-config,
+  special apartments, Wohnfläche, per-month payment coverage, etc. — see
+  PendingTasksWidget.tsx / NebenkostenAbrechnung.tsx for the authoritative
+  logic). This exists only to give the FIRE pilot graph real, non-synthetic
+  observations to react to; it isn't meant to replace or exactly match those
+  checks. Resolves to nil if `apartment-id` doesn't resolve to a real
+  apartment (e.g. deleted between the triggering write and this read)."
+  [storage apartment-id year]
+  (js-await [apartment ((:pull storage) apartment-id '*)]
+            (let [property-id (:apartment/property-id apartment)]
+              (if (nil? property-id)
+                (js/Promise.resolve nil)
+                (js-await [property       ((:pull storage) property-id '*)
+                           tenant-eids    ((:find-by-attr storage) :tenant/apartment-id apartment-id)
+                           tenants        (pull-many+ storage (vec tenant-eids) '[*])
+                           prop-cost-eids ((:q storage) {:where [['?e :cost/property-id property-id]
+                                                                  ['?e :cost/year year]]})
+                           prop-costs     (pull-many+ storage (vec prop-cost-eids) '[*])
+                           apt-cost-eids  ((:q storage) {:where [['?e :apartment-cost/apartment-id apartment-id]
+                                                                  ['?e :apartment-cost/year year]]})
+                           apt-costs      (pull-many+ storage (vec apt-cost-eids) '[*])
+                           payment-eids   ((:q storage) {:where [['?e :rent-payment/apartment-id apartment-id]
+                                                                  ['?e :rent-payment/year year]]})]
+                          (let [has-tenant?    (boolean (some #(tenant-active-in-year? % year) tenants))
+                                required-lines (into #{} (map :cost/line) prop-costs)
+                                present-lines  (into #{} (map :apartment-cost/line) apt-costs)
+                                has-all-costs? (and (seq required-lines) (every? present-lines required-lines))
+                                has-payments?  (boolean (seq payment-eids))
+                                has-iban?      (not (str/blank? (:property/iban property)))
+                                process-id     (nk-process-id apartment-id year)]
+                            {:process-id  process-id
+                             :property-id property-id
+                             :facts       [[:db/add process-id :has-tenant?    has-tenant?]
+                                           [:db/add process-id :has-all-costs? has-all-costs?]
+                                           [:db/add process-id :has-payments?  has-payments?]
+                                           [:db/add process-id :has-iban?      has-iban?]]}))))))
+
+(defn- observe-nk-readiness!
+  "Fire-and-forget: recomputes this apartment/year's Nebenkosten-readiness
+  inputs from real domain data and feeds them through the FIRE pilot graph.
+  Never blocks or fails the triggering command — errors are logged and
+  swallowed, the same way app.worker.handler/notify-process! treats the
+  live-update broadcast, since a FIRE-architecture hiccup must never break a
+  real tenant/cost/payment/property write.
+
+  Gated behind the acting user's own per-user 'fire-architecture' flag (same
+  check fire-feature-guard uses, superadmin bypassed) — this runs inline from
+  ordinary tenant/cost/payment/property writes, not from the :observe command
+  itself, so without this check every such write for every user/org would
+  start feeding the FIRE pilot graph regardless of who has the flag."
+  [storage user apartment-id year]
+  (-> (if (:superadmin user)
+        (js/Promise.resolve true)
+        (js-await [_        (ensure-features-seeded! storage)
+                   blocked? (fire-feature-blocked? storage (:user-id user))]
+                  (not blocked?)))
+      (.then (fn [enabled?]
+               (when enabled?
+                 (compute-nk-readiness-inputs! storage apartment-id year))))
+      (.then (fn [inputs]
+               (when inputs
+                 (let [{:keys [process-id property-id facts]} inputs]
+                   (fire-engine/observe! storage
+                                         {:process-id   process-id
+                                          :graph-id     billing-graph/graph-id
+                                          :facts        facts
+                                          :extra-inputs {:property-id property-id}})))))
+      (.catch (fn [e]
+                (js/console.error "fire: nk-readiness observe failed for" apartment-id year e)))))
+
+;; ---------------------------------------------------------------------------
 ;; Property handlers
 ;; ---------------------------------------------------------------------------
 
@@ -325,6 +423,14 @@
                                                        (some? rental-area-m2)       (assoc :property/rental-area-m2       rental-area-m2)
                                                        (some? year-built)           (assoc :property/year-built           year-built)
                                                        (some? usage)                (assoc :property/usage                usage))] nil)]
+                                                  (when (some? iban)
+                                                    ;; IBAN is a property-wide fact — re-observe every apartment's
+                                                    ;; current-year process, since it may flip has-iban? for all of
+                                                    ;; them at once.
+                                                    (.then ((:q storage) {:where [['?e :apartment/property-id eid]]})
+                                                           (fn [apt-eids]
+                                                             (doseq [apt-id apt-eids]
+                                                               (observe-nk-readiness! storage user apt-id (current-year))))))
                                                   {:tx-id tx-id})))))))))))))
 
 (defn- handle-delete-property! [storage data user]
@@ -564,6 +670,8 @@
                                                (some? street)           (assoc :tenant/street street)
                                                (some? postal-city)      (assoc :tenant/postal-city postal-city))] nil)]
                                           (let [tenant-id (first entity-ids)]
+                                            (when apartment-id
+                                              (observe-nk-readiness! storage user apartment-id miete-year))
                                             (if (or (some? kaltmiete) (some? nebenkosten-warm))
                                               (js-await [_ ((:transact! storage)
                                                             [(cond-> {:db/type                      "tenant-miete"
@@ -615,6 +723,13 @@
                           (js-await [{:keys [tx-id]}
                                      ((:transact! storage)
                                       [facts] nil)]
+                                    (let [apartment-id (:tenant/apartment-id entity)
+                                          eff-start    (or start-date (:tenant/start-date entity))
+                                          year         (if (seq eff-start)
+                                                         (js/parseInt (.substring eff-start 0 4))
+                                                         (current-year))]
+                                      (when apartment-id
+                                        (observe-nk-readiness! storage user apartment-id year)))
                                     {:tx-id tx-id}))))))))))
 
 (defn- handle-delete-tenant! [storage data user]
@@ -739,6 +854,8 @@
                        (some? recorded-at)      (assoc :rent-payment/recorded-at recorded-at)
                        (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id)
                        (some? not-paid)         (assoc :rent-payment/not-paid not-paid))] nil)]
+                  (when apartment-id
+                    (observe-nk-readiness! storage user apartment-id year))
                   {:tx-id tx-id :rent-payment-id (first entity-ids)})))))
 
 (defn- handle-update-rent-payment! [storage data user]
@@ -797,6 +914,7 @@
                        anteil     (assoc :apartment-cost/anteil     anteil)
                        schluessel (assoc :apartment-cost/schluessel schluessel)
                        tenant-id  (assoc :apartment-cost/tenant-id  tenant-id))] nil)]
+                  (observe-nk-readiness! storage user apartment-id year)
                   {:tx-id tx-id :cost-id (first entity-ids)})))))
 
 (defn- handle-update-apartment-cost! [storage data user]
@@ -814,6 +932,9 @@
                                    (some? (:anteil    data)) (assoc :apartment-cost/anteil    (:anteil    data))
                                    (some? (:schluessel data)) (assoc :apartment-cost/schluessel (:schluessel data))
                                    (some? (:skip      data)) (assoc :apartment-cost/skip      (:skip      data)))] nil)]
+                              (observe-nk-readiness! storage user
+                                                      (:apartment-cost/apartment-id entity)
+                                                      (:apartment-cost/year entity))
                               {:tx-id tx-id})))))))
 
 (defn- handle-delete-apartment-cost! [storage data user]
