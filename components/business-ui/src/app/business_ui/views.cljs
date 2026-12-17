@@ -55,6 +55,18 @@
              [:td {:style {:padding "2px 10px 2px 0"}} (:effect-type row)]
              [:td {:style {:padding "2px 10px 2px 0" :color "#64748b"}} (:created-at row)]])]]])]))
 
+(defonce ^:private inspector-el (atom nil))
+
+(defn- inspector-panel []
+  [:div {:style {:flex "0 0 420px"}}
+   [:div {:style {:font-weight 600 :margin-bottom 8}} "Inspector"]
+   [:div {:ref   (fn [el] (when el (reset! inspector-el el)))
+          :style {:width         "100%"
+                  :height        "calc(100vh - 180px)"
+                  :border        "1px solid #e2e8f0"
+                  :border-radius 6
+                  :overflow      "hidden"}}]])
+
 (defn- graphs-view []
   (let [graphs         @(re-frame/subscribe [::subs/graphs])
         evaluation     @(re-frame/subscribe [::subs/latest-evaluation])
@@ -72,15 +84,18 @@
             :selected-node  selected-node
             :on-select      (fn [node-key]
                                (re-frame/dispatch [::events/select-node node-key])
-                               (inspector/inspect! node-key (get node-values node-key)))}]]))]))
+                               (inspector/inspect! @inspector-el node-key (get node-values node-key)))}]]))]))
 
 (defn- console-view []
-  [:div {:style {:max-width 960 :margin "32px auto" :font-family "sans-serif" :padding "0 16px"}}
+  [:div {:style {:max-width 1400 :margin "32px auto" :font-family "sans-serif" :padding "0 16px"}}
    [:div {:style {:display "flex" :justify-content "space-between" :align-items "center" :margin-bottom 20}}
     [:h2 "FIRE process console"]
     [:button {:on-click #(re-frame/dispatch [::events/sign-out])} "Sign out"]]
-   [process-panel]
-   [graphs-view]])
+   [:div {:style {:display "flex" :gap 24 :align-items "flex-start"}}
+    [:div {:style {:flex "1 1 auto" :min-width 0}}
+     [process-panel]
+     [graphs-view]]
+    [inspector-panel]]])
 
 (defn root []
   (let [logged-in?     @(re-frame/subscribe [::subs/logged-in?])

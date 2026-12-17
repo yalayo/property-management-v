@@ -4,7 +4,8 @@
             [cljs.reader]
             [day8.re-frame.http-fx]
             [ajax.edn :as ajax-edn]
-            [app.business-ui.db :as db]))
+            [app.business-ui.db :as db]
+            [app.business-ui.inspector :as inspector]))
 
 (def ->local-store (after db/db->local-store))
 
@@ -45,6 +46,11 @@
                 (catch :default e (js/console.warn "process-stream: bad message" e))))))))
 
 (re-frame/reg-fx ::close-process-stream (fn [_] (close-stream!)))
+
+;; The inspector sidebar's DOM container unmounts along with console-view on
+;; sign-out — reset its "already open" flag too, or the next open! (into a
+;; freshly-mounted container after signing back in) would be a no-op.
+(re-frame/reg-fx ::close-inspector (fn [_] (inspector/close!)))
 
 (re-frame/reg-event-db ::stream-status
   (fn [db [_ status]] (assoc db :stream-status status)))
@@ -139,7 +145,8 @@
   [->local-store]
   (fn [_ _]
     {:db db/default-db
-     ::close-process-stream nil}))
+     ::close-process-stream nil
+     ::close-inspector      nil}))
 
 ;; ── Feature flag ─────────────────────────────────────────────────────────────
 

@@ -1,25 +1,37 @@
 (ns app.business-ui.inspector
-  "Node inspector — per the user's requirement, backed by djblue/portal
+  "Node inspector - per the user's requirement, backed by djblue/portal
   (tap>/portal.web), not a bespoke JSON viewer. portal.web (not portal.api,
   which targets a Node/JVM REPL host and pulls in Node's 'http' module) is
-  Portal's browser build: `open` renders an iframe into the page instead of
-  launching a separate OS process, which is what 'embedded Portal' means
-  running inside this CLJS SPA."
+  Portal's browser build. Opened with :launcher :iframe + :iframe-parent so
+  it renders inline into a sidebar panel on this same page (see
+  app.business-ui.views/inspector-panel), instead of popping a separate
+  browser window the way portal.web/open does by default."
   (:require [portal.web :as p]))
 
 (defonce ^:private opened? (atom false))
 
-(defn open! []
-  (when-not @opened?
+(defn open!
+  "`el` is the sidebar's DOM container (see views/inspector-panel's :ref).
+  No-op once already open - the same iframe/session keeps receiving every
+  subsequent tap> regardless of which node triggered it."
+  [el]
+  (when (and el (not @opened?))
     (reset! opened? true)
-    (p/open {:window-title "FIRE process inspector"})
+    (p/open {:window-title  "FIRE process inspector"
+             :launcher      :iframe
+             :iframe-parent el})
     (add-tap #'p/submit)))
 
-(defn inspect! [node-key value]
-  (open!)
+(defn inspect! [el node-key value]
+  (open! el)
   (tap> {:node node-key :value value}))
 
-(defn close! []
+(defn close!
+  "Call when the sidebar's DOM container is about to unmount (sign-out): that
+  removes the iframe along with it, but `opened?` still needs resetting here,
+  or the next open! - into a freshly-mounted container after signing back
+  in - would see it as already-open and skip creating a new iframe."
+  []
   (when @opened?
     (p/close)
     (reset! opened? false)))
