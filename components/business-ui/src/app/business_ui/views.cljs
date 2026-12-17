@@ -57,15 +57,24 @@
 
 (defonce ^:private inspector-el (atom nil))
 
-(defn- inspector-panel []
-  [:div {:style {:flex "0 0 420px"}}
-   [:div {:style {:font-weight 600 :margin-bottom 8}} "Inspector"]
-   [:div {:ref   (fn [el] (when el (reset! inspector-el el)))
-          :style {:width         "100%"
-                  :height        "calc(100vh - 180px)"
-                  :border        "1px solid #e2e8f0"
-                  :border-radius 6
-                  :overflow      "hidden"}}]])
+(defn- inspector-panel
+  "The ref'd div stays mounted the whole time console-view is up (only
+  display: none when nothing is selected) — Portal's iframe lives inside it,
+  and unmounting/remounting that DOM node would orphan the iframe (see
+  inspector/open!'s `opened?` guard: it only creates the iframe once)."
+  []
+  (let [selected-node @(re-frame/subscribe [::subs/selected-node])
+        shown?        (some? selected-node)]
+    [:div {:style {:flex (if shown? "0 0 420px" "0 0 0") :overflow "hidden"}}
+     [:div {:style {:font-weight 600 :margin-bottom 8 :display (if shown? "block" "none")}}
+      "Inspector"]
+     [:div {:ref   (fn [el] (when el (reset! inspector-el el)))
+            :style {:width         420
+                    :height        "calc(100vh - 180px)"
+                    :border        "1px solid #e2e8f0"
+                    :border-radius 6
+                    :overflow      "hidden"
+                    :display       (if shown? "block" "none")}}]]))
 
 (defn- graphs-view []
   (let [graphs         @(re-frame/subscribe [::subs/graphs])
@@ -83,8 +92,12 @@
             :node-values    node-values
             :selected-node  selected-node
             :on-select      (fn [node-key]
-                               (re-frame/dispatch [::events/select-node node-key])
-                               (inspector/inspect! @inspector-el node-key (get node-values node-key)))}]]))]))
+                               (if (= node-key selected-node)
+                                 ;; clicking the already-selected node again hides the inspector
+                                 (re-frame/dispatch [::events/select-node nil])
+                                 (do
+                                   (re-frame/dispatch [::events/select-node node-key])
+                                   (inspector/inspect! @inspector-el node-key (get node-values node-key)))))}]]))]))
 
 (defn- console-view []
   [:div {:style {:max-width 1400 :margin "32px auto" :font-family "sans-serif" :padding "0 16px"}}
