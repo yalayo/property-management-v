@@ -231,6 +231,149 @@ based on describes — a graph in production is a fixed, versioned artifact;
 evolving it means adding a new one and migrating traffic, never rewriting
 history underneath already-recorded evaluations.
 
+## Many processes, many rulesets — a worked example for WEG management
+
+A recurring real need: run FIRE for a domain like German WEG management
+(**W**ohnungseigentümergemeinschaft — a condominium owners' association),
+where **every WEG is its own process instance**, and **different Hausverwalter
+(the property-management organizations already modeled here as
+`:db/type "organization"`) want different rules** for what "ready"/"done"
+means for the same kind of process — one Hausverwalter allocates costs by
+Miteigentumsanteile, another by Wohnfläche; one requires a signed Beschluss
+(resolution) before closing a Wirtschaftsplan (annual budget), another
+doesn't. **Nothing WEG-specific exists in this codebase yet** — no `weg`,
+`beschluss`, or `eigentuemer` entity. The two FIRE levers below are how you'd
+support that once those domain entities exist, kept separate on purpose:
+
+- **Many *instances*** of the same process type (one per WEG, per year, per
+  owner...) — a pure **naming/scoping** concern, not a graph concern at all.
+- **Many *rulesets*** for the same process type, varying per
+  organization/Hausverwalter (or even per WEG, if one Hausverwalter manages
+  WEGs under different Teilungserklärungen) — a graph-design concern, with two
+  distinct techniques depending on whether the variation is a *value* or a
+  *structure*.
+
+### 1. Many instances: scope the `process-id`, nothing else
+
+`billing-graph`'s pilot already does this:
+`nk-readiness:<apartment-id>:<year>` (`app.controller.core/nk-process-id`).
+Each WEG, and each WEG's recurring processes, just needs the same discipline
+— fold in every dimension that must stay independent:
+
+```
+weg-wirtschaftsplan:<org-id>:<weg-id>:<year>      ; this WEG's annual budget, this year
+weg-beschluss:<org-id>:<weg-id>:<beschluss-id>     ; one owners'-meeting resolution's lifecycle
+weg-ruecklage:<org-id>:<weg-id>:<year>             ; this year's Instandhaltungsrücklage target vs. actual
+```
+
+(A WEG itself maps naturally onto this app's existing `property` entity —
+`:apartment/property-id` already models Sondereigentum units (WE1, WE2, ...)
+under one building; a WEG-specific graph would pull from `property`/
+`apartment` exactly like `compute-nk-readiness-inputs!` does today, plus
+whatever new `weg`/`beschluss`/`eigentuemer` entities the real feature needs.)
+
+Because `process-id` is caller-chosen and storage-backed per entity, this
+scales to any number of independent WEGs/owners/years with **zero** extra
+FIRE-level mechanism — `storage`'s EAV model already isolates one entity's
+facts from another's. The only discipline required is: never reuse a
+process-id across two logically different real-world processes, and always
+include every dimension (org, WEG, year, ...) that must vary independently.
+
+### 2. Many rulesets: policy-as-facts vs. policy-as-graph-id
+
+Decide, per difference between Hausverwalter, which of these two it actually
+is:
+
+**(a) A *value* differs (a threshold, a method, a percentage) → keep one
+graph, parameterize it with a policy fact.** Observe the org's (or WEG's)
+choice once, as an ordinary leaf fact, and branch a node's `:fn` on it — this
+needs no new graph version at all, because the graph's *structure* (which
+nodes exist, what `:effects` it emits) hasn't changed, only a value flowing
+through it has:
+
+```clojure
+;; e.g. an org or WEG once observes which Kostenverteilerschlüssel it uses —
+;; a policy fact, not something recomputed every evaluation.
+;; [:db/add weg-id :cost-allocation-method "miteigentumsanteile"]   ; or "wohnflaeche", "personenzahl"
+
+:allocation-valid?
+{:in [:cost-allocation-method :miteigentumsanteile-sum :wohnflaeche-sum]
+ :fn (fn [{:keys [cost-allocation-method miteigentumsanteile-sum wohnflaeche-sum]}]
+       (case cost-allocation-method
+         "miteigentumsanteile" (pos? miteigentumsanteile-sum)
+         "wohnflaeche"         (pos? wohnflaeche-sum)
+         false))}
+```
+
+This is precisely why `billing-graph`'s leaf facts are granular counts/sets
+rather than pre-reduced booleans (see above) — a granular fact is something a
+policy-aware node can branch on; an already-collapsed boolean has thrown that
+information away. Prefer this whenever you can: it's the cheapest lever, adds
+no new graph to register or migrate traffic to, and every Hausverwalter's
+evaluations stay comparable (same `:graph/id`/`:graph/version`, same node
+shape) for cross-org debugging in the FIRE console.
+
+**(b) The actual *logic/structure* differs (different nodes, a different
+`:effects` shape, a genuinely different decision procedure, not just a
+different threshold) → register a distinct graph.** E.g. one Hausverwalter's
+Beschlussfähigkeit (quorum) rule is "simple majority of Miteigentumsanteile
+present", another's is "per-item qualified majority with a fallback vote" —
+that's not a parameter, it's different nodes entirely. Give each its own
+`:graph/id` (not just a version bump of one shared id — these aren't
+successive versions of the same ruleset, they're two rulesets that coexist
+indefinitely):
+
+```clojure
+(def graph-id :weg-beschlussfaehigkeit-standard)   ; components/weg-graph
+(def graph-id :weg-beschlussfaehigkeit-qualifiziert) ; a different component, or
+                                                      ; a second graph def in the same one
+```
+
+**Which graph-id a given org/WEG actually observes against is itself a
+lookup**, resolved at the trigger call site (the WEG-domain equivalent of
+`observe-nk-readiness!`) — mirror the existing org-scoped `feature-override`
+pattern (`components/controller/cljs/app/controller/features.cljs`) but
+carrying a *value* (a graph-id) instead of a boolean:
+
+```clojure
+;; a new entity, alongside feature-override/feature-user-override:
+{:db/type                      "process-ruleset-override"
+ :process-ruleset-override/org-id      org-id   ; or :weg-id, if it varies per WEG, not per org
+ :process-ruleset-override/process-type "weg-beschlussfaehigkeit"
+ :process-ruleset-override/graph-id    "weg-beschlussfaehigkeit-qualifiziert"}
+```
+
+```clojure
+(defn- graph-id-for [storage org-id process-type default-graph-id]
+  (js-await [eids ((:q storage) {:where [['?e :process-ruleset-override/org-id org-id]
+                                          ['?e :process-ruleset-override/process-type process-type]]})]
+            (if-let [eid (first eids)]
+              (js-await [ov ((:pull storage) eid '[*])] (keyword (:process-ruleset-override/graph-id ov)))
+              default-graph-id)))
+```
+
+Same idea as `fire-feature-blocked?`/`feature-override`, just resolving to a
+value rather than on/off — and it composes with everything already built:
+`:get-graph-definitions` already reports every *registered* graph (so the
+business-ui console can show all of them), `diff-process-graphs!` already
+compares any two registered graph-ids against the same real process-ids (so
+before moving an org from `-standard` to `-qualifiziert` you can check what
+would actually change for their specific WEGs), and nothing about
+`fire-feature-guard`/per-user gating changes — ruleset selection and feature
+gating are orthogonal.
+
+### Keep the two levers separate
+
+Don't reach for (b) just because (a) feels like it requires "a graph that
+checks a string" — that's exactly the point of (a), and every org sharing one
+graph-id is what keeps the FIRE console's history/diff tooling meaningful
+across organizations. Reach for (b) only when the real decision procedure
+itself forks. And whichever lever you use, once *any* org has real
+evaluations recorded against a given graph-id/version, the
+[versioning rule above](#versioning-a-deployed-graph-is-immutable) still
+applies to it exactly the same way: evolve by adding a new version/id and
+migrating deliberately, never by editing the live one's nodes.
+
 ### Overriding a computed node (for tests and manual runs)
 
 `app.process_graph.core/resolve-node` seeds its working values from the

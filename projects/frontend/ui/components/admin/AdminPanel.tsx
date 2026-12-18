@@ -22,6 +22,14 @@ const PLAN_TIERS = [
   { id: "crowdfunding",  label: "Crowdfunding" },
 ];
 
+// Hausverwaltung type — see FIRE.md's WEG section. Setting an org to
+// "weg-verwaltung" also grants it the "section-weg" feature-override
+// server-side (app.controller.core/handle-admin-set-management-type!).
+const MANAGEMENT_TYPES = [
+  { id: "mietverwaltung", label: "Mietverwaltung" },
+  { id: "weg-verwaltung", label: "WEG-Verwaltung" },
+];
+
 type TrialHistoryEntry = { type: string; ts: number };
 
 type TrialInfo = {
@@ -41,6 +49,8 @@ type AdminUser = {
   /** A sales-demo / internal-QA org — e.g. its HMRC integration always stays
    *  on HMRC's sandbox even once this app is deployed to production. */
   demo?: boolean;
+  /** "mietverwaltung" (default) | "weg-verwaltung" — see MANAGEMENT_TYPES. */
+  "management-type"?: string;
 };
 
 // Flat shape (clj->js drops keyword namespaces — see Feature above).
@@ -138,6 +148,7 @@ type Props = {
   onLoad?: () => void;
   onSetPlan?: (email: string, tier: string) => void;
   onSetOrgDemo?: (email: string, demo: boolean) => void;
+  onSetManagementType?: (email: string, managementType: string) => void;
   onSetPassword?: (email: string, password: string) => void;
   passwordStatus?: { email?: string; state?: "saving" | "success" | "error"; error?: string } | null;
   onClearPasswordStatus?: () => void;
@@ -201,6 +212,10 @@ type Props = {
 
 function planLabel(tier?: string): string {
   return PLAN_TIERS.find((t) => t.id === tier)?.label ?? "—";
+}
+
+function managementTypeLabel(managementType?: string): string {
+  return MANAGEMENT_TYPES.find((t) => t.id === managementType)?.label ?? "Mietverwaltung";
 }
 
 function TrialStatusBadge({ trial }: { trial?: TrialInfo }) {
@@ -1188,6 +1203,7 @@ export default function AdminPanel({
   onLoad,
   onSetPlan,
   onSetOrgDemo,
+  onSetManagementType,
   onSetPassword,
   passwordStatus,
   onClearPasswordStatus,
@@ -1273,6 +1289,10 @@ export default function AdminPanel({
 
   const handleToggleDemo = (email: string, current?: boolean) => {
     onSetOrgDemo?.(email, !current);
+  };
+
+  const handleSetManagementType = (email: string, managementType: string) => {
+    onSetManagementType?.(email, managementType);
   };
 
   const handleAddQuestion = () => {
@@ -1398,6 +1418,11 @@ export default function AdminPanel({
                           demo
                         </Badge>
                       )}
+                      {u["management-type"] === "weg-verwaltung" && (
+                        <Badge variant="outline" className="text-xs border-teal-300 text-teal-700">
+                          WEG
+                        </Badge>
+                      )}
                     </div>
                   </div>
 
@@ -1443,6 +1468,32 @@ export default function AdminPanel({
                     >
                       {u.demo ? "Unmark demo" : "Mark as demo"}
                     </Button>
+
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          title="Switching to WEG-Verwaltung also grants this org the section-weg feature"
+                        >
+                          {managementTypeLabel(u["management-type"])}
+                          <ChevronDown className="ml-1 h-3 w-3" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {MANAGEMENT_TYPES.map((type) => (
+                          <DropdownMenuItem
+                            key={type.id}
+                            onClick={() => handleSetManagementType(u.email, type.id)}
+                            className={u["management-type"] === type.id ? "font-semibold" : ""}
+                          >
+                            {type.label}
+                            {(u["management-type"] ?? "mietverwaltung") === type.id && " ✓"}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
 
                     {!u.plan && u.trial?.status === "active" && (
                       <Button

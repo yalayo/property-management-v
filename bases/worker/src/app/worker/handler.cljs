@@ -127,7 +127,8 @@
    :property-recurring-expense :get-property-recurring-expenses
    :property-cashflow-entry    :get-property-cashflow-entries
    :property-monthly-overview  :get-property-monthly-overview
-   :org-monthly-controlling-overview :get-org-monthly-controlling-overview})
+   :org-monthly-controlling-overview :get-org-monthly-controlling-overview
+   :owner                 :get-owners})
 
 (defn survey-questions
   "Public GET handler — returns survey questions for the visitor's chosen
@@ -189,6 +190,14 @@
                               (= entity :rent-payment)                               :get-all-rent-payments
                               (and (= entity :mandatory-expense-config) (:property-id body)) :get-mandatory-expense-configs
                               (= entity :mandatory-expense-config)                    :get-all-mandatory-expense-configs
+                              (and (= entity :owner) (:apartment-id body)) :get-owners-by-apartment
+                              (and (= entity :owner) (:property-id body)) :get-owners-by-property
+                              (and (= entity :wirtschaftsplan) (:property-id body) (:year body)) :get-wirtschaftsplan
+                              (and (= entity :versammlung)     (:property-id body)) :get-versammlungen
+                              (and (= entity :beschluss)       (:property-id body)) :get-beschluesse
+                              (and (= entity :hausgeld-payment) (:owner-id body))    :get-hausgeld-payments
+                              (and (= entity :hausgeld-payment) (:property-id body)) :get-hausgeld-payments
+                              (and (= entity :jahresabrechnung) (:property-id body) (:year body)) :get-jahresabrechnung
                               :else (get entity->command entity))]
                 (if-not command
                   (cf/response-edn {:error :unknown-entity} {:status 400})

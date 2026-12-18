@@ -34,7 +34,8 @@
             [app.worker.durable-objects :as do]
             [app.worker.cf :refer [defclass]]
             [app.storage.interface :as storage-iface]
-            [app.billing-graph.interface :as billing-graph]))
+            [app.billing-graph.interface :as billing-graph]
+            [app.weg-graph.interface :as weg-graph]))
 
 ;; Registers the FIRE pilot graph for this isolate. The worker is the only
 ;; place in production that needs to know this graph exists at all — the
@@ -44,6 +45,7 @@
 ;; own in-memory storage; without this line here, every real :observe,
 ;; :get-graph-definitions, etc. call would see no graphs registered at all).
 (billing-graph/register!)
+(weg-graph/register!)
 
 ;; ---------------------------------------------------------------------------
 ;; Effect handlers — dispatch on the decoded outbox payload's :type.
@@ -109,6 +111,45 @@
                      ((:transact! storage)
                       [{:db/id apartment-id :apartment/nk-readiness status-by-year}]
                       {:effect "billing/readiness-changed" :property-id property-id}))))))))
+
+(def ^:private weg-wirtschaftsplan-process-id-re
+  "Matches app.controller.core/weg-wirtschaftsplan-process-id's
+  \"weg-wirtschaftsplan:<property-id>:<year>\"."
+  #"^weg-wirtschaftsplan:(.+):(\d+)$")
+
+(defmethod handle-effect! "weg/wirtschaftsplan-readiness-changed"
+  [storage {:keys [property-id process-id ready? missing]}]
+  ;; Same "always carries current truth" reasoning as billing/readiness-changed
+  ;; above: fires on every evaluation, so a later regression (an owner moves
+  ;; out, the budget Beschluss gets reopened) overwrites this fact back to
+  ;; ready? false instead of leaving a stale "ready" stamp. Written onto the
+  ;; property entity, keyed by year, mirroring how apartment/nk-readiness is
+  ;; keyed — see that effect's docstring for why the year is a keyword key
+  ;; and why `missing` goes through (mapv name ...) rather than `vec`.
+  (let [[_ prop-id year] (when process-id (re-find weg-wirtschaftsplan-process-id-re process-id))]
+    (if (nil? prop-id)
+      (js/Promise.resolve nil)
+      (-> ((:pull storage) prop-id '*)
+          (.then (fn [property]
+                   (let [status-by-year (merge (:property/weg-wirtschaftsplan-readiness property)
+                                               {(keyword year) {:ready?  (boolean ready?)
+                                                                :missing (mapv name missing)
+                                                                :at      (.toISOString (js/Date.))}})]
+                     ((:transact! storage)
+                      [{:db/id prop-id :property/weg-wirtschaftsplan-readiness status-by-year}]
+                      {:effect "weg/wirtschaftsplan-readiness-changed" :property-id property-id}))))))))
+
+(defmethod handle-effect! "weg/beschluss-ergebnis-changed"
+  [storage {:keys [process-id status]}]
+  ;; process-id convention here is "weg-beschluss:<beschluss-id>" (unlike the
+  ;; two effects above, this one targets the Beschluss entity named in the
+  ;; process-id directly, not a derived property/apartment fact).
+  (let [beschluss-id (when process-id (second (re-find #"^weg-beschluss:(.+)$" process-id)))]
+    (if (nil? beschluss-id)
+      (js/Promise.resolve nil)
+      ((:transact! storage)
+       [{:db/id beschluss-id :beschluss/status status}]
+       {:effect "weg/beschluss-ergebnis-changed"}))))
 
 (defmethod handle-effect! :default
   [_storage effect]

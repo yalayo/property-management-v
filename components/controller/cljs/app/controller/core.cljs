@@ -5,6 +5,7 @@
             [app.process-graph.interface :as process-graph]
             [app.fire-engine.interface :as fire-engine]
             [app.billing-graph.interface :as billing-graph]
+            [app.weg-graph.interface :as weg-graph]
             [clojure.string :as str]))
 
 ;; ---------------------------------------------------------------------------
@@ -354,6 +355,148 @@
                 (js/console.error "fire: nk-readiness observe failed for" apartment-id year e)
                 nil))))
 
+(defn- org-feature-blocked?
+  "Promise<boolean> — true when the feature is restricted to a different market
+  than this org's, or the feature entity exists and resolves to off for this
+  org (master switch off, or override/default off). Missing catalog data ⇒ not
+  blocked, so an unseeded DB can never lock users out.
+
+  Defined here (rather than next to its other caller, feature-gate, much
+  later in this file) so the WEG observation triggers below — which gate on
+  the org-level \"section-weg\" flag, not the per-user fire-architecture flag
+  observe-nk-readiness! above uses — can call it without a forward
+  reference; ClojureScript requires a var to exist before another form in
+  the same namespace references it by name."
+  [storage org-id feature-key market]
+  (if (not (features/market-allowed? feature-key market))
+    (js/Promise.resolve true)
+    (js-await [feature-eids ((:find-by-attr storage) :feature/key feature-key)]
+              (if-let [feid (first feature-eids)]
+                (js-await [feature ((:pull storage) feid '[*])
+                           ov-eids ((:q storage) {:where [['?e :feature-override/organization-id org-id]
+                                                          ['?e :feature-override/feature-key      feature-key]]})]
+                          (if-let [oeid (first ov-eids)]
+                            (js-await [override ((:pull storage) oeid '[*])]
+                                      (features/feature-blocked? feature override))
+                            (features/feature-blocked? feature nil)))
+                false))))
+
+;; ---------------------------------------------------------------------------
+;; FIRE: WEG Wirtschaftsplan-readiness observation triggers — see FIRE.md's
+;; WEG section. One process per (property-id, year), gated on the org-level
+;; "section-weg" feature (not the per-user fire-architecture flag the
+;; billing-readiness pilot above uses) since this is a real product
+;; capability, not an internal dev tool.
+;; ---------------------------------------------------------------------------
+
+(defn- weg-wirtschaftsplan-process-id [property-id year]
+  (str "weg-wirtschaftsplan:" property-id ":" year))
+
+(defn- compute-weg-wirtschaftsplan-readiness-inputs!
+  "Emits the raw leaf facts app.weg-graph.interface's :weg-wirtschaftsplan-readiness
+  graph aggregates — owner count + Miteigentumsanteile sum across the
+  property's apartments, the chosen cost-allocation policy fact, the reserve-
+  fund target plus the real accumulated balance (summed from this year's
+  Hausgeld-payments' :ruecklage-portion, Phase 4 — not a placeholder field on
+  the Wirtschaftsplan), and this year's Wirtschaftsplan status. (Once Phase
+  3's Beschluss entity links to a Wirtschaftsplan, :beschluss-status should
+  be sourced from the real Beschluss record instead of this Wirtschaftsplan's
+  own :status field — this is a caller-side refinement, not a graph change,
+  so it needs no new :graph/version.)"
+  [storage org-id property-id year]
+  (js-await [apt-eids   ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+             apartments (pull-many+ storage (vec apt-eids) '[*])
+             owner-eids ((:q storage) {:where [['?e :owner/organization-id org-id]]})
+             owners     (pull-many+ storage (vec owner-eids) '[*])
+             wp-eids    ((:q storage) {:where [['?e :wirtschaftsplan/property-id property-id]
+                                               ['?e :wirtschaftsplan/year year]]})
+             hg-eids    ((:q storage) {:where [['?e :hausgeld-payment/organization-id org-id]
+                                               ['?e :hausgeld-payment/year           year]]})
+             hg-payments (pull-many+ storage (vec hg-eids) '[*])]
+            (js-await [wirtschaftsplan (when-let [wp-eid (first wp-eids)] ((:pull storage) wp-eid '*))]
+                      (let [apartment-ids    (set apt-eids)
+                            relevant-owners  (filter #(contains? apartment-ids (:owner/apartment-id %)) owners)
+                            owner-ids        (set (map :db/id relevant-owners))
+                            relevant-payments (filter #(contains? owner-ids (:hausgeld-payment/owner-id %)) hg-payments)
+                            ruecklage-balance (reduce + 0 (keep :hausgeld-payment/ruecklage-portion relevant-payments))
+                            mea-sum          (reduce + 0 (keep :apartment/miteigentumsanteile apartments))
+                            process-id       (weg-wirtschaftsplan-process-id property-id year)]
+                        {:process-id process-id
+                         :facts
+                         [[:db/add process-id :owner-count (count relevant-owners)]
+                          [:db/add process-id :miteigentumsanteile-sum mea-sum]
+                          [:db/add process-id :cost-allocation-method (or (:wirtschaftsplan/cost-allocation-method wirtschaftsplan) "")]
+                          [:db/add process-id :ruecklage-target-set? (some? (:wirtschaftsplan/ruecklage-target wirtschaftsplan))]
+                          [:db/add process-id :ruecklage-balance ruecklage-balance]
+                          [:db/add process-id :beschluss-status (if (= "beschlossen" (:wirtschaftsplan/status wirtschaftsplan)) "angenommen" "entwurf")]]}))))
+
+(defn- observe-weg-wirtschaftsplan-readiness!
+  "Recomputes this property/year's Wirtschaftsplan-readiness inputs from real
+  domain data and feeds them through app.weg-graph.interface's
+  :weg-wirtschaftsplan-readiness graph. Never fails the triggering command —
+  same swallow-and-log contract as observe-nk-readiness! above.
+
+  Gated on whether \"section-weg\" is effectively on for this org (the
+  org-level feature a super-admin grants via :admin-set-management-type —
+  see handle-admin-set-management-type! — not a per-user flag), so ordinary
+  Mietverwaltung orgs never start feeding this graph."
+  [storage org-id property-id year]
+  (-> (org-feature-blocked? storage org-id "section-weg" nil)
+      (.then (fn [blocked?]
+               (when-not blocked?
+                 (compute-weg-wirtschaftsplan-readiness-inputs! storage org-id property-id year))))
+      (.then (fn [inputs]
+               (when inputs
+                 (let [{:keys [process-id facts]} inputs]
+                   (-> (fire-engine/observe! storage
+                                             {:process-id   process-id
+                                              :graph-id     weg-graph/wirtschaftsplan-graph-id
+                                              :facts        facts
+                                              :extra-inputs {:property-id property-id}})
+                       (.then (fn [result] (assoc result :process-id process-id))))))))
+      (.catch (fn [e]
+                (js/console.error "fire: weg-wirtschaftsplan-readiness observe failed for" property-id year e)
+                nil))))
+
+;; ---------------------------------------------------------------------------
+;; FIRE: WEG Beschluss-ergebnis observation trigger — see FIRE.md's WEG
+;; section. One process per Beschluss, gated on the same org-level
+;; "section-weg" feature as the Wirtschaftsplan trigger above. Deliberately
+;; has no quorum check — §25 Abs. 3 WEG (2020 reform) abolished it.
+;; ---------------------------------------------------------------------------
+
+(defn- weg-beschluss-process-id [beschluss-id]
+  (str "weg-beschluss:" beschluss-id))
+
+(defn- observe-weg-beschluss-ergebnis!
+  "Recomputes this Beschluss's vote outcome from its own votes-for/
+  votes-against/voting-method fields and feeds them through
+  app.weg-graph.interface's :weg-beschluss-ergebnis graph. Never fails the
+  triggering command — same swallow-and-log contract as the other WEG/
+  billing observation triggers."
+  [storage org-id beschluss-id]
+  (-> (org-feature-blocked? storage org-id "section-weg" nil)
+      (.then (fn [blocked?]
+               (when-not blocked?
+                 (js-await [beschluss ((:pull storage) beschluss-id '*)]
+                           (when beschluss
+                             (let [process-id (weg-beschluss-process-id beschluss-id)]
+                               {:process-id process-id
+                                :facts [[:db/add process-id :votes-for     (or (:beschluss/votes-for beschluss) 0)]
+                                        [:db/add process-id :votes-against (or (:beschluss/votes-against beschluss) 0)]
+                                        [:db/add process-id :voting-method (or (:beschluss/voting-method beschluss) "kopfprinzip")]]}))))))
+      (.then (fn [inputs]
+               (when inputs
+                 (let [{:keys [process-id facts]} inputs]
+                   (-> (fire-engine/observe! storage
+                                             {:process-id process-id
+                                              :graph-id   weg-graph/beschluss-graph-id
+                                              :facts      facts})
+                       (.then (fn [result] (assoc result :process-id process-id))))))))
+      (.catch (fn [e]
+                (js/console.error "fire: weg-beschluss-ergebnis observe failed for" beschluss-id e)
+                nil))))
+
 ;; ---------------------------------------------------------------------------
 ;; Property handlers
 ;; ---------------------------------------------------------------------------
@@ -570,7 +713,9 @@
                                        (some? (:special (:entity result)))
                                        (assoc :apartment/special (boolean (:special (:entity result))))
                                        (some? (:special-key (:entity result)))
-                                       (assoc :apartment/special-key (js/parseFloat (str (:special-key (:entity result))))))] nil)]
+                                       (assoc :apartment/special-key (js/parseFloat (str (:special-key (:entity result)))))
+                                       (some? (:miteigentumsanteile (:entity result)))
+                                       (assoc :apartment/miteigentumsanteile (js/parseFloat (str (:miteigentumsanteile (:entity result))))))] nil)]
                                   {:tx-id tx-id :apartment-id (first entity-ids)})))))))))
 
 (defn- handle-update-apartment! [core storage data user]
@@ -583,7 +728,7 @@
                     (let [result ((:process core) {:command :update-apartment :data data})]
                       (if (:error result)
                         result
-                        (let [{:keys [code occupied wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn leerstand special special-key]} (:updates result)
+                        (let [{:keys [code occupied wohnflaeche market-rent strom-zaehler-nr wasser-zaehler-nrn leerstand special special-key miteigentumsanteile]} (:updates result)
                               facts (cond-> {:db/id eid}
                                       (some? code)        (assoc :apartment/code code)
                                       (some? occupied)    (assoc :apartment/occupied (boolean occupied))
@@ -593,7 +738,8 @@
                                       (some? wasser-zaehler-nrn) (assoc :apartment/wasser-zaehler-nrn (vec wasser-zaehler-nrn))
                                       (some? leerstand)          (assoc :apartment/leerstand (boolean leerstand))
                                       (some? special)            (assoc :apartment/special (boolean special))
-                                      (some? special-key)        (assoc :apartment/special-key (js/parseFloat (str special-key))))]
+                                      (some? special-key)        (assoc :apartment/special-key (js/parseFloat (str special-key)))
+                                      (some? miteigentumsanteile) (assoc :apartment/miteigentumsanteile (js/parseFloat (str miteigentumsanteile))))]
                           (js-await [{:keys [tx-id]}
                                      ((:transact! storage)
                                       [facts] nil)]
@@ -779,6 +925,537 @@
       (let [eid (:id data)]
         (js-await [entity ((:pull storage) eid '*)]
                   (if (not= (:tenant/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+;; ---------------------------------------------------------------------------
+;; WEG: Eigentümer (owner) handlers — see FIRE.md's WEG section. Owners are
+;; the WEG analogue of tenants: they live on an apartment, not a property,
+;; and their Miteigentumsanteile (apartment/miteigentumsanteile) is what
+;; drives cost-allocation and vote weighting in later WEG phases.
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-owners! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids   ((:find-by-attr storage) :owner/organization-id org-id)
+                 owners (pull-many+ storage eids '[*])]
+                {:owners owners}))))
+
+(defn- handle-get-owners-by-apartment! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [apartment-id (:apartment-id data)]
+        (js-await [eids   ((:q storage) {:where [['?e :owner/apartment-id apartment-id]
+                                                  ['?e :owner/organization-id org-id]]})
+                   owners (pull-many+ storage (vec eids) '[*])]
+                  {:owners owners})))))
+
+(defn- handle-get-owners-by-property! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [property-id (:property-id data)]
+        (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id property-id]
+                                                    ['?e :apartment/organization-id org-id]]})
+                   owner-eids ((:q storage) {:where [['?e :owner/organization-id org-id]]})
+                   owners (pull-many+ storage (vec owner-eids) '[*])]
+                  {:owners (filterv #(contains? (set apt-eids) (:owner/apartment-id %)) owners)})))))
+
+(defn- handle-create-owner! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [result ((:process core) {:command :create-owner :data data})]
+        (if (:error result)
+          result
+          (let [{:keys [apartment-id name email phone start-date end-date]} (:entity result)]
+            (js-await [apt ((:pull storage) apartment-id '*)]
+                      (if (not= (:apartment/organization-id apt) org-id)
+                        {:error :not-found}
+                        (js-await [{:keys [tx-id entity-ids]}
+                                   ((:transact! storage)
+                                    [(cond-> {:db/type                "owner"
+                                              :owner/organization-id  org-id
+                                              :owner/apartment-id     apartment-id
+                                              :owner/name             name}
+                                       (some? email)      (assoc :owner/email email)
+                                       (some? phone)      (assoc :owner/phone phone)
+                                       (some? start-date) (assoc :owner/start-date start-date)
+                                       (some? end-date)   (assoc :owner/end-date end-date))] nil)]
+                                  (js-await [fire-result (observe-weg-wirtschaftsplan-readiness!
+                                                          storage org-id (:apartment/property-id apt) (current-year))]
+                                            (cond-> {:tx-id tx-id :owner-id (first entity-ids)}
+                                              fire-result (assoc :fire [fire-result]))))))))))))
+
+(defn- handle-update-owner! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:owner/organization-id entity) org-id)
+                    {:error :not-found}
+                    (let [result ((:process core) {:command :update-owner :data data})]
+                      (if (:error result)
+                        result
+                        (let [{:keys [name email phone start-date end-date]} (:updates result)
+                              facts (cond-> {:db/id eid}
+                                      (some? name)       (assoc :owner/name name)
+                                      (some? email)      (assoc :owner/email email)
+                                      (some? phone)      (assoc :owner/phone phone)
+                                      (some? start-date) (assoc :owner/start-date start-date)
+                                      (some? end-date)   (assoc :owner/end-date end-date))]
+                          (js-await [{:keys [tx-id]}
+                                     ((:transact! storage)
+                                      [facts] nil)
+                                     apt ((:pull storage) (:owner/apartment-id entity) '*)]
+                                    (js-await [fire-result (observe-weg-wirtschaftsplan-readiness!
+                                                            storage org-id (:apartment/property-id apt) (current-year))]
+                                              (cond-> {:tx-id tx-id}
+                                                fire-result (assoc :fire [fire-result])))))))))))))
+
+(defn- handle-delete-owner! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:owner/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_   ((:excise! storage) eid nil)
+                               apt ((:pull storage) (:owner/apartment-id entity) '*)]
+                              (js-await [fire-result (observe-weg-wirtschaftsplan-readiness!
+                                                      storage org-id (:apartment/property-id apt) (current-year))]
+                                        (cond-> {:ok true}
+                                          fire-result (assoc :fire [fire-result]))))))))))
+
+;; ---------------------------------------------------------------------------
+;; WEG: Wirtschaftsplan (annual budget, §28 WEG) + its line items. One
+;; Wirtschaftsplan per (property-id, year) — the readiness graph above reads
+;; it back by that same key.
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-wirtschaftsplan! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id year]} data]
+        (js-await [eids ((:q storage) {:where [['?e :wirtschaftsplan/property-id   property-id]
+                                                ['?e :wirtschaftsplan/year         year]
+                                                ['?e :wirtschaftsplan/organization-id org-id]]})]
+                  (if-let [eid (first eids)]
+                    (js-await [wirtschaftsplan ((:pull storage) eid '*)
+                               line-eids ((:q storage) {:where [['?e :wirtschaftsplan-line/wirtschaftsplan-id eid]]})
+                               lines (pull-many+ storage (vec line-eids) '[*])]
+                              {:wirtschaftsplan wirtschaftsplan :lines lines})
+                    {:wirtschaftsplan nil :lines []}))))))
+
+(defn- handle-create-wirtschaftsplan! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [result ((:process core) {:command :create-wirtschaftsplan :data data})]
+        (if (:error result)
+          result
+          (let [{:keys [property-id year cost-allocation-method ruecklage-target status]} (:entity result)]
+            (js-await [{:keys [tx-id entity-ids]}
+                       ((:transact! storage)
+                        [(cond-> {:db/type                             "wirtschaftsplan"
+                                  :wirtschaftsplan/organization-id     org-id
+                                  :wirtschaftsplan/property-id         property-id
+                                  :wirtschaftsplan/year                year
+                                  :wirtschaftsplan/cost-allocation-method cost-allocation-method
+                                  :wirtschaftsplan/status               status}
+                           (some? ruecklage-target) (assoc :wirtschaftsplan/ruecklage-target ruecklage-target))] nil)]
+                      (js-await [fire-result (observe-weg-wirtschaftsplan-readiness! storage org-id property-id year)]
+                                (cond-> {:tx-id tx-id :wirtschaftsplan-id (first entity-ids)}
+                                  fire-result (assoc :fire [fire-result]))))))))))
+
+(defn- handle-update-wirtschaftsplan! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:wirtschaftsplan/organization-id entity) org-id)
+                    {:error :not-found}
+                    (let [result ((:process core) {:command :update-wirtschaftsplan :data data})]
+                      (if (:error result)
+                        result
+                        (let [{:keys [cost-allocation-method ruecklage-target ruecklage-balance status]} (:updates result)
+                              facts (cond-> {:db/id eid}
+                                      (some? cost-allocation-method) (assoc :wirtschaftsplan/cost-allocation-method cost-allocation-method)
+                                      (some? ruecklage-target)       (assoc :wirtschaftsplan/ruecklage-target ruecklage-target)
+                                      (some? ruecklage-balance)      (assoc :wirtschaftsplan/ruecklage-balance ruecklage-balance)
+                                      (some? status)                 (assoc :wirtschaftsplan/status status))]
+                          (js-await [{:keys [tx-id]}
+                                     ((:transact! storage)
+                                      [facts] nil)]
+                                    (js-await [fire-result (observe-weg-wirtschaftsplan-readiness!
+                                                            storage org-id (:wirtschaftsplan/property-id entity) (:wirtschaftsplan/year entity))]
+                                              (cond-> {:tx-id tx-id}
+                                                fire-result (assoc :fire [fire-result])))))))))))))
+
+(defn- handle-delete-wirtschaftsplan! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:wirtschaftsplan/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-create-wirtschaftsplan-line! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [result ((:process core) {:command :create-wirtschaftsplan-line :data data})]
+        (if (:error result)
+          result
+          (let [{:keys [wirtschaftsplan-id line amount]} (:entity result)]
+            (js-await [wp ((:pull storage) wirtschaftsplan-id '*)]
+                      (if (not= (:wirtschaftsplan/organization-id wp) org-id)
+                        {:error :not-found}
+                        (js-await [{:keys [tx-id entity-ids]}
+                                   ((:transact! storage)
+                                    [{:db/type                          "wirtschaftsplan-line"
+                                      :wirtschaftsplan-line/wirtschaftsplan-id wirtschaftsplan-id
+                                      :wirtschaftsplan-line/line               line
+                                      :wirtschaftsplan-line/amount             amount}] nil)]
+                                  {:tx-id tx-id :wirtschaftsplan-line-id (first entity-ids)})))))))))
+
+(defn- handle-update-wirtschaftsplan-line! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)
+                   wp      ((:pull storage) (:wirtschaftsplan-line/wirtschaftsplan-id entity) '*)]
+                  (if (not= (:wirtschaftsplan/organization-id wp) org-id)
+                    {:error :not-found}
+                    (let [result ((:process core) {:command :update-wirtschaftsplan-line :data data})]
+                      (if (:error result)
+                        result
+                        (let [{:keys [line amount]} (:updates result)
+                              facts (cond-> {:db/id eid}
+                                      (some? line)   (assoc :wirtschaftsplan-line/line line)
+                                      (some? amount) (assoc :wirtschaftsplan-line/amount amount))]
+                          (js-await [{:keys [tx-id]}
+                                     ((:transact! storage)
+                                      [facts] nil)]
+                                    {:tx-id tx-id}))))))))))
+
+(defn- handle-delete-wirtschaftsplan-line! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)
+                   wp      ((:pull storage) (:wirtschaftsplan-line/wirtschaftsplan-id entity) '*)]
+                  (if (not= (:wirtschaftsplan/organization-id wp) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+;; ---------------------------------------------------------------------------
+;; WEG: Eigentümerversammlung (owners' meeting) + Beschluss (resolution)
+;; handlers — see FIRE.md's WEG section. A Beschluss's versammlung-id is
+;; optional (§23 Abs. 3 WEG — Umlaufbeschluss, passed without a meeting).
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-versammlungen! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [property-id (:property-id data)]
+        (js-await [eids ((:q storage) {:where [['?e :eigentuemerversammlung/property-id property-id]
+                                                ['?e :eigentuemerversammlung/organization-id org-id]]})
+                   versammlungen (pull-many+ storage (vec eids) '[*])]
+                  {:versammlungen versammlungen})))))
+
+(defn- handle-create-versammlung! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [result ((:process core) {:command :create-versammlung :data data})]
+        (if (:error result)
+          result
+          (let [{:keys [property-id date location status protocol-notes]} (:entity result)]
+            (js-await [{:keys [tx-id entity-ids]}
+                       ((:transact! storage)
+                        [(cond-> {:db/type                               "eigentuemerversammlung"
+                                  :eigentuemerversammlung/organization-id org-id
+                                  :eigentuemerversammlung/property-id     property-id
+                                  :eigentuemerversammlung/date            date
+                                  :eigentuemerversammlung/status          status}
+                           (some? location)       (assoc :eigentuemerversammlung/location location)
+                           (some? protocol-notes)  (assoc :eigentuemerversammlung/protocol-notes protocol-notes))] nil)]
+                      {:tx-id tx-id :versammlung-id (first entity-ids)})))))))
+
+(defn- handle-update-versammlung! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:eigentuemerversammlung/organization-id entity) org-id)
+                    {:error :not-found}
+                    (let [result ((:process core) {:command :update-versammlung :data data})]
+                      (if (:error result)
+                        result
+                        (let [{:keys [date location status protocol-notes]} (:updates result)
+                              facts (cond-> {:db/id eid}
+                                      (some? date)           (assoc :eigentuemerversammlung/date date)
+                                      (some? location)       (assoc :eigentuemerversammlung/location location)
+                                      (some? status)         (assoc :eigentuemerversammlung/status status)
+                                      (some? protocol-notes) (assoc :eigentuemerversammlung/protocol-notes protocol-notes))]
+                          (js-await [{:keys [tx-id]}
+                                     ((:transact! storage)
+                                      [facts] nil)]
+                                    {:tx-id tx-id}))))))))))
+
+(defn- handle-delete-versammlung! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:eigentuemerversammlung/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+(defn- handle-get-beschluesse! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [property-id (:property-id data)]
+        (js-await [eids ((:q storage) {:where [['?e :beschluss/property-id property-id]
+                                                ['?e :beschluss/organization-id org-id]]})
+                   beschluesse (pull-many+ storage (vec eids) '[*])]
+                  {:beschluesse beschluesse})))))
+
+(defn- handle-create-beschluss! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [result ((:process core) {:command :create-beschluss :data data})]
+        (if (:error result)
+          result
+          (let [{:keys [property-id versammlung-id title description voting-method
+                        votes-for votes-against votes-abstain wirtschaftsplan-id status]} (:entity result)]
+            (js-await [{:keys [tx-id entity-ids]}
+                       ((:transact! storage)
+                        [(cond-> {:db/type                "beschluss"
+                                  :beschluss/organization-id org-id
+                                  :beschluss/property-id     property-id
+                                  :beschluss/title           title
+                                  :beschluss/voting-method   voting-method
+                                  :beschluss/votes-for       votes-for
+                                  :beschluss/votes-against   votes-against
+                                  :beschluss/votes-abstain   votes-abstain
+                                  :beschluss/status          status}
+                           (some? versammlung-id)     (assoc :beschluss/versammlung-id versammlung-id)
+                           (some? description)         (assoc :beschluss/description description)
+                           (some? wirtschaftsplan-id)  (assoc :beschluss/wirtschaftsplan-id wirtschaftsplan-id))] nil)]
+                      (let [beschluss-id (first entity-ids)]
+                        (js-await [fire-result (observe-weg-beschluss-ergebnis! storage org-id beschluss-id)]
+                                  (cond-> {:tx-id tx-id :beschluss-id beschluss-id}
+                                    fire-result (assoc :fire [fire-result])))))))))))
+
+(defn- handle-update-beschluss! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:beschluss/organization-id entity) org-id)
+                    {:error :not-found}
+                    (let [result ((:process core) {:command :update-beschluss :data data})]
+                      (if (:error result)
+                        result
+                        (let [{:keys [title description voting-method votes-for votes-against votes-abstain]} (:updates result)
+                              facts (cond-> {:db/id eid}
+                                      (some? title)         (assoc :beschluss/title title)
+                                      (some? description)   (assoc :beschluss/description description)
+                                      (some? voting-method) (assoc :beschluss/voting-method voting-method)
+                                      (some? votes-for)     (assoc :beschluss/votes-for votes-for)
+                                      (some? votes-against) (assoc :beschluss/votes-against votes-against)
+                                      (some? votes-abstain) (assoc :beschluss/votes-abstain votes-abstain))]
+                          (js-await [{:keys [tx-id]}
+                                     ((:transact! storage)
+                                      [facts] nil)]
+                                    (js-await [fire-result (observe-weg-beschluss-ergebnis! storage org-id eid)]
+                                              (cond-> {:tx-id tx-id}
+                                                fire-result (assoc :fire [fire-result])))))))))))))
+
+(defn- handle-delete-beschluss! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:beschluss/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              {:ok true})))))))
+
+;; ---------------------------------------------------------------------------
+;; WEG: Hausgeld (monthly owner contribution) payments — see FIRE.md's WEG
+;; section. :ruecklage-portion earmarks part of a payment for the
+;; Instandhaltungsrücklage (§19 Abs. 2 Nr. 4 WEG); summed across a property's
+;; owners for a year, it feeds the :weg-wirtschaftsplan-readiness graph's
+;; :ruecklage-balance leaf fact (see compute-weg-wirtschaftsplan-readiness-inputs!
+;; above) — recording/changing/removing a payment re-triggers that readiness
+;; check the same way owner/Wirtschaftsplan changes do.
+;; ---------------------------------------------------------------------------
+
+(defn- hausgeld-payment-owner->property-id+year!
+  "Resolves the (property-id, year) a Hausgeld-payment's readiness re-check
+  should target: the owner's apartment's property, and the payment's own
+  year (not today's calendar year — payments can be entered for a past or
+  future budget year)."
+  [storage owner-id year]
+  (js-await [owner ((:pull storage) owner-id '*)]
+            (when owner
+              (js-await [apt ((:pull storage) (:owner/apartment-id owner) '*)]
+                        (when apt
+                          {:property-id (:apartment/property-id apt) :year year})))))
+
+(defn- handle-get-hausgeld-payments! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (if-let [owner-id (:owner-id data)]
+        (js-await [eids     ((:q storage) {:where [['?e :hausgeld-payment/owner-id        owner-id]
+                                                    ['?e :hausgeld-payment/organization-id org-id]]})
+                   payments (pull-many+ storage (vec eids) '[*])]
+                  {:hausgeld-payments payments})
+        (if-let [property-id (:property-id data)]
+          ;; Jahresabrechnung (Phase 5) needs every owner's payments for a
+          ;; property/year at once, not one owner at a time — resolve the
+          ;; property's owners first, then filter the org's payments by them.
+          (js-await [apt-eids     ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+                     owner-eids   ((:q storage) {:where [['?e :owner/organization-id org-id]]})
+                     owners       (pull-many+ storage (vec owner-eids) '[*])
+                     pay-eids     ((:q storage) {:where [['?e :hausgeld-payment/organization-id org-id]]})
+                     all-payments (pull-many+ storage (vec pay-eids) '[*])]
+                    (let [apartment-ids (set apt-eids)
+                          owner-ids     (set (map :db/id (filter #(contains? apartment-ids (:owner/apartment-id %)) owners)))]
+                      {:hausgeld-payments (filterv #(contains? owner-ids (:hausgeld-payment/owner-id %)) all-payments)}))
+          {:hausgeld-payments []})))))
+
+(defn- handle-create-hausgeld-payment! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [owner-id year month value ruecklage-portion paid date]} data]
+        (js-await [{:keys [tx-id entity-ids]}
+                   ((:transact! storage)
+                    [(cond-> {:db/type                           "hausgeld-payment"
+                              :hausgeld-payment/organization-id  org-id
+                              :hausgeld-payment/owner-id          owner-id
+                              :hausgeld-payment/year              year
+                              :hausgeld-payment/month             month
+                              :hausgeld-payment/value             value}
+                       (some? ruecklage-portion) (assoc :hausgeld-payment/ruecklage-portion ruecklage-portion)
+                       (some? paid)              (assoc :hausgeld-payment/paid paid)
+                       (some? date)              (assoc :hausgeld-payment/date date))] nil)]
+                  (js-await [target (hausgeld-payment-owner->property-id+year! storage owner-id year)]
+                            (js-await [fire-result (if target
+                                                      (observe-weg-wirtschaftsplan-readiness!
+                                                       storage org-id (:property-id target) (:year target))
+                                                      (js/Promise.resolve nil))]
+                                      (cond-> {:tx-id tx-id :hausgeld-payment-id (first entity-ids)}
+                                        fire-result (assoc :fire [fire-result])))))))))
+
+(defn- handle-update-hausgeld-payment! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:hausgeld-payment/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id]}
+                               ((:transact! storage)
+                                [(cond-> {:db/id eid}
+                                   (some? (:value data))             (assoc :hausgeld-payment/value (:value data))
+                                   (some? (:ruecklage-portion data)) (assoc :hausgeld-payment/ruecklage-portion (:ruecklage-portion data))
+                                   (some? (:paid data))              (assoc :hausgeld-payment/paid (:paid data)))] nil)]
+                              (js-await [target (hausgeld-payment-owner->property-id+year!
+                                                 storage (:hausgeld-payment/owner-id entity) (:hausgeld-payment/year entity))]
+                                        (js-await [fire-result (if target
+                                                                  (observe-weg-wirtschaftsplan-readiness!
+                                                                   storage org-id (:property-id target) (:year target))
+                                                                  (js/Promise.resolve nil))]
+                                                  (cond-> {:tx-id tx-id}
+                                                    fire-result (assoc :fire [fire-result])))))))))))
+
+(defn- handle-delete-hausgeld-payment! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:hausgeld-payment/organization-id entity) org-id)
+                    {:error :not-found}
+                    (js-await [_ ((:excise! storage) eid nil)]
+                              (js-await [target (hausgeld-payment-owner->property-id+year!
+                                                 storage (:hausgeld-payment/owner-id entity) (:hausgeld-payment/year entity))]
+                                        (js-await [fire-result (if target
+                                                                  (observe-weg-wirtschaftsplan-readiness!
+                                                                   storage org-id (:property-id target) (:year target))
+                                                                  (js/Promise.resolve nil))]
+                                                  (cond-> {:ok true}
+                                                    fire-result (assoc :fire [fire-result])))))))))))
+
+;; ---------------------------------------------------------------------------
+;; WEG: Jahresabrechnung (annual settlement, §28 WEG) — reconciles actual
+;; costs against the Wirtschaftsplan budget. Per-owner Nachzahlung/Guthaben
+;; is computed client-side from this entity's :actual-total-costs, owners'
+;; Miteigentumsanteile, and their Hausgeld-payments for the year — the same
+;; approach the rental NebenkostenAbrechnung uses, no FIRE graph needed
+;; (this is a one-shot aggregate reconciliation, not a multi-step readiness
+;; check).
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-jahresabrechnung! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [property-id year]} data]
+        (js-await [eids ((:q storage) {:where [['?e :jahresabrechnung/property-id     property-id]
+                                                ['?e :jahresabrechnung/year            year]
+                                                ['?e :jahresabrechnung/organization-id org-id]]})]
+                  (if-let [eid (first eids)]
+                    (js-await [ja ((:pull storage) eid '*)] {:jahresabrechnung ja})
+                    {:jahresabrechnung nil}))))))
+
+(defn- handle-create-jahresabrechnung! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [result ((:process core) {:command :create-jahresabrechnung :data data})]
+        (if (:error result)
+          result
+          (let [{:keys [property-id year wirtschaftsplan-id actual-total-costs status]} (:entity result)]
+            (js-await [{:keys [tx-id entity-ids]}
+                       ((:transact! storage)
+                        [(cond-> {:db/type                             "jahresabrechnung"
+                                  :jahresabrechnung/organization-id    org-id
+                                  :jahresabrechnung/property-id        property-id
+                                  :jahresabrechnung/year                year
+                                  :jahresabrechnung/actual-total-costs  actual-total-costs
+                                  :jahresabrechnung/status              status}
+                           (some? wirtschaftsplan-id) (assoc :jahresabrechnung/wirtschaftsplan-id wirtschaftsplan-id))] nil)]
+                      {:tx-id tx-id :jahresabrechnung-id (first entity-ids)})))))))
+
+(defn- handle-update-jahresabrechnung! [core storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:jahresabrechnung/organization-id entity) org-id)
+                    {:error :not-found}
+                    (let [result ((:process core) {:command :update-jahresabrechnung :data data})]
+                      (if (:error result)
+                        result
+                        (let [{:keys [actual-total-costs status wirtschaftsplan-id]} (:updates result)
+                              facts (cond-> {:db/id eid}
+                                      (some? actual-total-costs) (assoc :jahresabrechnung/actual-total-costs actual-total-costs)
+                                      (some? status)              (assoc :jahresabrechnung/status status)
+                                      (some? wirtschaftsplan-id)  (assoc :jahresabrechnung/wirtschaftsplan-id wirtschaftsplan-id))]
+                          (js-await [{:keys [tx-id]}
+                                     ((:transact! storage)
+                                      [facts] nil)]
+                                    {:tx-id tx-id}))))))))))
+
+(defn- handle-delete-jahresabrechnung! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [eid (:id data)]
+        (js-await [entity ((:pull storage) eid '*)]
+                  (if (not= (:jahresabrechnung/organization-id entity) org-id)
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
@@ -2949,12 +3626,13 @@
                               {:users (mapv (fn [a]
                                              (let [org-id (get acct->org-id (:db/id a))
                                                    org    (get org-id->org org-id)]
-                                               {:id    (:db/id a)
-                                                :email (:account/email a)
-                                                :name  (:account/name a)
-                                                :plan  (get org-id->plan org-id)
-                                                :trial (when org (compute-trial org))
-                                                :demo  (boolean (:organization/demo? org))}))
+                                               {:id              (:db/id a)
+                                                :email           (:account/email a)
+                                                :name            (:account/name a)
+                                                :plan            (get org-id->plan org-id)
+                                                :trial           (when org (compute-trial org))
+                                                :demo            (boolean (:organization/demo? org))
+                                                :management-type (or (:organization/management-type org) "mietverwaltung")}))
                                            accounts)})))))))
 
 (defn- handle-admin-set-plan! [storage data user]
@@ -3189,6 +3867,40 @@
                  fs  (all-features storage)
                  ovs (org-feature-overrides storage org-id)]
                 {:features (features/resolve-enabled fs ovs (:market user))}))))
+
+(defn- handle-admin-set-management-type!
+  "Superadmin-only: sets an org's Hausverwaltung type — \"mietverwaltung\"
+  (the existing rental-management default) or \"weg-verwaltung\" (German
+  condominium-association management; see FIRE.md's WEG section for the
+  domain rules this module follows). One admin action, two effects: it also
+  grants/clears the org's \"section-weg\" feature-override by delegating to
+  handle-admin-set-org-feature! — reusing its upsert/clear logic instead of
+  duplicating it keeps this from ever drifting out of step with how every
+  other org-scoped feature toggle behaves. Switching to weg-verwaltung grants
+  section-weg; switching back to mietverwaltung clears the override entirely
+  (not just sets it false), reverting section-weg to its catalog default of
+  off, the same semantics admin-set-user-feature's `enabled nil` already has."
+  [storage data user]
+  (admin-guard user
+    (fn []
+      (let [{:keys [email management-type]} data
+            weg?    (= management-type "weg-verwaltung")
+            mgmt    (if weg? "weg-verwaltung" "mietverwaltung")]
+        (js-await [eids ((:find-by-attr storage) :account/email email)]
+                  (if-let [account-eid (first eids)]
+                    (js-await [membership (fetch-membership storage account-eid)]
+                              (if membership
+                                (js-await [_ ((:transact! storage)
+                                              [{:db/id                        (:membership/organization-id membership)
+                                                :organization/management-type mgmt}] nil)
+                                           _ (handle-admin-set-org-feature! storage
+                                                                            {:email       email
+                                                                             :feature-key "section-weg"
+                                                                             :enabled     (when weg? true)}
+                                                                            user)]
+                                          {:ok true :email email :management-type mgmt})
+                                {:error :not-found}))
+                    {:error :not-found}))))))
 
 (defn- handle-get-public-features!
   "Public, unauthenticated: features effective for visitors (used pre-login,
@@ -3519,6 +4231,35 @@
     :update-tenant                   (handle-update-tenant! core storage data user)
     :delete-tenant                   (handle-delete-tenant! storage data user)
     :assign-tenant-to-apartment      (handle-assign-tenant-to-apartment! storage data user)
+    :get-owners                       (handle-get-owners! storage user)
+    :get-owners-by-apartment          (handle-get-owners-by-apartment! storage data user)
+    :get-owners-by-property           (handle-get-owners-by-property! storage data user)
+    :create-owner                     (handle-create-owner! core storage data user)
+    :update-owner                     (handle-update-owner! core storage data user)
+    :delete-owner                     (handle-delete-owner! storage data user)
+    :get-wirtschaftsplan              (handle-get-wirtschaftsplan! storage data user)
+    :create-wirtschaftsplan           (handle-create-wirtschaftsplan! core storage data user)
+    :update-wirtschaftsplan           (handle-update-wirtschaftsplan! core storage data user)
+    :delete-wirtschaftsplan           (handle-delete-wirtschaftsplan! storage data user)
+    :create-wirtschaftsplan-line      (handle-create-wirtschaftsplan-line! core storage data user)
+    :update-wirtschaftsplan-line      (handle-update-wirtschaftsplan-line! core storage data user)
+    :delete-wirtschaftsplan-line      (handle-delete-wirtschaftsplan-line! storage data user)
+    :get-versammlungen                (handle-get-versammlungen! storage data user)
+    :create-versammlung               (handle-create-versammlung! core storage data user)
+    :update-versammlung               (handle-update-versammlung! core storage data user)
+    :delete-versammlung               (handle-delete-versammlung! storage data user)
+    :get-beschluesse                  (handle-get-beschluesse! storage data user)
+    :create-beschluss                 (handle-create-beschluss! core storage data user)
+    :update-beschluss                 (handle-update-beschluss! core storage data user)
+    :delete-beschluss                 (handle-delete-beschluss! storage data user)
+    :get-hausgeld-payments             (handle-get-hausgeld-payments! storage data user)
+    :create-hausgeld-payment           (handle-create-hausgeld-payment! storage data user)
+    :update-hausgeld-payment           (handle-update-hausgeld-payment! storage data user)
+    :delete-hausgeld-payment           (handle-delete-hausgeld-payment! storage data user)
+    :get-jahresabrechnung               (handle-get-jahresabrechnung! storage data user)
+    :create-jahresabrechnung            (handle-create-jahresabrechnung! core storage data user)
+    :update-jahresabrechnung            (handle-update-jahresabrechnung! core storage data user)
+    :delete-jahresabrechnung            (handle-delete-jahresabrechnung! storage data user)
     :get-rent-payments               (handle-get-rent-payments! storage data user)
     :create-rent-payment             (handle-create-rent-payment! storage data user)
     :update-rent-payment             (handle-update-rent-payment! storage data user)
@@ -3595,6 +4336,7 @@
     :admin-list-users                (handle-admin-list-users! storage user)
     :admin-set-plan                  (handle-admin-set-plan! storage data user)
     :admin-set-org-demo              (handle-admin-set-org-demo! storage data user)
+    :admin-set-management-type       (handle-admin-set-management-type! storage data user)
     :admin-set-password              (handle-admin-set-password! storage data user env)
     :admin-create-question           (handle-admin-create-question! storage data user)
     :admin-update-question           (handle-admin-update-question! storage data user)
@@ -3680,25 +4422,6 @@
                 (let [plan  (:organization/plan org)
                       trial (when (nil? plan) (compute-trial org))]
                   (or (some? plan) (= "active" (:status trial))))))))
-
-(defn- org-feature-blocked?
-  "Promise<boolean> — true when the feature is restricted to a different market
-  than this org's, or the feature entity exists and resolves to off for this
-  org (master switch off, or override/default off). Missing catalog data ⇒ not
-  blocked, so an unseeded DB can never lock users out."
-  [storage org-id feature-key market]
-  (if (not (features/market-allowed? feature-key market))
-    (js/Promise.resolve true)
-    (js-await [feature-eids ((:find-by-attr storage) :feature/key feature-key)]
-              (if-let [feid (first feature-eids)]
-                (js-await [feature ((:pull storage) feid '[*])
-                           ov-eids ((:q storage) {:where [['?e :feature-override/organization-id org-id]
-                                                          ['?e :feature-override/feature-key      feature-key]]})]
-                          (if-let [oeid (first ov-eids)]
-                            (js-await [override ((:pull storage) oeid '[*])]
-                                      (features/feature-blocked? feature override))
-                            (features/feature-blocked? feature nil)))
-                false))))
 
 (defn- feature-gate
   "Runs f unless the command's mapped feature is disabled for the user's org,

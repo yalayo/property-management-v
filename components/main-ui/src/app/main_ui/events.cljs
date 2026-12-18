@@ -179,6 +179,35 @@
                [::admin-set-org-demo-ok email demo]
                [::admin-set-org-demo-error]]}))
 
+;; ── Super-admin: set an org's Hausverwaltung type (WEG vs. Miete) ───────────
+;; See FIRE.md's WEG section and app.controller.core/handle-admin-set-management-type! —
+;; this also grants/clears the org's section-weg feature-override server-side,
+;; so the optimistic local update below only needs to touch :management-type;
+;; the next ::load-admin-users/::load-org-features refresh will reflect the
+;; feature-flag side effect too.
+
+(re-frame/reg-event-db
+ ::admin-set-management-type-ok
+ (fn [db [_ email management-type _response]]
+   (update-in db [:admin :users]
+              (fn [users]
+                (mapv (fn [u] (if (= (:email u) email) (assoc u :management-type management-type) u))
+                      (or users []))))))
+
+(re-frame/reg-event-db
+ ::admin-set-management-type-error
+ (fn [db [_ _error]]
+   db))
+
+(re-frame/reg-event-fx
+ ::admin-set-management-type
+ (fn [{:keys [_db]} [_ email management-type]]
+   {:dispatch [::core-events/command
+               :admin-set-management-type
+               {:email email :management-type management-type}
+               [::admin-set-management-type-ok email management-type]
+               [::admin-set-management-type-error]]}))
+
 ;; ── Super-admin: reset a user's password ─────────────────────────────────────
 
 (re-frame/reg-event-fx

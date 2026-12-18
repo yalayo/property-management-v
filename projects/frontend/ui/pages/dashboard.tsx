@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature, Gavel } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -101,6 +101,7 @@ function SidebarContent({
     { id: "mtd",         label: t("mtd"),         icon: Calculator },
     { id: "finances",    label: t("finances"),    icon: Wallet },
     { id: "accounting",  label: t("accounting"),  icon: BookOpen },
+    { id: "weg",         label: t("weg"),         icon: Gavel },
     ...(userRole === "admin" ? [{ id: "team", label: t("team"), icon: UserCog }] : []),
     ...(userRole === "admin" ? [{ id: "audit", label: t("auditLog"), icon: History }] : []),
     ...(isSuperAdmin && !isImpersonating ? [{ id: "admin", label: "Admin", icon: Shield }] : []),
@@ -864,6 +865,7 @@ export default function Dashboard(props) {
           )}
           {activeTab === "tax" && props.taxView}
           {activeTab === "mtd" && props.mtdView}
+          {activeTab === "weg" && props.wegView}
           {activeTab === "finances" && (
             <OtherFinancesView
               properties={props.properties}

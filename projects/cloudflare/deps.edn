@@ -21,6 +21,7 @@
         poly/dashboard  {:local/root "../../components/dashboard"}
         poly/process-graph  {:local/root "../../components/process-graph"}
         poly/billing-graph  {:local/root "../../components/billing-graph"}
+        poly/weg-graph      {:local/root "../../components/weg-graph"}
         poly/fire-engine    {:local/root "../../components/fire-engine"}}
  :paths ["src" "resources"]
  :aliases {:dev {:extra-deps {thheller/shadow-cljs {:mvn/version "3.2.1"}
@@ -31,6 +32,7 @@
                                 "../../components/controller/test"
                                 "../../components/process-graph/test"
                                 "../../components/billing-graph/test"
+                                "../../components/weg-graph/test"
                                 "../../components/fire-engine/test"]
                   :extra-deps {org.clojure/test.check {:mvn/version "1.1.1"}
                                polylith-kaocha/kaocha-wrapper

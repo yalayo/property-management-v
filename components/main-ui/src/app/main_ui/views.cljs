@@ -28,6 +28,7 @@
             [app.tax-ui.events   :as tax-events]
             [app.accounting-ui.subs   :as accounting-subs]
             [app.accounting-ui.events :as accounting-events]
+            [app.weg-ui.interface     :as weg-ui]
             [app.core-ui.events       :as core-events]
             ;; React page imports (thin wrappers — no separate Polylith component needed)
             ["/pages/main$default"                :as main-js]
@@ -530,6 +531,9 @@
                                          (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d)))]))))
            :tenantsView        (r/as-element [tenant-ui/component {:apartments    available-apartments
                                                                                :is-read-only? (not can-create?)}])
+           :wegView            (r/as-element [weg-ui/component {:properties    properties
+                                                                 :apartments    all-apartments
+                                                                 :is-read-only? (not can-create?)}])
            :taxView            (r/as-element [tax-ui/component
                                               {:properties       properties
                                                :apartments       all-apartments
@@ -1163,6 +1167,8 @@
                                                         (re-frame/dispatch [::events/admin-set-plan email tier]))
                                     :onSetOrgDemo     (fn [email demo]
                                                         (re-frame/dispatch [::events/admin-set-org-demo email demo]))
+                                    :onSetManagementType (fn [email management-type]
+                                                           (re-frame/dispatch [::events/admin-set-management-type email management-type]))
                                     :passwordStatus   (clj->js admin-password-status)
                                     :onSetPassword    (fn [email password]
                                                         (re-frame/dispatch [::events/admin-set-password email password]))

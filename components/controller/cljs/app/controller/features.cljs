@@ -27,7 +27,8 @@
    {:key "survey"              :name "Umfrage"              :category "module"  :description "Landing-Page-Umfrage"}
    {:key "data-export-import"  :name "Datenexport/-import"  :category "module"  :description "EDN-Export und -Import"}
    {:key "impersonation"       :name "Nutzer-Ansicht"       :category "module"  :description "Als Nutzer anmelden (View as)"}
-   {:key "fire-architecture"   :name "FIRE / Business-Tools" :category "module" :description "Interner Prozessgraph-Visualizer (Hydrant-artig). Standardmäßig für niemanden aktiv — per Nutzer freigeschaltet." :default-on false}])
+   {:key "fire-architecture"   :name "FIRE / Business-Tools" :category "module" :description "Interner Prozessgraph-Visualizer (Hydrant-artig). Standardmäßig für niemanden aktiv — per Nutzer freigeschaltet." :default-on false}
+   {:key "section-weg"         :name "WEG-Verwaltung"      :category "section" :description "Eigentümer, Wirtschaftsplan, Beschlüsse, Hausgeld, Jahresabrechnung" :default-on false}])
 
 (def feature->markets
   "Feature keys restricted to specific markets — an org's `:organization/market`
@@ -37,7 +38,8 @@
   NOT market-restricted — both markets get bookkeeping/journal entries."
   {"section-abrechnung" #{"DE"}
    "section-tax"        #{"DE"}
-   "section-mtd"        #{"UK"}})
+   "section-mtd"        #{"UK"}
+   "section-weg"        #{"DE"}})
 
 (defn market-allowed?
   "True when `feature-key` has no market restriction, or `market` is in its
@@ -165,6 +167,28 @@
    :create-bank-account            "section-bank"
    :update-bank-account            "section-bank"
    :delete-bank-account            "section-bank"
+   ;; section-weg (German WEG/condominium-association management — see FIRE.md)
+   :create-owner                   "section-weg"
+   :update-owner                   "section-weg"
+   :delete-owner                   "section-weg"
+   :create-wirtschaftsplan         "section-weg"
+   :update-wirtschaftsplan         "section-weg"
+   :delete-wirtschaftsplan         "section-weg"
+   :create-wirtschaftsplan-line    "section-weg"
+   :update-wirtschaftsplan-line    "section-weg"
+   :delete-wirtschaftsplan-line    "section-weg"
+   :create-versammlung             "section-weg"
+   :update-versammlung             "section-weg"
+   :delete-versammlung             "section-weg"
+   :create-beschluss               "section-weg"
+   :update-beschluss               "section-weg"
+   :delete-beschluss               "section-weg"
+   :create-hausgeld-payment        "section-weg"
+   :update-hausgeld-payment        "section-weg"
+   :delete-hausgeld-payment        "section-weg"
+   :create-jahresabrechnung        "section-weg"
+   :update-jahresabrechnung        "section-weg"
+   :delete-jahresabrechnung        "section-weg"
    ;; modules
    :create-org-user                "team-management"
    :update-org-user-sections       "team-management"
