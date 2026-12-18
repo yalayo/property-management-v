@@ -31,6 +31,9 @@
 (re-frame/reg-sub ::processes-panel-open?
   (fn [db _] (get db :processes-panel-open? true)))
 
+(re-frame/reg-sub ::history-panel-open?
+  (fn [db _] (get db :history-panel-open? true)))
+
 (re-frame/reg-sub ::new-process-form
   (fn [db _] (:new-process-form db)))
 
@@ -68,27 +71,49 @@
   :<- [::evaluations]
   (fn [evaluations _] (first evaluations)))
 
-(re-frame/reg-sub ::selected-evaluation-tx-id
-  (fn [db _] (:selected-evaluation-tx-id db)))
+;; The generation (tx-id) the "History" grid has been clicked into — a column
+;; header, not a row, per the Hydrant-style matrix (app.business-ui.views/
+;; generations-panel). nil means "show the latest" (no generation pinned).
+(re-frame/reg-sub ::selected-generation
+  (fn [db _] (:selected-generation db)))
 
-;; The evaluation the graph/inspector actually show: the one the "History"
-;; list has been clicked into, else the latest — lets a past evaluation be
-;; replayed/inspected instead of always showing only the newest, which is
-;; what this console's accuracy was missing for debugging a regression.
-(re-frame/reg-sub ::displayed-evaluation
+;; Reconstructs leaf-level node-values AS OF a generation from the process's
+;; full attribute history, picking each attribute's most recent *asserted*
+;; (:added true) value at or before that tx-id. Needed because most
+;; generations have no recorded FIRE evaluation at all (an evaluation is only
+;; recorded when an observation also triggers one) — this is what lets every
+;; column in the History grid be inspected, not only the rare ones that
+;; happen to coincide with a recorded evaluation.
+(defn- as-of-values [history tx-id]
+  (->> history
+       (filter #(and (:added %) (<= (:tx-id %) tx-id)))
+       (group-by :attribute)
+       (reduce-kv (fn [acc attr entries]
+                    (assoc acc attr (:value (apply max-key :tx-id entries))))
+                  {})))
+
+;; The node-values the graph/inspector actually show: when a generation is
+;; pinned, prefer an exact recorded evaluation at that tx-id (it carries the
+;; full picture — computed nodes, effects — not just raw facts); otherwise
+;; fall back to the as-of reconstruction from history, and absent any pinned
+;; generation, the latest evaluation, same as before this feature existed.
+(re-frame/reg-sub ::displayed-node-values
   :<- [::evaluations]
-  :<- [::selected-evaluation-tx-id]
-  (fn [[evaluations tx-id] _]
+  :<- [::history]
+  :<- [::selected-generation]
+  (fn [[evaluations history tx-id] _]
     (if tx-id
-      (or (first (filter #(= (:tx-id %) tx-id) evaluations)) (first evaluations))
-      (first evaluations))))
+      (if-let [exact (first (filter #(= (:tx-id %) tx-id) evaluations))]
+        (:node-values exact)
+        (as-of-values history tx-id))
+      (:node-values (first evaluations) {}))))
 
 (re-frame/reg-sub ::selected-node
   (fn [db _] (:selected-node db)))
 
 (re-frame/reg-sub ::selected-node-value
-  :<- [::displayed-evaluation]
+  :<- [::displayed-node-values]
   :<- [::selected-node]
-  (fn [[evaluation node-key] _]
-    (when (and evaluation node-key)
-      (get-in evaluation [:node-values node-key]))))
+  (fn [[node-values node-key] _]
+    (when node-key
+      (get node-values node-key))))

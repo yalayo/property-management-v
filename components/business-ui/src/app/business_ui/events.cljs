@@ -59,7 +59,7 @@
   (fn [db [_ evaluation]]
     (-> db
         (update :evaluations #(into [evaluation] %))
-        (assoc :selected-node nil :selected-evaluation-tx-id nil))))
+        (assoc :selected-node nil :selected-generation nil))))
 
 ;; ── Cofx ─────────────────────────────────────────────────────────────────────
 
@@ -209,6 +209,10 @@
   (fn [db [_ open?]]
     (assoc db :processes-panel-open? open?)))
 
+(re-frame/reg-event-db ::set-history-panel-open
+  (fn [db [_ open?]]
+    (assoc db :history-panel-open? open?)))
+
 ;; ── Start a process (manual :observe, for debugging) ────────────────────────
 ;; The console's own way to kick off a new process-id without first needing
 ;; a real tenant/cost/payment/property write elsewhere in the app — posts
@@ -283,7 +287,7 @@
     (-> db
         (assoc :evaluations evaluations)
         (assoc :outbox outbox)
-        (assoc :selected-node nil :selected-evaluation-tx-id nil))))
+        (assoc :selected-node nil :selected-generation nil))))
 
 (re-frame/reg-event-db ::process-evaluations-failed
   (fn [db [_ error]]
@@ -303,8 +307,8 @@
   (fn [db [_ node-key]]
     (assoc db :selected-node node-key)))
 
-(re-frame/reg-event-db ::select-evaluation
+(re-frame/reg-event-db ::select-generation
   (fn [db [_ tx-id]]
     (-> db
-        (assoc :selected-evaluation-tx-id tx-id)
+        (assoc :selected-generation tx-id)
         (assoc :selected-node nil))))

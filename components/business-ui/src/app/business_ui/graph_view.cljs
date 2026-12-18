@@ -131,13 +131,18 @@
 (defn- left-anchor [pos]
   {:x (:x pos) :y (+ (:y pos) box-y-offset (/ node-height 2))})
 
-(defn- edge-path [from-leaf? pos-a pos-b]
+(defn- edge-path
+  "Colored by whether the edge's SOURCE node already has a value, not by
+  whether it's a leaf — amber means this input is still missing (the
+  frontend/an observation hasn't supplied it yet), black means it's already
+  provided, whether that source is a raw observation or a computed node."
+  [source-has-value? pos-a pos-b]
   (when (and pos-a pos-b)
     (let [{x1 :x y1 :y} (right-anchor pos-a)
           {x2 :x y2 :y} (left-anchor pos-b)
           dx            (/ (- x2 x1) 2)
-          color         (if from-leaf? "#f59e0b" "#1e293b")
-          marker        (if from-leaf? "url(#fire-arrow-amber)" "url(#fire-arrow-slate)")]
+          color         (if source-has-value? "#1e293b" "#f59e0b")
+          marker        (if source-has-value? "url(#fire-arrow-slate)" "url(#fire-arrow-amber)")]
       [:path {:d (str "M" x1 "," y1
                        " C" (+ x1 dx) "," y1
                        " " (- x2 dx) "," y2
@@ -172,7 +177,7 @@
          [:path {:d "M0,0 L8,4 L0,8 Z" :fill "#1e293b"}]]]
        (for [[a b] edges*]
          ^{:key (str a "->" b)}
-         [edge-path (contains? leaves a) (get pos a) (get pos b)])]
+         [edge-path (contains? node-values a) (get pos a) (get pos b)])]
       (for [[k p] pos]
         ^{:key k}
         [node-box {:node-key   k

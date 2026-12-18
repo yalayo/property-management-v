@@ -9,13 +9,14 @@
    :graphs     {:loaded? false :list []}
    :processes  {:loaded? false :list []}
    :processes-panel-open? true
+   :history-panel-open? true
    :new-process-form {:open? false :process-id "" :graph-id nil :facts {} :error nil}
    :process-id ""
    :evaluations []
    :outbox      []
    :history     []
    :selected-node nil
-   :selected-evaluation-tx-id nil
+   :selected-generation nil
    :stream-status :closed})
 
 (defn db->local-store [db]
