@@ -269,7 +269,18 @@
   logic). This exists only to give the FIRE pilot graph real, non-synthetic
   observations to react to; it isn't meant to replace or exactly match those
   checks. Resolves to nil if `apartment-id` doesn't resolve to a real
-  apartment (e.g. deleted between the triggering write and this read)."
+  apartment (e.g. deleted between the triggering write and this read).
+
+  Emits the RAW counts/sets this apartment/year's domain data actually has —
+  not the reduced has-tenant?/has-all-costs?/has-payments?/has-iban? booleans
+  app.billing-graph.interface used to require directly. Since v2, that
+  aggregation (\"are all required cost lines present\", etc.) is itself part
+  of the graph (see billing-graph's :has-all-costs? node and friends), so the
+  FIRE console's visualizer can show *why* a boolean came out the way it did,
+  not just the already-collapsed result. Cost lines go out as plain string
+  vectors (mapv name ...), not keyword sets — see billing-graph's docstring
+  for why a keyword-as-bare-vector-element never survives this app's
+  storage/transact! JSON round trip as a keyword."
   [storage apartment-id year]
   (js-await [apartment ((:pull storage) apartment-id '*)]
             (let [property-id (:apartment/property-id apartment)]
@@ -286,19 +297,17 @@
                            apt-costs      (pull-many+ storage (vec apt-cost-eids) '[*])
                            payment-eids   ((:q storage) {:where [['?e :rent-payment/apartment-id apartment-id]
                                                                   ['?e :rent-payment/year year]]})]
-                          (let [has-tenant?    (boolean (some #(tenant-active-in-year? % year) tenants))
-                                required-lines (into #{} (map :cost/line) prop-costs)
-                                present-lines  (into #{} (map :apartment-cost/line) apt-costs)
-                                has-all-costs? (and (seq required-lines) (every? present-lines required-lines))
-                                has-payments?  (boolean (seq payment-eids))
-                                has-iban?      (not (str/blank? (:property/iban property)))
-                                process-id     (nk-process-id apartment-id year)]
+                          (let [active-tenant-count (count (filter #(tenant-active-in-year? % year) tenants))
+                                required-lines      (into #{} (map :cost/line) prop-costs)
+                                present-lines       (into #{} (map :apartment-cost/line) apt-costs)
+                                process-id          (nk-process-id apartment-id year)]
                             {:process-id  process-id
                              :property-id property-id
-                             :facts       [[:db/add process-id :has-tenant?    has-tenant?]
-                                           [:db/add process-id :has-all-costs? has-all-costs?]
-                                           [:db/add process-id :has-payments?  has-payments?]
-                                           [:db/add process-id :has-iban?      has-iban?]]}))))))
+                             :facts       [[:db/add process-id :active-tenant-count active-tenant-count]
+                                           [:db/add process-id :required-cost-lines (mapv name required-lines)]
+                                           [:db/add process-id :present-cost-lines  (mapv name present-lines)]
+                                           [:db/add process-id :payment-count       (count payment-eids)]
+                                           [:db/add process-id :iban                (or (:property/iban property) "")]]}))))))
 
 (defn- observe-nk-readiness!
   "Recomputes this apartment/year's Nebenkosten-readiness inputs from real
