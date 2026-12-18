@@ -22,7 +22,8 @@
              :extra-inputs {:property-id "prop-1"}})
           (.then (fn [result]
                    (is (= :ok (:status result)))
-                   (is (= [{:type "billing/ready-for-letter" :property-id "prop-1"}]
+                   (is (= [{:type "billing/readiness-changed" :property-id "prop-1"
+                            :ready? true :missing #{}}]
                           (:effects result)))
                    ((:recent-evaluations storage) "proc-1" {})))
           (.then (fn [evaluations]
@@ -69,9 +70,8 @@
                           :effects
                           {:in [:readiness :property-id]
                            :fn (fn [{:keys [readiness property-id]}]
-                                 (if (:ready? readiness)
-                                   [{:type "billing/ready-for-letter" :property-id property-id}]
-                                   []))}
+                                 [{:type "billing/readiness-changed" :property-id property-id
+                                   :ready? (:ready? readiness) :missing (:missing readiness)}])}
 
                           :acquire
                           {:in [:readiness]

@@ -59,7 +59,7 @@
   (fn [db [_ evaluation]]
     (-> db
         (update :evaluations #(into [evaluation] %))
-        (assoc :selected-node nil))))
+        (assoc :selected-node nil :selected-evaluation-tx-id nil))))
 
 ;; ── Cofx ─────────────────────────────────────────────────────────────────────
 
@@ -283,7 +283,7 @@
     (-> db
         (assoc :evaluations evaluations)
         (assoc :outbox outbox)
-        (assoc :selected-node nil))))
+        (assoc :selected-node nil :selected-evaluation-tx-id nil))))
 
 (re-frame/reg-event-db ::process-evaluations-failed
   (fn [db [_ error]]
@@ -302,3 +302,9 @@
 (re-frame/reg-event-db ::select-node
   (fn [db [_ node-key]]
     (assoc db :selected-node node-key)))
+
+(re-frame/reg-event-db ::select-evaluation
+  (fn [db [_ tx-id]]
+    (-> db
+        (assoc :selected-evaluation-tx-id tx-id)
+        (assoc :selected-node nil))))

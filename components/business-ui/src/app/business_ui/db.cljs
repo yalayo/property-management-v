@@ -15,6 +15,7 @@
    :outbox      []
    :history     []
    :selected-node nil
+   :selected-evaluation-tx-id nil
    :stream-status :closed})
 
 (defn db->local-store [db]

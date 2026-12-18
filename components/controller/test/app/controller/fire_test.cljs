@@ -4,6 +4,7 @@
   through the real controller/dispatch against the in-memory storage."
   (:require [clojure.test :refer [deftest is async]]
             [integrant.core :as ig]
+            [app.core.system :as core-system]
             [app.storage.interface :as storage-iface]
             [app.controller.core :as controller]
             [app.billing-graph.interface :as billing-graph]))
@@ -14,11 +15,16 @@
 
 (def ^:private super-admin {:superadmin true :email "super@test.local" :user-id "acct-0"})
 (def ^:private plain-user  {:email "member@test.local" :user-id "acct-1"})
+;; :plan bypasses the unrelated trial-access gate (create-apartment-cost,
+;; create-rent-payment and update-property's trial-gated siblings all check
+;; it) — nothing to do with fire-architecture, just a prerequisite to reach
+;; the handlers under test here at all.
+(def ^:private org-user    {:email "org@test.local" :user-id "acct-3" :org-id "org-1" :plan "done_by_you"})
 
 (defn- dispatch!
   [storage command data user]
   (js/Promise.resolve
-   (controller/dispatch {:core nil :storage storage :command command
+   (controller/dispatch {:core (core-system/init) :storage storage :command command
                          :data data :env nil :user user})))
 
 (defn- fresh-storage [] (ig/init-key ::storage-iface/memory {}))
@@ -27,6 +33,27 @@
   (ig/init-key ::storage-iface/memory
                {:tx-data [{:db/id (:user-id plain-user) :db/type "account"
                            :account/email (:email plain-user) :account/name "Member"}]}))
+
+;; A property/apartment with a tenant, a matching rent-payment and an iban —
+;; everything billing-readiness needs except the one apartment-cost line the
+;; test below creates through the real :create-apartment-cost command, so
+;; that write is the one thing that tips has-all-costs? to true and readiness
+;; to :ready? true.
+(defn- fresh-storage-ready-to-bill []
+  (ig/init-key ::storage-iface/memory
+               {:tx-data [{:db/id "prop-1" :db/type "property"
+                           :property/organization-id "org-1" :property/iban "DE00TEST"}
+                          {:db/id "apt-1" :db/type "apartment"
+                           :apartment/organization-id "org-1" :apartment/property-id "prop-1"}
+                          {:db/id "tenant-1" :db/type "tenant"
+                           :tenant/organization-id "org-1" :tenant/apartment-id "apt-1"
+                           :tenant/start-date "2026-01-01"}
+                          {:db/id "cost-1" :db/type "cost"
+                           :cost/organization-id "org-1" :cost/property-id "prop-1"
+                           :cost/year 2026 :cost/line "heating"}
+                          {:db/id "rp-1" :db/type "rent-payment"
+                           :rent-payment/organization-id "org-1" :rent-payment/apartment-id "apt-1"
+                           :rent-payment/year 2026 :rent-payment/month 1 :rent-payment/value 500}]}))
 
 (deftest observe-is-blocked-without-a-user-override
   (async done
@@ -206,6 +233,86 @@
       (-> (dispatch! storage :admin-list-user-features {:email (:email plain-user)} plain-user)
           (.then (fn [result]
                    (is (= :forbidden (:error result)))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+;; ── Domain-triggered observations (not the :observe command itself) ────────
+;; Covers app.controller.core/observe-nk-readiness! and its six call sites:
+;; creating a tenant/apartment-cost/rent-payment, or updating a property's
+;; iban, should feed the billing-readiness graph inline and attach the
+;; result to the command's own response under :fire — the only way
+;; app.worker.handler/command's generic kick/notify branch learns an outbox
+;; row needs draining (see that fn's kick-fire-results!, and
+;; app.worker.process's alarm, which only ever retries, never performs the
+;; first drain on its own).
+
+(deftest create-apartment-cost-attaches-fire-results-when-enabled
+  (async done
+    (let [storage (fresh-storage-ready-to-bill)]
+      (-> (dispatch! storage :admin-set-user-feature
+                     {:user-id (:user-id org-user) :feature-key "fire-architecture" :enabled true}
+                     super-admin)
+          (.then (fn [_] (dispatch! storage :create-apartment-cost
+                                    {:apartment-id "apt-1" :line "heating" :name "Heating"
+                                     :year 2026 :value 100}
+                                    org-user)))
+          (.then (fn [result]
+                   (is (some? (:cost-id result)) "the real write still happened")
+                   (is (= 1 (count (:fire result))) "one fire-result for the one apartment touched")
+                   (let [fire-result (first (:fire result))]
+                     (is (= "nk-readiness:apt-1:2026" (:process-id fire-result)))
+                     (is (= :ok (:status fire-result)))
+                     (is (true? (get-in fire-result [:values :readiness :ready?]))
+                         "every readiness input was satisfied by the fixture + this write")
+                     (is (= [{:type "billing/readiness-changed" :property-id "prop-1"
+                              :ready? true :missing #{}}]
+                            (:effects fire-result))
+                         "ready? true, with no missing requirements, for the kick/notify branch to drain"))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest create-apartment-cost-omits-fire-when-flag-is-off
+  (async done
+    (let [storage (fresh-storage-ready-to-bill)]
+      (-> (dispatch! storage :create-apartment-cost
+                     {:apartment-id "apt-1" :line "heating" :name "Heating" :year 2026 :value 100}
+                     org-user)
+          (.then (fn [result]
+                   (is (some? (:cost-id result)) "the real write still happens without the flag")
+                   (is (not (contains? result :fire))
+                       "no FIRE side-observation at all for a user without the per-user override")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest create-rent-payment-attaches-fire-results-when-enabled
+  (async done
+    (let [storage (fresh-storage-ready-to-bill)]
+      (-> (dispatch! storage :admin-set-user-feature
+                     {:user-id (:user-id org-user) :feature-key "fire-architecture" :enabled true}
+                     super-admin)
+          (.then (fn [_] (dispatch! storage :create-rent-payment
+                                    {:apartment-id "apt-1" :year 2026 :month 2 :value 500}
+                                    org-user)))
+          (.then (fn [result]
+                   (is (some? (:rent-payment-id result)))
+                   (is (= 1 (count (:fire result))))
+                   (is (= "nk-readiness:apt-1:2026" (:process-id (first (:fire result)))))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest update-property-iban-fans-out-fire-results-to-every-apartment
+  (async done
+    (let [storage (fresh-storage-ready-to-bill)]
+      (-> (dispatch! storage :admin-set-user-feature
+                     {:user-id (:user-id org-user) :feature-key "fire-architecture" :enabled true}
+                     super-admin)
+          (.then (fn [_] (dispatch! storage :update-property
+                                    {:id "prop-1" :iban "DE00NEWIBAN"}
+                                    org-user)))
+          (.then (fn [result]
+                   (is (= 1 (count (:fire result)))
+                       "one fire-result per apartment on that property, re-observed on the IBAN change")
+                   (is (= "nk-readiness:apt-1:2026" (:process-id (first (:fire result)))))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 

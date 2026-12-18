@@ -300,13 +300,16 @@ export default function NebenkostenAbrechnung({
     missingCostLines.length === 0 &&
     (tenantActiveMonths.length === 0 || missingRentMonths.length === 0);
 
-  // Timestamp the FIRE pilot graph (billing-readiness) last confirmed this
-  // apartment/year as ready — independently derived, server-side, from the
-  // same underlying tenant/cost/payment/iban facts. Only present for users
-  // with the fire-architecture flag enabled; absent for everyone else, so
-  // this is purely an additive confirmation badge, never a blocker.
-  const nkFireReadyAt: string | undefined =
-    selectedApt?.["nk-ready-for-letter"]?.[String(year)];
+  // Current readiness state the FIRE pilot graph (billing-readiness) computed
+  // for this apartment/year — independently derived, server-side, from the
+  // same underlying tenant/cost/payment/iban facts, and re-evaluated on every
+  // relevant write, so it always reflects the live state (not a one-way
+  // "became ready" stamp that could go stale after a regression). Only
+  // present for users with the fire-architecture flag enabled; absent for
+  // everyone else, so this is purely an additive confirmation/diagnostic,
+  // never a blocker on its own.
+  const nkFireReadiness: { "ready?"?: boolean; missing?: string[]; at?: string } | undefined =
+    selectedApt?.["nk-readiness"]?.[String(year)];
 
   // ── Per-tenant billing info ───────────────────────────────────────────────
 
@@ -1010,11 +1013,23 @@ export default function NebenkostenAbrechnung({
             </CardContent>
           </Card>
 
-          {nkFireReadyAt && (
-            <div className="flex items-center gap-1.5 px-1 text-xs text-green-600">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              FIRE: bereit seit {fmtGermanDate(new Date(nkFireReadyAt))}
-            </div>
+          {nkFireReadiness && (
+            nkFireReadiness["ready?"] ? (
+              <div className="flex items-center gap-1.5 px-1 text-xs text-green-600">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                FIRE: bereit seit {nkFireReadiness.at ? fmtGermanDate(new Date(nkFireReadiness.at)) : "—"}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 px-1 text-xs text-amber-600">
+                <XCircle className="h-3.5 w-3.5" />
+                FIRE: nicht bereit
+                {nkFireReadiness.missing && nkFireReadiness.missing.length > 0 && (
+                  <span className="text-muted-foreground">
+                    (fehlt: {nkFireReadiness.missing.join(", ")})
+                  </span>
+                )}
+              </div>
+            )
           )}
 
           {/* Per-tenant prorated billing */}

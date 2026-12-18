@@ -23,12 +23,18 @@
     {:in [:has-tenant? :has-all-costs? :has-payments? :has-iban?]
      :fn (fn [inputs] (letter/check-readiness inputs))}
 
+    ;; Fires on *every* evaluation, not only when ready? flips true — a
+    ;; one-way "became ready" pulse would leave app.worker.process's
+    ;; persisted apartment-level fact stuck at "ready" forever once a tenant
+    ;; moves out or a cost line gets removed, since nothing would ever tell
+    ;; it readiness regressed. Carrying the live :ready?/:missing here lets
+    ;; that fact (and anything reading it, e.g. the Nebenkosten UI) always
+    ;; reflect the process's *current* truth instead of its best-ever state.
     :effects
     {:in [:readiness :property-id]
      :fn (fn [{:keys [readiness property-id]}]
-           (if (:ready? readiness)
-             [{:type "billing/ready-for-letter" :property-id property-id}]
-             []))}
+           [{:type "billing/readiness-changed" :property-id property-id
+             :ready? (:ready? readiness) :missing (:missing readiness)}])}
 
     :acquire
     {:in [:readiness]

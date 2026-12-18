@@ -47,6 +47,23 @@
     (catch :default e
       (js/console.error "fire: broadcast kick threw for" process-id e))))
 
+(defn- kick-fire-results!
+  "Generalizes the :observe-only kick below to every command that attaches a
+  :fire key to its result — see app.controller.core/observe-nk-readiness!,
+  called inline from ordinary tenant/cost/payment/property writes (not the
+  :observe command), each of which awaits it and rides its
+  {:process-id ... :effects [...] ...} result(s) along on :fire so they get
+  drained here too. Without this, those inline observations would write
+  outbox rows that nothing ever kicks — the DO's alarm only ever fires as a
+  *retry* after a failed drain, never as the first attempt. Accepts either
+  one result map or a vector of them (app.controller.core/handle-update-property!
+  re-observes every apartment on an IBAN change, so it attaches a vector)."
+  [^js env fire]
+  (doseq [{:keys [process-id effects] :as fire-result} (if (map? fire) [fire] fire)]
+    (when process-id
+      (when (seq effects) (kick-process-outbox! env process-id))
+      (notify-process! env process-id fire-result))))
+
 (defn command
   "Returns a Reitit route handler that delegates to the controller.
   Called once at Integrant init time."
@@ -60,6 +77,8 @@
                               (when (seq (:effects result))
                                 (kick-process-outbox! env (:process-id data)))
                               (notify-process! env (:process-id data) result))
+                            (when-let [fire (:fire result)]
+                              (kick-fire-results! env fire))
                             (if (:error result)
                               (cf/response-edn result {:status 400})
                               (cf/response-edn result {:status 200}))))))))

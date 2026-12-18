@@ -68,11 +68,26 @@
   :<- [::evaluations]
   (fn [evaluations _] (first evaluations)))
 
+(re-frame/reg-sub ::selected-evaluation-tx-id
+  (fn [db _] (:selected-evaluation-tx-id db)))
+
+;; The evaluation the graph/inspector actually show: the one the "History"
+;; list has been clicked into, else the latest — lets a past evaluation be
+;; replayed/inspected instead of always showing only the newest, which is
+;; what this console's accuracy was missing for debugging a regression.
+(re-frame/reg-sub ::displayed-evaluation
+  :<- [::evaluations]
+  :<- [::selected-evaluation-tx-id]
+  (fn [[evaluations tx-id] _]
+    (if tx-id
+      (or (first (filter #(= (:tx-id %) tx-id) evaluations)) (first evaluations))
+      (first evaluations))))
+
 (re-frame/reg-sub ::selected-node
   (fn [db _] (:selected-node db)))
 
 (re-frame/reg-sub ::selected-node-value
-  :<- [::latest-evaluation]
+  :<- [::displayed-evaluation]
   :<- [::selected-node]
   (fn [[evaluation node-key] _]
     (when (and evaluation node-key)

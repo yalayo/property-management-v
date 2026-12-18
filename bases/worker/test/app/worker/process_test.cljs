@@ -18,15 +18,41 @@
 
 (defn- fresh-storage [] (ig/init-key ::storage-iface/memory {}))
 
-(deftest handle-effect-billing-ready-for-letter-writes-a-fact
+(deftest handle-effect-billing-readiness-changed-writes-a-fact
   (async done
     (let [storage (fresh-storage)]
-      (-> (process/handle-effect! storage {:type "billing/ready-for-letter"
+      (-> (process/handle-effect! storage {:type "billing/readiness-changed"
                                            :property-id "prop-1"
-                                           :process-id  "nk-readiness:apt-1:2026"})
-          (.then (fn [_] (storage-iface/lookup "apt-1" :apartment/nk-ready-for-letter)))
+                                           :process-id  "nk-readiness:apt-1:2026"
+                                           :ready?      true
+                                           :missing     #{}})
+          (.then (fn [_] (storage-iface/lookup "apt-1" :apartment/nk-readiness)))
           (.then (fn [v]
                    (is (= (set (keys v)) #{:2026}))
+                   (is (true? (get-in v [:2026 :ready?])))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest handle-effect-billing-readiness-changed-overwrites-a-stale-ready-flag
+  ;; The whole point of firing on every evaluation, not just the "became
+  ;; ready" transition — a later regression must flip the stored fact back
+  ;; to ready? false instead of leaving it stuck at whenever it last hit true.
+  (async done
+    (let [storage (fresh-storage)]
+      (-> (process/handle-effect! storage {:type "billing/readiness-changed"
+                                           :property-id "prop-1"
+                                           :process-id  "nk-readiness:apt-1:2026"
+                                           :ready?      true
+                                           :missing     #{}})
+          (.then (fn [_] (process/handle-effect! storage {:type "billing/readiness-changed"
+                                                          :property-id "prop-1"
+                                                          :process-id  "nk-readiness:apt-1:2026"
+                                                          :ready?      false
+                                                          :missing     #{:tenant}})))
+          (.then (fn [_] (storage-iface/lookup "apt-1" :apartment/nk-readiness)))
+          (.then (fn [v]
+                   (is (false? (get-in v [:2026 :ready?])))
+                   (is (= ["tenant"] (get-in v [:2026 :missing])))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 
@@ -42,7 +68,8 @@
           ctx     (make-ctx)]
       (-> ((:record-evaluation! storage)
            {:process-id "proc-1" :tx-id 1 :graph-id :billing-readiness :graph-version 1
-            :node-values {} :effects [{:type "billing/ready-for-letter" :property-id "prop-1"}]})
+            :node-values {} :effects [{:type "billing/readiness-changed" :property-id "prop-1"
+                                       :ready? true :missing #{}}]})
           (.then (fn [_] (process/drain-outbox! storage ctx "proc-1")))
           (.then (fn [^js summary]
                    (is (= 1 (.-drained summary)))
@@ -73,11 +100,12 @@
           pid     "nk-readiness:apt-2:2026"]
       (-> ((:record-evaluation! storage)
            {:process-id pid :tx-id 1 :graph-id :billing-readiness :graph-version 1
-            :node-values {} :effects [{:type "billing/ready-for-letter" :property-id "prop-2"}]})
+            :node-values {} :effects [{:type "billing/readiness-changed" :property-id "prop-2"
+                                       :ready? true :missing #{}}]})
           (.then (fn [_] (process/drain-outbox! storage ctx pid)))
           (.then (fn [_] (.get (.-storage ctx) "process-id")))
           (.then (fn [got-pid] (is (= pid got-pid))))
-          (.then (fn [_] (storage-iface/lookup "apt-2" :apartment/nk-ready-for-letter)))
+          (.then (fn [_] (storage-iface/lookup "apt-2" :apartment/nk-readiness)))
           (.then (fn [v]
                    (is (= (set (keys v)) #{:2026}))
                    (done)))

@@ -72,6 +72,22 @@
                :on-click #(re-frame/dispatch [::events/sign-out])}
       "Sign out"]]))
 
+(defonce ^:private inspector-el (atom nil))
+
+;; Outbox rows now show the payload's own key fields (not just status/type)
+;; since app.worker.process's effects always carry :ready?/:missing — seeing
+;; those here, and the row's attempt count, is what actually tells whether a
+;; drain is stuck or an effect disagrees with the graph's own node-values,
+;; instead of just "pending"/"done" with no detail to debug from.
+(defn- status-color [status]
+  (case status "done" "#16a34a" "pending" "#d97706" "error" "#b91c1c" "#64748b"))
+
+(defn- payload-summary [payload]
+  (let [extra (dissoc payload :type)]
+    (if (seq extra)
+      (str/join " " (for [[k v] (sort-by key extra)] (str (name k) "=" (pr-str v))))
+      "")))
+
 (defn- outbox-panel []
   (let [outbox @(re-frame/subscribe [::subs/outbox])]
     (when (seq outbox)
@@ -81,12 +97,15 @@
         [:tbody
          (for [row outbox]
            ^{:key (:id row)}
-           [:tr
-            [:td {:style {:padding "2px 10px 2px 0"}} (:status row)]
+           [:tr {:title "Click to inspect full payload"
+                 :style {:cursor "pointer"}
+                 :on-click #(inspector/inspect! @inspector-el (keyword "outbox" (str (:id row))) row)}
+            [:td {:style {:padding "2px 10px 2px 0" :color (status-color (:status row))}}
+             (:status row)
+             (when (pos? (:attempts row 0)) (str " (" (:attempts row) ")"))]
             [:td {:style {:padding "2px 10px 2px 0"}} (:effect-type row)]
-            [:td {:style {:padding "2px 10px 2px 0" :color "#64748b"}} (:created-at row)]])]]])))
-
-(defonce ^:private inspector-el (atom nil))
+            [:td {:style {:padding "2px 10px 2px 0" :color "#64748b"}} (payload-summary (:payload row))]
+            [:td {:style {:padding "2px 10px 2px 0" :color "#94a3b8"}} (:created-at row)]])]]])))
 
 ;; Shared by graphs-view and generations-panel: clicking the already-selected
 ;; key again hides the inspector instead of re-tapping the same value.
@@ -183,11 +202,21 @@
                 (name graph-id)]])]])]])))
 
 (defn- graphs-view []
-  (let [graphs         @(re-frame/subscribe [::subs/graphs])
-        evaluation     @(re-frame/subscribe [::subs/latest-evaluation])
-        selected-node  @(re-frame/subscribe [::subs/selected-node])
-        node-values    (:node-values evaluation {})]
+  (let [graphs          @(re-frame/subscribe [::subs/graphs])
+        evaluation      @(re-frame/subscribe [::subs/displayed-evaluation])
+        selected-tx-id  @(re-frame/subscribe [::subs/selected-evaluation-tx-id])
+        selected-node   @(re-frame/subscribe [::subs/selected-node])
+        node-values     (:node-values evaluation {})]
     [:div
+     (when selected-tx-id
+       [:div {:style {:display "flex" :align-items "center" :gap 8 :margin-bottom 10
+                      :padding "4px 10px" :background "#fef3c7" :border-radius 4
+                      :font-size 12 :width "fit-content"}}
+        [:span "Viewing evaluation tx-" selected-tx-id " (not the latest)"]
+        [:button {:style {:border "none" :background "none" :cursor "pointer"
+                          :color "#4f46e5" :text-decoration "underline" :font-size 12}
+                  :on-click #(re-frame/dispatch [::events/select-evaluation nil])}
+         "back to latest"]])
      (if (empty? graphs)
        [:p "No process-graphs registered."]
        (for [graph graphs]
@@ -206,16 +235,21 @@
 ;; generation. Backed by app.storage.interface/history via the new
 ;; :get-process-history command — see app.controller.core/handle-get-process-history!.
 (defn- generations-panel []
-  (let [history       @(re-frame/subscribe [::subs/history])
-        selected-node @(re-frame/subscribe [::subs/selected-node])]
+  (let [history        @(re-frame/subscribe [::subs/history])
+        evaluations    @(re-frame/subscribe [::subs/evaluations])
+        selected-tx-id @(re-frame/subscribe [::subs/selected-evaluation-tx-id])
+        selected-node  @(re-frame/subscribe [::subs/selected-node])]
     (when (seq history)
-      (let [gens        (->> history (map :tx-id) distinct sort)
-            attrs       (->> history (map :attribute) distinct sort)
-            changed-set (into #{} (map (juxt :attribute :tx-id)) history)]
+      (let [gens           (->> history (map :tx-id) distinct sort)
+            attrs          (->> history (map :attribute) distinct sort)
+            changed-set    (into #{} (map (juxt :attribute :tx-id)) history)
+            eval-tx-ids    (into #{} (map :tx-id) evaluations)]
         [:div {:style {:flex "1 1 auto" :display "flex" :flex-direction "column"
                        :min-height 0}}
          [:div {:style {:font-weight 600 :padding "10px 14px" :border-bottom "1px solid #e2e8f0"}}
           "History"]
+         [:div {:style {:padding "4px 14px" :font-size 11 :color "#94a3b8"}}
+          "Click a generation with a ● to view that evaluation"]
          [:div {:style {:overflow "auto" :flex "1 1 auto"}}
           [:table {:style {:border-collapse "collapse" :font-family "monospace" :font-size 11
                            :white-space "nowrap"}}
@@ -225,10 +259,17 @@
                           :border-bottom "1px solid #e2e8f0"}}]
              (for [g gens]
                ^{:key g}
-               [:th {:style {:position "sticky" :top 0 :background "#fff"
-                            :padding "4px 6px" :color "#94a3b8" :font-weight 400
+               [:th {:title    (when (contains? eval-tx-ids g) "View this evaluation")
+                     :on-click (when (contains? eval-tx-ids g)
+                                 #(re-frame/dispatch [::events/select-evaluation g]))
+                     :style {:position "sticky" :top 0
+                            :background (if (= g selected-tx-id) "#fef3c7" "#fff")
+                            :padding "4px 6px"
+                            :color (if (contains? eval-tx-ids g) "#4f46e5" "#94a3b8")
+                            :font-weight (if (= g selected-tx-id) 700 400)
+                            :cursor (when (contains? eval-tx-ids g) "pointer")
                             :border-bottom "1px solid #e2e8f0" :text-align "center"}}
-                g])]]
+                (str g (when (contains? eval-tx-ids g) " ●"))])]]
            [:tbody
             (for [attr attrs]
               (let [selected? (= attr selected-node)

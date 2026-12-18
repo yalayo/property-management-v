@@ -64,11 +64,16 @@
   "Matches app.controller.core/nk-process-id's \"nk-readiness:<apt>:<year>\"."
   #"^nk-readiness:(.+):(\d+)$")
 
-(defmethod handle-effect! "billing/ready-for-letter"
-  [storage {:keys [property-id process-id]}]
+(defmethod handle-effect! "billing/readiness-changed"
+  [storage {:keys [property-id process-id ready? missing]}]
   ;; Deliberately NOT wired into real letter generation — that's a manual,
   ;; human-reviewed action in NebenkostenAbrechnung.tsx, and should stay one.
-  ;; This effect's job ends at recording that the apartment/year is ready.
+  ;; This effect's job ends at recording the apartment/year's *current*
+  ;; readiness — it fires on every evaluation (see
+  ;; app.billing_graph.interface's :effects node), not only when ready?
+  ;; flips true, so a later regression (tenant moves out, a cost line gets
+  ;; removed) overwrites this fact back to ready? false instead of leaving a
+  ;; stale "ready" stamp from whenever it last happened to be true.
   ;; Parses the apartment-id/year back out of process-id (passed through by
   ;; app.worker.process/dispatch-row+ from the outbox row, since the graph
   ;; itself has no concept of its own process-id) so the fact is recorded
@@ -80,17 +85,30 @@
   ;; JSON roundtrip always keywordizes map keys on decode (see
   ;; app.storage.core/decode-value), so merging against an already-persisted
   ;; map needs the same key type or every write would silently stack up a
-  ;; second, never-matching entry instead of overwriting the first.
+  ;; second, never-matching entry instead of overwriting the first. `missing`
+  ;; is coerced through `(mapv name ...)`, not just `vec` — it's a set of
+  ;; keywords coming straight out of the graph's pure evaluation, but a
+  ;; keyword *value* written as a fact never survives storage's JSON
+  ;; encode/decode round trip as a keyword (only map *keys* get
+  ;; :keywordize-keys back — see app.storage.core/decode-value; any
+  ;; keyword-as-plain-array-element comes back a bare string) on either
+  ;; backend, D1 or ::storage-iface/memory alike (both route facts through
+  ;; the same encode-value/decode-value). Converting explicitly up front
+  ;; means a reader always gets plain strings, not "keywords sometimes,
+  ;; strings other times depending whether this is a fresh write or a
+  ;; round-tripped read."
   (let [[_ apartment-id year] (when process-id (re-find nk-process-id-re process-id))]
     (if (nil? apartment-id)
       (js/Promise.resolve nil)
       (-> ((:pull storage) apartment-id '*)
           (.then (fn [apartment]
-                   (let [ready-by-year (merge (:apartment/nk-ready-for-letter apartment)
-                                              {(keyword year) (.toISOString (js/Date.))})]
+                   (let [status-by-year (merge (:apartment/nk-readiness apartment)
+                                               {(keyword year) {:ready?  (boolean ready?)
+                                                                :missing (mapv name missing)
+                                                                :at      (.toISOString (js/Date.))}})]
                      ((:transact! storage)
-                      [{:db/id apartment-id :apartment/nk-ready-for-letter ready-by-year}]
-                      {:effect "billing/ready-for-letter" :property-id property-id}))))))))
+                      [{:db/id apartment-id :apartment/nk-readiness status-by-year}]
+                      {:effect "billing/readiness-changed" :property-id property-id}))))))))
 
 (defmethod handle-effect! :default
   [_storage effect]

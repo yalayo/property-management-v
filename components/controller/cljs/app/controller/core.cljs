@@ -301,12 +301,22 @@
                                            [:db/add process-id :has-iban?      has-iban?]]}))))))
 
 (defn- observe-nk-readiness!
-  "Fire-and-forget: recomputes this apartment/year's Nebenkosten-readiness
-  inputs from real domain data and feeds them through the FIRE pilot graph.
-  Never blocks or fails the triggering command — errors are logged and
-  swallowed, the same way app.worker.handler/notify-process! treats the
-  live-update broadcast, since a FIRE-architecture hiccup must never break a
-  real tenant/cost/payment/property write.
+  "Recomputes this apartment/year's Nebenkosten-readiness inputs from real
+  domain data and feeds them through the FIRE pilot graph. Never fails the
+  triggering command — any error is logged and swallowed, resolving to nil
+  rather than rejecting, the same way app.worker.handler/notify-process!
+  treats the live-update broadcast — a FIRE-architecture hiccup must never
+  break a real tenant/cost/payment/property write.
+
+  Resolves to nil if the flag is off for this user, the apartment doesn't
+  resolve to real data, or anything above throws; otherwise to
+  app.fire-engine.interface/observe!'s result map with :process-id added,
+  so a caller that awaits this (every call site below does, purely to learn
+  whether an outbox row needs draining — see the :fire key on their return
+  values and app.worker.handler/command's generic kick/notify branch) can
+  tell a Durable Object to drain the resulting outbox row right away instead
+  of waiting on its retry-only alarm, which otherwise never fires for a
+  process that was never explicitly kicked.
 
   Gated behind the acting user's own per-user 'fire-architecture' flag (same
   check fire-feature-guard uses, superadmin bypassed) — this runs inline from
@@ -325,13 +335,15 @@
       (.then (fn [inputs]
                (when inputs
                  (let [{:keys [process-id property-id facts]} inputs]
-                   (fire-engine/observe! storage
-                                         {:process-id   process-id
-                                          :graph-id     billing-graph/graph-id
-                                          :facts        facts
-                                          :extra-inputs {:property-id property-id}})))))
+                   (-> (fire-engine/observe! storage
+                                             {:process-id   process-id
+                                              :graph-id     billing-graph/graph-id
+                                              :facts        facts
+                                              :extra-inputs {:property-id property-id}})
+                       (.then (fn [result] (assoc result :process-id process-id))))))))
       (.catch (fn [e]
-                (js/console.error "fire: nk-readiness observe failed for" apartment-id year e)))))
+                (js/console.error "fire: nk-readiness observe failed for" apartment-id year e)
+                nil))))
 
 ;; ---------------------------------------------------------------------------
 ;; Property handlers
@@ -423,15 +435,25 @@
                                                        (some? rental-area-m2)       (assoc :property/rental-area-m2       rental-area-m2)
                                                        (some? year-built)           (assoc :property/year-built           year-built)
                                                        (some? usage)                (assoc :property/usage                usage))] nil)]
-                                                  (when (some? iban)
-                                                    ;; IBAN is a property-wide fact — re-observe every apartment's
-                                                    ;; current-year process, since it may flip has-iban? for all of
-                                                    ;; them at once.
-                                                    (.then ((:q storage) {:where [['?e :apartment/property-id eid]]})
-                                                           (fn [apt-eids]
-                                                             (doseq [apt-id apt-eids]
-                                                               (observe-nk-readiness! storage user apt-id (current-year))))))
-                                                  {:tx-id tx-id})))))))))))))
+                                                  (js-await [fire-results
+                                                             (if (some? iban)
+                                                               ;; IBAN is a property-wide fact — re-observe every
+                                                               ;; apartment's current-year process, since it may flip
+                                                               ;; has-iban? for all of them at once. Awaited (not
+                                                               ;; fire-and-forget) so each result's :process-id/
+                                                               ;; :effects can ride along on :fire below — see
+                                                               ;; app.worker.handler/command's generic kick/notify
+                                                               ;; branch, which is what actually drains the resulting
+                                                               ;; outbox rows; nothing else ever does.
+                                                               (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id eid]]})]
+                                                                 (-> (js/Promise.all
+                                                                      (into-array
+                                                                       (map #(observe-nk-readiness! storage user % (current-year))
+                                                                            apt-eids)))
+                                                                     (.then (fn [results] (vec (remove nil? (array-seq results)))))))
+                                                               (js/Promise.resolve []))]
+                                                    (cond-> {:tx-id tx-id}
+                                                      (seq fire-results) (assoc :fire fire-results))))))))))))))))
 
 (defn- handle-delete-property! [storage data user]
   (with-org user
@@ -670,18 +692,25 @@
                                                (some? street)           (assoc :tenant/street street)
                                                (some? postal-city)      (assoc :tenant/postal-city postal-city))] nil)]
                                           (let [tenant-id (first entity-ids)]
-                                            (when apartment-id
-                                              (observe-nk-readiness! storage user apartment-id miete-year))
-                                            (if (or (some? kaltmiete) (some? nebenkosten-warm))
-                                              (js-await [_ ((:transact! storage)
-                                                            [(cond-> {:db/type                      "tenant-miete"
-                                                                      :tenant-miete/organization-id org-id
-                                                                      :tenant-miete/tenant-id       tenant-id
-                                                                      :tenant-miete/year            miete-year}
-                                                               (some? kaltmiete)        (assoc :tenant-miete/kaltmiete kaltmiete)
-                                                               (some? nebenkosten-warm) (assoc :tenant-miete/nebenkosten-warm nebenkosten-warm))] nil)]
-                                                       {:tx-id tx-id :tenant-id tenant-id})
-                                              {:tx-id tx-id :tenant-id tenant-id}))))]
+                                            ;; Awaited, not fire-and-forget: fire-result's :process-id/:effects
+                                            ;; ride along on this command's own :fire key — see
+                                            ;; app.worker.handler/command's generic kick/notify branch, which is
+                                            ;; what actually drains the resulting outbox row.
+                                            (js-await [fire-result (if apartment-id
+                                                                      (observe-nk-readiness! storage user apartment-id miete-year)
+                                                                      (js/Promise.resolve nil))]
+                                              (if (or (some? kaltmiete) (some? nebenkosten-warm))
+                                                (js-await [_ ((:transact! storage)
+                                                              [(cond-> {:db/type                      "tenant-miete"
+                                                                        :tenant-miete/organization-id org-id
+                                                                        :tenant-miete/tenant-id       tenant-id
+                                                                        :tenant-miete/year            miete-year}
+                                                                 (some? kaltmiete)        (assoc :tenant-miete/kaltmiete kaltmiete)
+                                                                 (some? nebenkosten-warm) (assoc :tenant-miete/nebenkosten-warm nebenkosten-warm))] nil)]
+                                                          (cond-> {:tx-id tx-id :tenant-id tenant-id}
+                                                            fire-result (assoc :fire [fire-result])))
+                                                (cond-> {:tx-id tx-id :tenant-id tenant-id}
+                                                  fire-result (assoc :fire [fire-result])))))))]
                           (if (and apartment-id (seq start-date))
                             (js-await [apt-eids ((:q storage) {:where [['?e :tenant/apartment-id apartment-id]
                                                                          ['?e :tenant/organization-id org-id]]})
@@ -723,14 +752,17 @@
                           (js-await [{:keys [tx-id]}
                                      ((:transact! storage)
                                       [facts] nil)]
-                                    (let [apartment-id (:tenant/apartment-id entity)
-                                          eff-start    (or start-date (:tenant/start-date entity))
-                                          year         (if (seq eff-start)
-                                                         (js/parseInt (.substring eff-start 0 4))
-                                                         (current-year))]
-                                      (when apartment-id
-                                        (observe-nk-readiness! storage user apartment-id year)))
-                                    {:tx-id tx-id}))))))))))
+                                    (js-await [fire-result
+                                               (let [apartment-id (:tenant/apartment-id entity)
+                                                     eff-start    (or start-date (:tenant/start-date entity))
+                                                     year         (if (seq eff-start)
+                                                                    (js/parseInt (.substring eff-start 0 4))
+                                                                    (current-year))]
+                                                 (if apartment-id
+                                                   (observe-nk-readiness! storage user apartment-id year)
+                                                   (js/Promise.resolve nil)))]
+                                      (cond-> {:tx-id tx-id}
+                                        fire-result (assoc :fire [fire-result])))))))))))))
 
 (defn- handle-delete-tenant! [storage data user]
   (with-org user
@@ -854,9 +886,11 @@
                        (some? recorded-at)      (assoc :rent-payment/recorded-at recorded-at)
                        (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id)
                        (some? not-paid)         (assoc :rent-payment/not-paid not-paid))] nil)]
-                  (when apartment-id
-                    (observe-nk-readiness! storage user apartment-id year))
-                  {:tx-id tx-id :rent-payment-id (first entity-ids)})))))
+                  (js-await [fire-result (if apartment-id
+                                           (observe-nk-readiness! storage user apartment-id year)
+                                           (js/Promise.resolve nil))]
+                    (cond-> {:tx-id tx-id :rent-payment-id (first entity-ids)}
+                      fire-result (assoc :fire [fire-result]))))))))
 
 (defn- handle-update-rent-payment! [storage data user]
   (with-org user
@@ -914,8 +948,9 @@
                        anteil     (assoc :apartment-cost/anteil     anteil)
                        schluessel (assoc :apartment-cost/schluessel schluessel)
                        tenant-id  (assoc :apartment-cost/tenant-id  tenant-id))] nil)]
-                  (observe-nk-readiness! storage user apartment-id year)
-                  {:tx-id tx-id :cost-id (first entity-ids)})))))
+                  (js-await [fire-result (observe-nk-readiness! storage user apartment-id year)]
+                    (cond-> {:tx-id tx-id :cost-id (first entity-ids)}
+                      fire-result (assoc :fire [fire-result]))))))))
 
 (defn- handle-update-apartment-cost! [storage data user]
   (with-org user
@@ -932,10 +967,11 @@
                                    (some? (:anteil    data)) (assoc :apartment-cost/anteil    (:anteil    data))
                                    (some? (:schluessel data)) (assoc :apartment-cost/schluessel (:schluessel data))
                                    (some? (:skip      data)) (assoc :apartment-cost/skip      (:skip      data)))] nil)]
-                              (observe-nk-readiness! storage user
-                                                      (:apartment-cost/apartment-id entity)
-                                                      (:apartment-cost/year entity))
-                              {:tx-id tx-id})))))))
+                              (js-await [fire-result (observe-nk-readiness! storage user
+                                                                             (:apartment-cost/apartment-id entity)
+                                                                             (:apartment-cost/year entity))]
+                                (cond-> {:tx-id tx-id}
+                                  fire-result (assoc :fire [fire-result]))))))))))
 
 (defn- handle-delete-apartment-cost! [storage data user]
   (with-org user
