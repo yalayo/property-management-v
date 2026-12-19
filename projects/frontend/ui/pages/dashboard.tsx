@@ -918,7 +918,7 @@ export default function Dashboard(props) {
           {activeTab === "admin" && props.isSuperAdmin && props.adminPanel}
         </main>
       </div>
-      <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} isSuperAdmin={props.isSuperAdmin} />
+      <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} isSuperAdmin={props.isSuperAdmin} section={activeTab} />
       <FeedbackDialog
         open={!!props.feedbackDialogOpen}
         section={activeTab}

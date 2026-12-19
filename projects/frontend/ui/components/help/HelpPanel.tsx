@@ -4,19 +4,29 @@ import { X, Search, HelpCircle } from "lucide-react";
 import { Input } from "../ui/input";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "../ui/accordion";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../ui/sheet";
-import { HELP_TOPICS } from "../../lib/helpContent";
+import { HELP_TOPICS, SECTION_HELP_TOPICS } from "../../lib/helpContent";
 
 type Props = {
   open: boolean;
   onClose: () => void;
   /** Shows the admin-only topic (Super-Admin-Bereich) when true. */
   isSuperAdmin?: boolean;
+  /**
+   * The dashboard section the panel was opened from (dashboard.tsx's
+   * activeTab). When given, the topic list is filtered to that section
+   * (with a "show all topics" escape hatch). Omit this on the public
+   * landing page to always show the full topic list.
+   */
+  section?: string;
 };
 
-function HelpTopicList({ query, isSuperAdmin, lang }: { query: string; isSuperAdmin?: boolean; lang: string }) {
+function HelpTopicList({ query, isSuperAdmin, lang, sectionTopicIds }: { query: string; isSuperAdmin?: boolean; lang: string; sectionTopicIds?: string[] }) {
   const { t } = useTranslation("help");
   const topics = useMemo(() => {
-    const visible = HELP_TOPICS.filter(topic => !topic.adminOnly || isSuperAdmin);
+    let visible = HELP_TOPICS.filter(topic => !topic.adminOnly || isSuperAdmin);
+    if (sectionTopicIds) {
+      visible = visible.filter(topic => sectionTopicIds.includes(topic.id));
+    }
     const q = query.trim().toLowerCase();
     if (!q) return visible;
     return visible.filter(topic => {
@@ -24,7 +34,7 @@ function HelpTopicList({ query, isSuperAdmin, lang }: { query: string; isSuperAd
       const body = (lang === "de" ? topic.body.de : topic.body.en).toLowerCase();
       return title.includes(q) || body.includes(q);
     });
-  }, [query, isSuperAdmin, lang]);
+  }, [query, isSuperAdmin, lang, sectionTopicIds]);
 
   if (topics.length === 0) {
     return <p className="text-sm text-muted-foreground py-6 text-center">{t("noResults")}</p>;
@@ -46,10 +56,20 @@ function HelpTopicList({ query, isSuperAdmin, lang }: { query: string; isSuperAd
   );
 }
 
-export default function HelpPanel({ open, onClose, isSuperAdmin }: Props) {
+export default function HelpPanel({ open, onClose, isSuperAdmin, section }: Props) {
   const { t, i18n } = useTranslation("help");
   const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const lang = i18n.language === "de" ? "de" : "en";
+
+  // Reset the "show all" escape hatch each time the panel is (re)opened or
+  // the section it was opened from changes, so it doesn't leak between tabs.
+  React.useEffect(() => {
+    if (open) setShowAll(false);
+  }, [open, section]);
+
+  const sectionTopicIds = section ? SECTION_HELP_TOPICS[section] : undefined;
+  const activeSectionTopicIds = showAll ? undefined : sectionTopicIds;
 
   const content = (
     <>
@@ -62,8 +82,16 @@ export default function HelpPanel({ open, onClose, isSuperAdmin }: Props) {
           className="h-9"
         />
       </div>
+      {sectionTopicIds && !showAll && (
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs text-muted-foreground">{t("sectionHint")}</span>
+          <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setShowAll(true)}>
+            {t("showAllTopics")}
+          </button>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto pr-1">
-        <HelpTopicList query={query} isSuperAdmin={isSuperAdmin} lang={lang} />
+        <HelpTopicList query={query} isSuperAdmin={isSuperAdmin} lang={lang} sectionTopicIds={activeSectionTopicIds} />
       </div>
     </>
   );

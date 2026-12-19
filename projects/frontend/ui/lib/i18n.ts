@@ -1609,6 +1609,8 @@ const resources = {
       title: "Help & Documentation",
       searchPlaceholder: "Search help topics...",
       noResults: "No matching topics found.",
+      showAllTopics: "Show all topics",
+      sectionHint: "Showing help for this section.",
     },
     controlling: {
       intro: "Current status for this property this month — not a recalculation of the annual Nebenkostenabrechnung.",
@@ -3308,6 +3310,8 @@ const resources = {
       title: "Hilfe & Dokumentation",
       searchPlaceholder: "Hilfethemen durchsuchen...",
       noResults: "Keine passenden Themen gefunden.",
+      showAllTopics: "Alle Themen anzeigen",
+      sectionHint: "Hilfe zu diesem Bereich.",
     },
     controlling: {
       intro: "Aktueller Status dieser Immobilie für diesen Monat — keine Neuberechnung der jährlichen Nebenkostenabrechnung.",

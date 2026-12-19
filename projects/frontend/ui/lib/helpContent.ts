@@ -11,6 +11,33 @@ export type HelpTopic = {
   body: { en: string; de: string };
 };
 
+/**
+ * Maps a dashboard section (dashboard.tsx's `activeTab`) to the help topic
+ * id(s) relevant to it, so opening Help from inside a section shows just
+ * that section's documentation instead of every topic. A section missing
+ * here (or the public landing page, which passes no section at all) falls
+ * back to the full topic list — see HelpPanel.tsx.
+ */
+export const SECTION_HELP_TOPICS: Record<string, string[]> = {
+  overview:   ["overview", "getting-started"],
+  properties: ["properties"],
+  apartments: ["apartments-tenants", "rent-payments"],
+  tenants:    ["apartments-tenants"],
+  bank:       ["bank"],
+  abrechnung: ["nebenkosten"],
+  nkPayments: ["nebenkosten"],
+  expenses:   ["expense-types"],
+  documents:  ["documents"],
+  inbox:      ["inbox"],
+  analytics:  ["analytics", "controlling"],
+  tax:        ["tax-de"],
+  mtd:        ["mtd-uk"],
+  accounting: ["accounting"],
+  team:       ["team"],
+  audit:      ["audit-log"],
+  admin:      ["admin"],
+};
+
 export const HELP_TOPICS: HelpTopic[] = [
   {
     id: "getting-started",
