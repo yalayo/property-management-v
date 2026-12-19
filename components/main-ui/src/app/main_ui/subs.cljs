@@ -237,6 +237,20 @@
  (fn [db _]
    (get-in db [:admin :satisfaction-loading?] false)))
 
+;; ---------------------------------------------------------------------------
+;; Super-admin: in-app feedback inbox
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-sub
+ ::admin-app-feedback
+ (fn [db _]
+   (get-in db [:admin :app-feedback] [])))
+
+(re-frame/reg-sub
+ ::admin-app-feedback-loading?
+ (fn [db _]
+   (get-in db [:admin :app-feedback-loading?] false)))
+
 (re-frame/reg-sub
  ::admin-lead-email-sending?
  (fn [db _]

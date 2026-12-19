@@ -1,6 +1,6 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
-import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature, Gavel } from "lucide-react";
+import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature, Gavel, MessageSquare } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
@@ -26,6 +26,7 @@ import PendingTasksWidget from "../components/dashboard/PendingTasksWidget";
 import TrialBanner from "../components/trial/TrialBanner";
 import TreeNav from "../components/nav/TreeNav";
 import PropertyNebenkostenPanel from "../components/billing/PropertyNebenkostenPanel";
+import FeedbackDialog from "../components/feedback/FeedbackDialog";
 import { readNavState, writeNavState } from "../lib/navPersistence";
 
 const PENDING_MIGRATION_KEY = "pm-pending-migration";
@@ -560,6 +561,9 @@ export default function Dashboard(props) {
             <span className="sr-only">{t("openMenu")}</span>
           </Button>
           <span className="font-semibold text-slate-700 flex-1">{activeLabel}</span>
+          <Button variant="ghost" size="icon" onClick={() => props.onOpenFeedback?.()} aria-label="Feedback">
+            <MessageSquare className="h-5 w-5 text-slate-600" />
+          </Button>
           <Button variant="ghost" size="icon" onClick={() => setHelpOpen(true)} aria-label="Help">
             <HelpCircle className="h-5 w-5 text-slate-600" />
           </Button>
@@ -914,6 +918,15 @@ export default function Dashboard(props) {
         </main>
       </div>
       <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} isSuperAdmin={props.isSuperAdmin} />
+      <FeedbackDialog
+        open={!!props.feedbackDialogOpen}
+        section={activeTab}
+        sectionLabel={activeLabel}
+        isSaving={props.feedbackSaving}
+        saveError={props.feedbackSaveError}
+        onClose={() => props.onCloseFeedback?.()}
+        onSubmit={(data) => props.onSubmitFeedback?.(data)}
+      />
     </div>
   );
 }

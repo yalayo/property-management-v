@@ -29,6 +29,8 @@
             [app.accounting-ui.subs   :as accounting-subs]
             [app.accounting-ui.events :as accounting-events]
             [app.weg-ui.interface     :as weg-ui]
+            [app.feedback-ui.events   :as feedback-events]
+            [app.feedback-ui.subs     :as feedback-subs]
             [app.core-ui.events       :as core-events]
             ;; React page imports (thin wrappers — no separate Polylith component needed)
             ["/pages/main$default"                :as main-js]
@@ -141,6 +143,11 @@
         admin-satisfaction-votes   @(re-frame/subscribe [::subs/admin-satisfaction-votes])
         admin-satisfaction-summary @(re-frame/subscribe [::subs/admin-satisfaction-summary])
         admin-satisfaction-loading? @(re-frame/subscribe [::subs/admin-satisfaction-loading?])
+        admin-app-feedback         @(re-frame/subscribe [::subs/admin-app-feedback])
+        admin-app-feedback-loading? @(re-frame/subscribe [::subs/admin-app-feedback-loading?])
+        feedback-dialog-open? @(re-frame/subscribe [::feedback-subs/dialog-open?])
+        feedback-saving?      @(re-frame/subscribe [::feedback-subs/saving?])
+        feedback-save-error   @(re-frame/subscribe [::feedback-subs/save-error])
         admin-lead-email-sending? @(re-frame/subscribe [::subs/admin-lead-email-sending?])
         admin-lead-inbox-emails  @(re-frame/subscribe [::subs/admin-lead-inbox-emails])
         admin-lead-inbox-loading? @(re-frame/subscribe [::subs/admin-lead-inbox-loading?])
@@ -658,6 +665,23 @@
                                         :rental-area-m2   (:rentalAreaM2 d)
                                         :year-built       (:yearBuilt d)
                                         :usage            (:usage d)}]))))
+           ;; Persistent in-app feedback entry point (every section, not just
+           ;; the landing page — see app.feedback-ui.events). `section`
+           ;; already rides along inside the submitted data (dashboard.tsx's
+           ;; FeedbackDialog bundles its own active tab/label in), so the
+           ;; dispatch below just forwards it as-is.
+           :feedbackDialogOpen (boolean feedback-dialog-open?)
+           :feedbackSaving     (boolean feedback-saving?)
+           :feedbackSaveError  (some-> feedback-save-error name)
+           :onOpenFeedback     #(re-frame/dispatch [::feedback-events/open-dialog])
+           :onCloseFeedback    #(re-frame/dispatch [::feedback-events/close-dialog])
+           :onSubmitFeedback   (fn [data]
+                                  (let [d (js->clj data :keywordize-keys true)]
+                                    (re-frame/dispatch
+                                     [::feedback-events/submit
+                                      {:message  (:message d)
+                                       :category (:category d)
+                                       :section  (:section d)}])))
            :onEditProperty     (when can-create?
                                  (fn [id data]
                                    (let [d (js->clj data :keywordize-keys true)]
@@ -1261,4 +1285,9 @@
                                     :satisfactionVotes       (clj->js admin-satisfaction-votes)
                                     :satisfactionSummary     (clj->js admin-satisfaction-summary)
                                     :satisfactionLoading     admin-satisfaction-loading?
-                                    :onLoadSatisfactionVotes #(re-frame/dispatch [::events/load-admin-satisfaction-votes])}]))}]))}]]))
+                                    :onLoadSatisfactionVotes #(re-frame/dispatch [::events/load-admin-satisfaction-votes])
+                                    ;; feedback entries already come back flat from the
+                                    ;; backend (see app.controller.core/normalize-app-feedback).
+                                    :appFeedback             (clj->js admin-app-feedback)
+                                    :appFeedbackLoading      admin-app-feedback-loading?
+                                    :onLoadAppFeedback       #(re-frame/dispatch [::events/load-admin-app-feedback])}]))}]))}]]))

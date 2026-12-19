@@ -100,6 +100,7 @@
    :admin-user-features   :admin-list-user-features
    :admin-leads           :admin-list-leads
    :admin-satisfaction-votes :admin-list-satisfaction-votes
+   :admin-app-feedback    :admin-list-app-feedback
    :survey-questions      :get-survey-questions
    :property-tax-config   :get-property-tax-configs
    :property-loan         :get-property-loans

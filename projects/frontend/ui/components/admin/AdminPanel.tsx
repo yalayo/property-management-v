@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Shield, RefreshCw, ChevronDown, Plus, Pencil, Trash2, Check, X, UserCheck, Download, Upload, Loader2, Pause, Play, History, Clock, AlertTriangle, Flag, Settings2, Save, KeyRound, Mail, Inbox as InboxIcon, Paperclip, Send, Smile } from "lucide-react";
+import { Shield, RefreshCw, ChevronDown, Plus, Pencil, Trash2, Check, X, UserCheck, Download, Upload, Loader2, Pause, Play, History, Clock, AlertTriangle, Flag, Settings2, Save, KeyRound, Mail, Inbox as InboxIcon, Paperclip, Send, Smile, MessageSquare } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Badge } from "../ui/badge";
@@ -119,6 +119,18 @@ type SatisfactionSummary = {
   "by-market": Record<string, { total: number; satisfied: number }>;
 };
 
+type AppFeedbackEntry = {
+  id: string | number;
+  "org-id"?: string | number;
+  "org-name"?: string;
+  "account-id"?: string | number;
+  "account-email"?: string;
+  section?: string;
+  category?: string;
+  message: string;
+  "created-at"?: number;
+};
+
 type LeadEmailSummary = {
   id: string;
   from: string;
@@ -208,6 +220,10 @@ type Props = {
   satisfactionSummary?: SatisfactionSummary;
   satisfactionLoading?: boolean;
   onLoadSatisfactionVotes?: () => void;
+  // In-app feedback (logged-in users, tagged by org/account/section)
+  appFeedback?: AppFeedbackEntry[];
+  appFeedbackLoading?: boolean;
+  onLoadAppFeedback?: () => void;
 };
 
 function planLabel(tier?: string): string {
@@ -821,6 +837,57 @@ function SatisfactionFeedbackCard({
   );
 }
 
+function AppFeedbackInboxCard({
+  feedback,
+  loading,
+  onLoad,
+}: {
+  feedback: AppFeedbackEntry[];
+  loading: boolean;
+  onLoad?: () => void;
+}) {
+  useEffect(() => { onLoad?.(); }, []);
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between pb-3">
+        <div className="flex items-center gap-2">
+          <MessageSquare className="h-5 w-5 text-slate-600" />
+          <CardTitle>In-App Feedback</CardTitle>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => onLoad?.()} disabled={loading}>
+          <RefreshCw className={"h-3.5 w-3.5 mr-1.5" + (loading ? " animate-spin" : "")} />
+          Refresh
+        </Button>
+      </CardHeader>
+      <CardContent>
+        {feedback.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No feedback submitted yet.</p>
+        ) : (
+          <div className="space-y-2 max-h-96 overflow-y-auto">
+            {feedback.map((f) => (
+              <div key={f.id} className="rounded-lg border bg-card px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  {f.section && <Badge variant="outline" className="text-xs">{f.section}</Badge>}
+                  {f.category && <Badge variant="secondary" className="text-xs">{f.category}</Badge>}
+                  <span className="text-xs font-medium">{f["org-name"] ?? f["org-id"]}</span>
+                  <span className="text-xs text-muted-foreground">· {f["account-email"]}</span>
+                  {f["created-at"] && (
+                    <span className="text-xs text-muted-foreground ml-auto">
+                      {new Date(f["created-at"]).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-slate-700 whitespace-pre-wrap">{f.message}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function LeadInboxDialog({
   open,
   onClose,
@@ -1258,6 +1325,9 @@ export default function AdminPanel({
   satisfactionSummary,
   satisfactionLoading = false,
   onLoadSatisfactionVotes,
+  appFeedback = [],
+  appFeedbackLoading = false,
+  onLoadAppFeedback,
 }: Props) {
   const [setting, setSetting] = useState<string | null>(null);
   const [featuresEmail, setFeaturesEmail] = useState<string | null>(null);
@@ -1839,6 +1909,13 @@ export default function AdminPanel({
         summary={satisfactionSummary}
         loading={satisfactionLoading}
         onLoad={onLoadSatisfactionVotes}
+      />
+
+      {/* In-app feedback (logged-in users, from any section) */}
+      <AppFeedbackInboxCard
+        feedback={appFeedback}
+        loading={appFeedbackLoading}
+        onLoad={onLoadAppFeedback}
       />
 
       {inboxLeadId != null && (

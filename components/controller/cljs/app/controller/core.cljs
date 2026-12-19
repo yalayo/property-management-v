@@ -104,6 +104,7 @@
 
 (declare dates-overlap?)
 (declare ensure-features-seeded! fire-feature-blocked?)
+(declare admin-guard)
 
 ;; ---------------------------------------------------------------------------
 ;; Trial helpers
@@ -2807,6 +2808,67 @@
                   {:ok true})))))
 
 ;; ---------------------------------------------------------------------------
+;; In-app feedback — unlike the anonymous landing-page vote above, this is for
+;; a logged-in user leaving free-text feedback from anywhere inside the app
+;; (not one widget per section — a single persistent entry point in the top
+;; bar tags the section the user was on when they opened it). Explicit
+;; organization-id/account-id/account-email/section fields are stamped on the
+;; entity itself — not relying only on with-audit-meta's tx-meta stamp — so a
+;; superadmin feedback inbox can list/filter without joining through the
+;; audit log, consistent with how property-tax-config stores organization-id
+;; directly. Deliberately absent from features/command->feature (a
+;; cross-cutting capability, not a gated section) and from
+;; trial-gated-commands (a paused trial must not block giving feedback).
+;; ---------------------------------------------------------------------------
+
+(defn- normalize-app-feedback [f]
+  {:id            (:db/id f)
+   :org-id        (:app-feedback/organization-id f)
+   :account-id    (:app-feedback/account-id f)
+   :account-email (:app-feedback/account-email f)
+   :section       (:app-feedback/section f)
+   :message       (:app-feedback/message f)
+   :category      (:app-feedback/category f)
+   :created-at    (:app-feedback/created-at f)})
+
+(defn- handle-create-app-feedback! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [message section category]} data
+            trimmed-message (some-> message str/trim)]
+        (if (str/blank? trimmed-message)
+          {:error :missing-message}
+          (let [message'  (if (> (count trimmed-message) 4000)
+                             (subs trimmed-message 0 4000)
+                             trimmed-message)
+                section'  (or (some-> section str/trim not-empty) "unknown")
+                category' (when (contains? #{"bug" "idea" "praise" "other"} category) category)]
+            (js-await [_ ((:transact! storage)
+                          [(cond-> {:db/type                      "app-feedback"
+                                    :app-feedback/organization-id org-id
+                                    :app-feedback/account-id      (:user-id user)
+                                    :app-feedback/account-email   (:email user)
+                                    :app-feedback/section         section'
+                                    :app-feedback/message         message'
+                                    :app-feedback/created-at      (.now js/Date)}
+                             category' (assoc :app-feedback/category category'))] nil)]
+                      {:ok true})))))))
+
+(defn- handle-admin-list-app-feedback! [storage user]
+  (admin-guard user
+    (fn []
+      (js-await [eids     ((:find-by-type storage) "app-feedback")
+                 items     (pull-many+ storage eids '[*])
+                 org-eids  ((:find-by-type storage) "organization")
+                 orgs      (pull-many+ storage org-eids '[*])]
+                (let [org-id->name (into {} (map (fn [o] [(:db/id o) (:organization/name o)]) orgs))
+                      normalized   (->> items
+                                        (mapv (fn [f] (assoc (normalize-app-feedback f)
+                                                             :org-name (get org-id->name (:app-feedback/organization-id f)))))
+                                        (sort-by :created-at) reverse vec)]
+                  {:feedback normalized})))))
+
+;; ---------------------------------------------------------------------------
 ;; Property Tax Config handlers
 ;; ---------------------------------------------------------------------------
 
@@ -3392,8 +3454,6 @@
 ;; falls back to handle-find-lead-by-unique-id! below — the email content and
 ;; any attachments stay off this EAV store (Durable Object + R2), same as org
 ;; inbound mail; this component only owns the lead record and resolving its id.
-
-(declare admin-guard)
 
 (defn- normalize-lead [lead]
   (when lead
@@ -4370,6 +4430,8 @@
     :submit-survey                   (handle-submit-survey! storage data)
     :submit-satisfaction-vote        (handle-submit-satisfaction-vote! storage data)
     :admin-list-satisfaction-votes   (handle-admin-list-satisfaction-votes! storage user)
+    :create-app-feedback             (handle-create-app-feedback! storage data user)
+    :admin-list-app-feedback         (handle-admin-list-app-feedback! storage user)
     :get-property-tax-configs        (handle-get-property-tax-configs! storage user)
     :upsert-property-tax-config      (handle-upsert-property-tax-config! storage data user)
     :get-property-recurring-expenses    (handle-get-property-recurring-expenses! storage data user)

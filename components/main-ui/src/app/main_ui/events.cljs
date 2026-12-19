@@ -844,6 +844,32 @@
  (fn [db [_ _error]]
    (assoc-in db [:admin :satisfaction-loading?] false)))
 
+;; ---------------------------------------------------------------------------
+;; Super-admin: in-app feedback inbox (logged-in users, tagged by org/account
+;; and UI section — see app.controller.core/handle-admin-list-app-feedback!)
+;; ---------------------------------------------------------------------------
+
+(re-frame/reg-event-fx
+ ::load-admin-app-feedback
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:admin :app-feedback-loading?] true)
+    :dispatch [::core-events/query
+               {:entity :admin-app-feedback}
+               [::admin-app-feedback-loaded]
+               [::admin-app-feedback-error]]}))
+
+(re-frame/reg-event-db
+ ::admin-app-feedback-loaded
+ (fn [db [_ response]]
+   (-> db
+       (assoc-in [:admin :app-feedback]         (:feedback response))
+       (assoc-in [:admin :app-feedback-loading?] false))))
+
+(re-frame/reg-event-db
+ ::admin-app-feedback-error
+ (fn [db [_ _error]]
+   (assoc-in db [:admin :app-feedback-loading?] false)))
+
 (re-frame/reg-event-fx
  ::admin-create-lead
  (fn [{:keys [_db]} [_ data]]

@@ -1656,6 +1656,25 @@ const resources = {
       addParagraph: "Add paragraph",
       noParagraphs: "No paragraphs yet. Add the first one below.",
     },
+    feedback: {
+      title: "Send feedback",
+      fromSection: "From: {{section}}",
+      category: "Category",
+      categoryPlaceholder: "Optional",
+      categories: {
+        bug: "Bug",
+        idea: "Idea",
+        praise: "Praise",
+        other: "Other",
+      },
+      message: "Your feedback",
+      messagePlaceholder: "What's on your mind?",
+      error: "Could not send feedback. Please try again.",
+      send: "Send",
+      validation: {
+        messageRequired: "Please enter a message",
+      },
+    },
   },
 
   de: {
@@ -3313,6 +3332,25 @@ const resources = {
       bodyPlaceholder: "Absatztext — mit den Platzhaltern unten Token einfügen",
       addParagraph: "Absatz hinzufügen",
       noParagraphs: "Noch keine Absätze. Fügen Sie unten den ersten hinzu.",
+    },
+    feedback: {
+      title: "Feedback senden",
+      fromSection: "Von: {{section}}",
+      category: "Kategorie",
+      categoryPlaceholder: "Optional",
+      categories: {
+        bug: "Fehler",
+        idea: "Idee",
+        praise: "Lob",
+        other: "Sonstiges",
+      },
+      message: "Ihr Feedback",
+      messagePlaceholder: "Was möchten Sie uns mitteilen?",
+      error: "Feedback konnte nicht gesendet werden. Bitte versuchen Sie es erneut.",
+      send: "Senden",
+      validation: {
+        messageRequired: "Bitte geben Sie eine Nachricht ein",
+      },
     },
   },
 };
