@@ -79,6 +79,7 @@ type Props = {
   onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; kaltmiete: number; nebenkostenWarm: number; notPaid?: boolean }) => void;
   onAddRentPayments?: (data: { apartmentId: string; year: number; payments: { month: number; kaltmiete: number; nebenkostenWarm: number }[] }) => void;
   onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number }) => void;
+  onUpdateCost?: (data: { id: string; value: number }) => void;
   onAddAptCost?: (data: { apartmentId: string; line: string; name: string; year: number; value: number; verteiler?: number; anteil?: number; schluessel?: string }) => void;
   onUpdateAptCost?: (data: { id: string; verteiler: number }) => void;
   onUpdateTenant?: (tenantId: string, data: Record<string, any>) => void;
@@ -394,7 +395,36 @@ function IbanModal({ task, onClose, onSave }: { task: Task; onClose: () => void;
   );
 }
 
-function CostRow({ et, inputs, setInputs }: { et: any; inputs: Record<string, string>; setInputs: React.Dispatch<React.SetStateAction<Record<string, string>>> }) {
+function CostRow({ et, inputs, setInputs, existing, isEditing, onStartEdit, onCancelEdit, onCommitEdit }: {
+  et: any;
+  inputs: Record<string, string>;
+  setInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  existing?: any;
+  isEditing?: boolean;
+  onStartEdit?: () => void;
+  onCancelEdit?: () => void;
+  onCommitEdit?: () => void;
+}) {
+  // A line that's already saved for this property/year is shown read-only
+  // by default — the value only becomes editable after an explicit click,
+  // so a dialog reopened for a second missing line never looks like it's
+  // asking you to re-enter costs you already set.
+  if (existing && !isEditing) {
+    return (
+      <div className="flex items-center gap-3">
+        <span className="text-sm flex-1 truncate">{etName(et)}</span>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-sm tabular-nums w-24 text-right">
+            {Number(existing.value).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+          </span>
+          <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" onClick={onStartEdit}>
+            <Pencil className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex items-center gap-3">
       <span className="text-sm flex-1 truncate">{etName(et)}</span>
@@ -403,27 +433,61 @@ function CostRow({ et, inputs, setInputs }: { et: any; inputs: Record<string, st
           type="number"
           min="0"
           step="0.01"
+          autoFocus={isEditing}
           className="h-7 w-28 text-sm text-right"
           placeholder="0,00"
           value={inputs[et.key] ?? ""}
           onChange={e => setInputs(prev => ({ ...prev, [et.key]: e.target.value }))}
+          onKeyDown={existing ? (e => { if (e.key === "Enter") onCommitEdit?.(); if (e.key === "Escape") onCancelEdit?.(); }) : undefined}
         />
         <span className="text-xs text-muted-foreground w-3">€</span>
+        {existing && (
+          <>
+            <Button size="sm" className="h-7 px-2 text-xs" onClick={onCommitEdit}>Speichern</Button>
+            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onCancelEdit}>Abbrechen</Button>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, onClose, onSave }: {
+function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, allMandatoryExpenseConfigs, onClose, onSave, onUpdateCost }: {
   task: Task;
   targetYear: number;
   expenseTypes: any[];
   allCosts: any[];
+  allMandatoryExpenseConfigs: any[];
   onClose: () => void;
   onSave: (costs: Array<{ line: string; name: string; value: number }>) => void;
+  onUpdateCost?: (data: { id: string; value: number }) => void;
 }) {
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [reusedKeys, setReusedKeys] = useState<Set<string>>(new Set());
+  const [editingKeys, setEditingKeys] = useState<Set<string>>(new Set());
+
+  // Only the cost lines this property actually requires — not every cost
+  // category configured org-wide (see mandatory-expense-config / Settings2
+  // toggle on PropertyNebenkostenPanel, the per-property "configure
+  // mandatory" picker this task's checklist item is driven from).
+  const mandatoryKeysForProperty = useMemo(
+    () => new Set(
+      allMandatoryExpenseConfigs
+        .filter(c => String(c["property-id"]) === task.propertyId)
+        .map(c => c["expense-type-key"])
+    ),
+    [allMandatoryExpenseConfigs, task.propertyId]
+  );
+  const mandatoryExpenseTypes = useMemo(
+    () => expenseTypes.filter(et => mandatoryKeysForProperty.has(et.key)),
+    [expenseTypes, mandatoryKeysForProperty]
+  );
+
+  const yearCosts = useMemo(
+    () => allCosts.filter(c => String(c["property-id"]) === task.propertyId && Number(c.year) === targetYear),
+    [allCosts, task.propertyId, targetYear]
+  );
+  const entryFor = (key: string) => yearCosts.find(c => c.line === key) ?? null;
 
   const prevYearCosts = useMemo(
     () => allCosts.filter(c => String(c["property-id"]) === task.propertyId && Number(c.year) === targetYear - 1),
@@ -434,6 +498,7 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, onClose,
     const next: Record<string, string> = { ...inputs };
     const keys = new Set<string>();
     for (const c of prevYearCosts) {
+      if (entryFor(c.line)) continue; // already set for this year — never overwrite a saved value
       const v = typeof c.value === "number" ? c.value : parseFloat(c.value);
       if (!isNaN(v) && v > 0) { next[c.line] = String(v); keys.add(c.line); }
     }
@@ -441,13 +506,50 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, onClose,
     setReusedKeys(keys);
   };
 
-  const prevYearTypes = reusedKeys.size > 0 ? expenseTypes.filter(et => reusedKeys.has(et.key)) : [];
-  const otherTypes    = reusedKeys.size > 0 ? expenseTypes.filter(et => !reusedKeys.has(et.key)) : expenseTypes;
+  const prevYearTypes = reusedKeys.size > 0 ? mandatoryExpenseTypes.filter(et => reusedKeys.has(et.key)) : [];
+  const otherTypes    = reusedKeys.size > 0 ? mandatoryExpenseTypes.filter(et => !reusedKeys.has(et.key)) : mandatoryExpenseTypes;
 
-  const filled = expenseTypes.filter(et => {
+  // Already-saved lines are updated immediately via their own inline
+  // save/cancel (see CostRow) — the batch "Speichern" button below only
+  // ever creates lines that don't have a value yet.
+  const filled = mandatoryExpenseTypes.filter(et => {
+    if (entryFor(et.key)) return false;
     const v = inputs[et.key];
     return v && v.trim() !== "" && !isNaN(parseFloat(v.replace(",", "."))) && parseFloat(v.replace(",", ".")) > 0;
   });
+
+  const startEdit = (key: string, existingValue: number) => {
+    setInputs(prev => ({ ...prev, [key]: String(existingValue) }));
+    setEditingKeys(prev => new Set(prev).add(key));
+  };
+  const cancelEdit = (key: string) => {
+    setInputs(prev => { const n = { ...prev }; delete n[key]; return n; });
+    setEditingKeys(prev => { const n = new Set(prev); n.delete(key); return n; });
+  };
+  const commitEdit = (key: string, existingId: string) => {
+    const raw = inputs[key];
+    const v = raw != null ? parseFloat(raw.replace(",", ".")) : NaN;
+    if (isNaN(v) || v < 0) return;
+    onUpdateCost?.({ id: existingId, value: v });
+    cancelEdit(key);
+  };
+
+  const renderRow = (et: any) => {
+    const existing = entryFor(et.key);
+    return (
+      <CostRow
+        key={et.key}
+        et={et}
+        inputs={inputs}
+        setInputs={setInputs}
+        existing={existing}
+        isEditing={editingKeys.has(et.key)}
+        onStartEdit={existing ? () => startEdit(et.key, Number(existing.value)) : undefined}
+        onCancelEdit={() => cancelEdit(et.key)}
+        onCommitEdit={existing ? () => commitEdit(et.key, String(existing.id)) : undefined}
+      />
+    );
+  };
 
   return (
     <DialogContent className="max-w-md flex flex-col max-h-[90vh]">
@@ -466,8 +568,8 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, onClose,
       )}
 
       <div className="flex-1 overflow-y-auto pr-1 py-1 space-y-1 min-h-0">
-        {expenseTypes.length === 0 && (
-          <p className="text-sm text-muted-foreground text-center py-4">Keine Kostenarten konfiguriert.</p>
+        {mandatoryExpenseTypes.length === 0 && (
+          <p className="text-sm text-muted-foreground text-center py-4">Keine Pflicht-Kostenarten für dieses Objekt konfiguriert.</p>
         )}
 
         {prevYearTypes.length > 0 && (
@@ -479,7 +581,7 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, onClose,
                 Zurücksetzen
               </Button>
             </div>
-            {prevYearTypes.map(et => <CostRow key={et.key} et={et} inputs={inputs} setInputs={setInputs} />)}
+            {prevYearTypes.map(renderRow)}
 
             {otherTypes.length > 0 && (
               <div className="flex items-center gap-2 pt-2 pb-1">
@@ -490,7 +592,7 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, onClose,
           </>
         )}
 
-        {otherTypes.map(et => <CostRow key={et.key} et={et} inputs={inputs} setInputs={setInputs} />)}
+        {otherTypes.map(renderRow)}
       </div>
 
       <DialogFooter className="shrink-0 pt-2 border-t">
@@ -1305,6 +1407,7 @@ export default function PendingTasksWidget({
   onAddRentPayment,
   onAddRentPayments,
   onAddCost,
+  onUpdateCost,
   onAddAptCost,
   onUpdateAptCost,
   onUpdateTenant,
@@ -1624,8 +1727,10 @@ export default function PendingTasksWidget({
             targetYear={targetYear}
             expenseTypes={expenseTypes}
             allCosts={allCosts}
+            allMandatoryExpenseConfigs={allMandatoryExpenseConfigs}
             onClose={() => setActiveTask(null)}
             onSave={handlePropertyCostsSave}
+            onUpdateCost={onUpdateCost}
           />
         )}
         {activeTask?.type === "missing-apt-allocation" && (
