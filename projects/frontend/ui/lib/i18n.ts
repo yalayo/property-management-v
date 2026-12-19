@@ -263,8 +263,10 @@ const resources = {
       categories: {
         steuer:      "Tax",
         nebenkosten: "Billing",
+        start:       "Start",
       },
       types: {
+        "no-properties": "No property yet — add your first one",
         "missing-acquisition-date": "Add acquisition date — {{property}}",
         "missing-land-value":       "Add land value — {{property}}",
         "missing-building-value":   "Add building value — {{property}}",
@@ -1917,8 +1919,10 @@ const resources = {
       categories: {
         steuer:      "Steuer",
         nebenkosten: "Abrechnung",
+        start:       "Start",
       },
       types: {
+        "no-properties": "Kein Objekt vorhanden — erstes Objekt anlegen",
         "missing-acquisition-date": "Anschaffungsdatum hinzufügen — {{property}}",
         "missing-land-value":       "Grundstückswert hinzufügen — {{property}}",
         "missing-building-value":   "Gebäudewert hinzufügen — {{property}}",

@@ -8,11 +8,12 @@ import { useTranslation } from "react-i18next";
 import { useToast } from "../../hooks/use-toast";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "../ui/form";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "../ui/pagination";
+import AddPropertyDialog from "./AddPropertyDialog";
 
 const PAGE_SIZE = 9;
 
@@ -26,7 +27,7 @@ function getPageNumbers(current: number, total: number): (number | "ellipsis")[]
   return pages;
 }
 
-type PropertyFormValues = {
+export type PropertyFormValues = {
   name: string;
   address: string;
   city: string;
@@ -65,6 +66,28 @@ type Props = {
 
 const UK_POSTCODE_RE = /^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i;
 
+export function buildPropertySchema(t: (key: string, opts?: any) => string, market: "DE" | "UK" = "DE") {
+  return z.object({
+    name: z.string().min(1, t("validation.nameRequired")),
+    address: z.string().min(1, t("validation.addressRequired")),
+    city: z.string().min(1, t("validation.cityRequired")),
+    postalCode: market === "UK"
+      ? z.string().regex(UK_POSTCODE_RE, t("validation.postalCodeInvalidUk", { defaultValue: "Enter a valid UK postcode" }))
+      : z.string().min(5, t("validation.postalCodeRequired")),
+    units: z.string().transform(val => parseInt(val, 10)).refine(val => !isNaN(val) && val > 0, t("validation.unitsInvalid")),
+    acquisitionDate: z.string().optional(),
+    purchasePrice: z.string().optional().transform(parseNum),
+    currentValue: z.string().optional().transform(parseNum),
+    landValue: z.string().optional().transform(parseNum),
+    buildingValue: z.string().optional().transform(parseNum),
+    ownershipShare: z.string().optional().transform(val => val ? parseFloat(val) / 100 : undefined),
+    livingAreaM2: z.string().optional().transform(parseNum),
+    rentalAreaM2: z.string().optional().transform(parseNum),
+    yearBuilt: z.string().optional().transform(parseInt10),
+    usage: z.string().optional(),
+  });
+}
+
 function SectionHeading({ label }: { label: string }) {
   return (
     <div className="pt-3 pb-1 border-t">
@@ -73,7 +96,7 @@ function SectionHeading({ label }: { label: string }) {
   );
 }
 
-function PropertyForm({ form, onSubmit, isSaving, onCancel, submitLabel }: {
+export function PropertyForm({ form, onSubmit, isSaving, onCancel, submitLabel }: {
   form: any;
   onSubmit: (data: PropertyFormValues) => void;
   isSaving: boolean;
@@ -227,7 +250,7 @@ function PropertyForm({ form, onSubmit, isSaving, onCancel, submitLabel }: {
   );
 }
 
-const emptyDefaults: PropertyFormValues = {
+export const emptyDefaults: PropertyFormValues = {
   name: "", address: "", city: "", postalCode: "", units: "1",
   acquisitionDate: "", purchasePrice: "", currentValue: "",
   landValue: "", buildingValue: "", ownershipShare: "",
@@ -290,43 +313,9 @@ export default function PropertyList({ properties = [], apartments = [], tenants
   const totalPages = Math.max(1, Math.ceil(filteredProperties.length / PAGE_SIZE));
   const pagedProperties = filteredProperties.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const propertyFormSchema = z.object({
-    name: z.string().min(1, t("validation.nameRequired")),
-    address: z.string().min(1, t("validation.addressRequired")),
-    city: z.string().min(1, t("validation.cityRequired")),
-    postalCode: market === "UK"
-      ? z.string().regex(UK_POSTCODE_RE, t("validation.postalCodeInvalidUk", { defaultValue: "Enter a valid UK postcode" }))
-      : z.string().min(5, t("validation.postalCodeRequired")),
-    units: z.string().transform(val => parseInt(val, 10)).refine(val => !isNaN(val) && val > 0, t("validation.unitsInvalid")),
-    acquisitionDate: z.string().optional(),
-    purchasePrice: z.string().optional().transform(parseNum),
-    currentValue: z.string().optional().transform(parseNum),
-    landValue: z.string().optional().transform(parseNum),
-    buildingValue: z.string().optional().transform(parseNum),
-    ownershipShare: z.string().optional().transform(val => val ? parseFloat(val) / 100 : undefined),
-    livingAreaM2: z.string().optional().transform(parseNum),
-    rentalAreaM2: z.string().optional().transform(parseNum),
-    yearBuilt: z.string().optional().transform(parseInt10),
-    usage: z.string().optional(),
-  });
+  const propertyFormSchema = buildPropertySchema(t, market);
 
-  const addForm = useForm<PropertyFormValues>({ resolver: zodResolver(propertyFormSchema), defaultValues: emptyDefaults });
   const editForm = useForm<PropertyFormValues>({ resolver: zodResolver(propertyFormSchema), defaultValues: emptyDefaults });
-
-  const handleAdd = (data: PropertyFormValues) => {
-    const nameTaken = properties.some(p => p.name?.toLowerCase() === (data.name as string).toLowerCase());
-    if (nameTaken) {
-      addForm.setError("name", { message: t("validation.nameTaken") });
-      return;
-    }
-    if (onAddProperty) {
-      onAddProperty(data);
-    } else {
-      toast({ title: tCommon("comingSoon"), description: "Property management is being connected." });
-    }
-    setIsAddOpen(false);
-    addForm.reset();
-  };
 
   const handleOpenEdit = (property: any) => {
     setEditingProperty(property);
@@ -408,15 +397,17 @@ export default function PropertyList({ properties = [], apartments = [], tenants
           )}
           <CardTitle>{t("title", { count: properties.length })}</CardTitle>
         </div>
-        <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-          <DialogTrigger asChild>
-            <Button size="sm" disabled={isReadOnly}><Plus className="h-4 w-4 mr-2" />{t("addProperty")}</Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
-            <DialogHeader><DialogTitle>{t("addNew")}</DialogTitle></DialogHeader>
-            <PropertyForm form={addForm} onSubmit={handleAdd} isSaving={isSaving} onCancel={() => setIsAddOpen(false)} submitLabel={t("saveProperty")} />
-          </DialogContent>
-        </Dialog>
+        <Button size="sm" disabled={isReadOnly} onClick={() => setIsAddOpen(true)}>
+          <Plus className="h-4 w-4 mr-2" />{t("addProperty")}
+        </Button>
+        <AddPropertyDialog
+          open={isAddOpen}
+          onOpenChange={setIsAddOpen}
+          properties={properties}
+          isSaving={isSaving}
+          market={market}
+          onAddProperty={onAddProperty}
+        />
       </CardHeader>
 
       <CardContent>

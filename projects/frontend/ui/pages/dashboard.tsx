@@ -631,7 +631,11 @@ export default function Dashboard(props) {
                 expenseTypes={props.expenseTypes}
                 allMandatoryExpenseConfigs={props.allMandatoryExpenseConfigs}
                 trialPaused={props.trialInfo?.status === "paused"}
+                isReadOnly={props.isReadOnly}
+                isSaving={props.isSaving}
+                market={props.userMarket}
                 onNavigate={(tab, ctx) => handleSelect(tab, ctx)}
+                onAddProperty={props.onAddProperty}
                 onEditProperty={props.onEditProperty}
                 onAddRentPayment={props.onAddRentPayment}
                 onAddRentPayments={props.onAddRentPayments}

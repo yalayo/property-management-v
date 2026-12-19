@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Checkbox } from "../ui/checkbox";
 import { cn } from "../../lib/utils";
+import AddPropertyDialog from "./AddPropertyDialog";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -66,8 +67,12 @@ type Props = {
   loans?: any[];
   year?: number;
   isLoading?: boolean;
+  isSaving?: boolean;
   trialPaused?: boolean;
+  isReadOnly?: boolean;
+  market?: "DE" | "UK";
   onNavigate?: (tab: string, context?: NavContext) => void;
+  onAddProperty?: (data: any) => void;
   onAddGaragePayments?: (data: { garageId: string; year: number; payments: { month: number; value: number }[] }) => void;
   onEditProperty?: (id: string, data: Record<string, any>) => void;
   onUpdateApartment?: (aptId: string, data: Record<string, any>) => void;
@@ -1288,8 +1293,12 @@ export default function PendingTasksWidget({
   loans = [],
   year,
   isLoading = false,
+  isSaving = false,
   trialPaused = false,
+  isReadOnly = false,
+  market = "DE",
   onNavigate,
+  onAddProperty,
   onAddGaragePayments,
   onEditProperty,
   onUpdateApartment,
@@ -1305,6 +1314,7 @@ export default function PendingTasksWidget({
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("all");
   const [showSteuer, setShowSteuer] = useState(false);
+  const [addPropertyOpen, setAddPropertyOpen] = useState(false);
 
   const targetYear = year ?? new Date().getFullYear() - 1;
 
@@ -1350,6 +1360,55 @@ export default function PendingTasksWidget({
 
   // While the trial is paused the account is frozen — don't prompt for data entry.
   if (trialPaused) return null;
+
+  // Nothing to manage yet — show a single onboarding task to create the first
+  // property instead of the usual checklist. Disappears as soon as one exists.
+  // The create form opens right here, without navigating to the Properties tab.
+  if (properties.length === 0) {
+    if (isReadOnly) return null;
+    return (
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <ClipboardList className="h-4 w-4 text-muted-foreground" />
+            {t("title")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <div
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2.5 transition-colors hover:bg-primary/5 hover:border-primary/30"
+            onClick={() => setAddPropertyOpen(true)}
+          >
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-primary/10 text-primary">
+                {t("categories.start", { defaultValue: "Start" })}
+              </span>
+              <p className="text-sm font-medium truncate leading-tight">
+                {t("types.no-properties", { defaultValue: "Kein Objekt vorhanden — erstes Objekt anlegen" })}
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0 h-7 px-2 gap-1 text-xs text-primary"
+              onClick={e => { e.stopPropagation(); setAddPropertyOpen(true); }}
+            >
+              <Pencil className="h-3 w-3" />{t("enter", { defaultValue: "Eingeben" })}
+            </Button>
+          </div>
+        </CardContent>
+        <AddPropertyDialog
+          open={addPropertyOpen}
+          onOpenChange={setAddPropertyOpen}
+          properties={properties}
+          isSaving={isSaving}
+          market={market}
+          onAddProperty={onAddProperty}
+        />
+      </Card>
+    );
+  }
+
   if (tasks.length === 0) return null;
 
   const categoryColor: Record<TaskCategory, string> = {
