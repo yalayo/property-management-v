@@ -3052,7 +3052,13 @@
 (defn- handle-get-property-monthly-overview! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [property-id year month]} data]
+      (let [{:keys [property-id year month]} data
+            ;; Coerce defensively — year/month may arrive as strings
+            ;; depending on the caller (e.g. a raw HTML <select> value), but
+            ;; rent-payment/cashflow facts are always stored as numbers, so a
+            ;; strict `=` would silently match nothing.
+            year  (js/Number year)
+            month (js/Number month)]
         (js-await [apt-eids          ((:q storage) {:where [['?e :apartment/property-id property-id]]})
                    apartments        (pull-many+ storage (vec apt-eids) '[*])
                    rent-eids         ((:find-by-attr storage) :rent-payment/organization-id org-id)
@@ -3102,7 +3108,11 @@
   [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [year month]} data]
+      (let [{:keys [year month]} data
+            ;; See handle-get-property-monthly-overview! — defensive coercion
+            ;; against a non-numeric year/month from the caller.
+            year  (js/Number year)
+            month (js/Number month)]
         (js-await [prop-eids         ((:find-by-attr storage) :property/organization-id org-id)
                    properties        (pull-many+ storage prop-eids '[*])
                    apt-eids          ((:find-by-attr storage) :apartment/organization-id org-id)

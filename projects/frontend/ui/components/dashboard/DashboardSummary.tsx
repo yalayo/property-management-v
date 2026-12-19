@@ -24,7 +24,6 @@ export default function DashboardSummary(props) {
 
   const controllingEnabled = !!props.controllingEnabled;
   const overview = props.controllingOverview;
-  const byProperty: any[] = overview?.["by-property"] ?? [];
 
   const nowForDefaults = new Date();
   const [cYear, setCYear] = useState(nowForDefaults.getFullYear());
@@ -34,6 +33,14 @@ export default function DashboardSummary(props) {
     if (controllingEnabled) props.onLoadControllingOverview?.(cYear, cMonth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controllingEnabled, cYear, cMonth]);
+
+  // The backend echoes back the (year, month) it computed figures for —
+  // compare against the currently selected nav before trusting the payload,
+  // so a still-in-flight fetch for a just-left month/year never gets shown
+  // mislabeled under the newly selected one.
+  const overviewMatchesSelection =
+    !!overview && Number(overview.year) === cYear && Number(overview.month) === cMonth;
+  const byProperty: any[] = overviewMatchesSelection ? (overview?.["by-property"] ?? []) : [];
 
   const properties: any[]      = props.properties      || [];
   const apartments: any[]      = props.apartments       || [];

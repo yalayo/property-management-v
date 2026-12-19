@@ -92,8 +92,15 @@ export default function UserAnalytics({
     setCMonth(m); setCYear(y);
   };
 
-  const controllingByProperty: any[] = controllingOverview?.["by-property"] ?? [];
-  const controllingIssues: any[] = controllingOverview?.["soll-ist-issues"] ?? [];
+  // The backend echoes back the (year, month) it computed figures for —
+  // compare against the currently selected nav before trusting the payload,
+  // so a still-in-flight fetch for a just-left month/year never gets shown
+  // mislabeled under the newly selected one.
+  const controllingOverviewMatchesSelection =
+    !!controllingOverview && Number(controllingOverview.year) === cYear && Number(controllingOverview.month) === cMonth;
+  const controllingOverviewForSelection = controllingOverviewMatchesSelection ? controllingOverview : null;
+  const controllingByProperty: any[] = controllingOverviewForSelection?.["by-property"] ?? [];
+  const controllingIssues: any[] = controllingOverviewForSelection?.["soll-ist-issues"] ?? [];
   const controllingAptPropId = controllingAptPropertyId ?? properties[0]?.id ?? null;
   const controllingAptRows = useMemo(() => {
     const propApartments = apartments.filter(a => (a.propertyId ?? a["property-id"]) === controllingAptPropId);
@@ -722,9 +729,9 @@ export default function UserAnalytics({
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              <KpiCard label={tc("income.title")}   value={fmt(controllingOverview?.["total-income"] ?? 0)}   valueClass="text-green-600" />
-              <KpiCard label={tc("expenses.title")} value={fmt(controllingOverview?.["total-expenses"] ?? 0)} valueClass="text-red-600" />
-              <KpiCard label={tc("surplus.title")}  value={fmt(controllingOverview?.surplus ?? 0)}             valueClass={netClass(controllingOverview?.surplus ?? 0)} />
+              <KpiCard label={tc("income.title")}   value={fmt(controllingOverviewForSelection?.["total-income"] ?? 0)}   valueClass="text-green-600" />
+              <KpiCard label={tc("expenses.title")} value={fmt(controllingOverviewForSelection?.["total-expenses"] ?? 0)} valueClass="text-red-600" />
+              <KpiCard label={tc("surplus.title")}  value={fmt(controllingOverviewForSelection?.surplus ?? 0)}             valueClass={netClass(controllingOverviewForSelection?.surplus ?? 0)} />
             </div>
 
             {controllingIssues.length > 0 && (
