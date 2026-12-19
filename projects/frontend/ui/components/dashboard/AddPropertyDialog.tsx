@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../../hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
-import { PropertyForm, emptyDefaults, buildPropertySchema, PropertyFormValues } from "./PropertyList";
+import { PropertyForm, emptyDefaults, buildPropertySchema, PropertyFormValues } from "./PropertyForm";
 
 type Props = {
   open: boolean;
