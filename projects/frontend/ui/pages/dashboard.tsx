@@ -643,6 +643,8 @@ export default function Dashboard(props) {
                 onEditProperty={props.onEditProperty}
                 onAddRentPayment={props.onAddRentPayment}
                 onAddRentPayments={props.onAddRentPayments}
+                onUpdateRentPayment={props.onUpdateRentPayment}
+                onDeleteRentPayment={props.onDeleteRentPayment}
                 onAddGaragePayments={props.onAddGaragePayments}
                 onUpdateApartment={props.onUpdateApartment}
                 onAddCost={props.onAddCost}

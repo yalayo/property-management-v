@@ -741,6 +741,19 @@
                                                       (:payments d))]
                                      (re-frame/dispatch
                                       [::rent-events/create-rent-payments-batch batch apt-id]))))
+           :onUpdateRentPayment (when can-create?
+                                  (fn [data]
+                                    (let [d (js->clj data :keywordize-keys true)]
+                                      (re-frame/dispatch
+                                       [::rent-events/update-rent-payment
+                                        (cond-> {:id (:id d)}
+                                          (some? (:value d))           (assoc :value (:value d))
+                                          (some? (:kaltmiete d))       (assoc :kaltmiete (:kaltmiete d))
+                                          (some? (:nebenkostenWarm d)) (assoc :nebenkosten-warm (:nebenkostenWarm d))
+                                          (some? (:notPaid d))         (assoc :not-paid (:notPaid d)))]))))
+           :onDeleteRentPayment (when can-create?
+                                  (fn [id]
+                                    (re-frame/dispatch [::rent-events/delete-rent-payment id])))
            :onAddGaragePayments (when can-create?
                                   (fn [data]
                                     (let [d     (js->clj data :keywordize-keys true)

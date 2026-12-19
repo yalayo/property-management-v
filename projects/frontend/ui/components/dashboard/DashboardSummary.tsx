@@ -62,17 +62,26 @@ export default function DashboardSummary(props) {
   const pmStart       = new Date(prevYear, prevMonth - 1, 1);
   const pmEnd         = new Date(prevYear, prevMonth, 0);
 
-  const activeAptCount = apartments.filter((apt: any) =>
+  const activeApts = apartments.filter((apt: any) =>
     tenants.some((t: any) => {
       if (String(t["apartment-id"]) !== String(apt.id)) return false;
       const s = t["start-date"] ? new Date(t["start-date"] + "T00:00:00") : null;
       const e = t["end-date"]   ? new Date(t["end-date"]   + "T00:00:00") : null;
       return (!s || s <= pmEnd) && (!e || e >= pmStart);
     })
-  ).length;
+  );
+  const activeAptCount = activeApts.length;
 
   const kontoauszugCount = allRentPayments.filter((p: any) =>
     Number(p.month) === prevMonth && Number(p.year) === prevYear && !!p["source-file"]
+  ).length;
+
+  // Any rent payment at all for the month — manual entries included, unlike
+  // kontoauszugCount above which only counts bank-statement-matched ones.
+  const recordedCount = activeApts.filter((apt: any) =>
+    allRentPayments.some((p: any) =>
+      String(p["apartment-id"]) === String(apt.id) && Number(p.month) === prevMonth && Number(p.year) === prevYear
+    )
   ).length;
 
   const totalUnits    = apartments.length;
@@ -154,6 +163,9 @@ export default function DashboardSummary(props) {
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 via Kontoauszug · {prevMonthName}
+              </p>
+              <p className={`text-xs mt-1 ${recordedCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : "text-muted-foreground"}`}>
+                {recordedCount} von {activeAptCount} insgesamt erfasst
               </p>
             </CardContent>
           </Card>

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, ChevronRight, ChevronDown, ClipboardList, Pencil, Ban } from "lucide-react";
+import { CheckCircle2, ChevronRight, ChevronDown, ClipboardList, Pencil, Ban, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Progress } from "../ui/progress";
@@ -78,6 +78,8 @@ type Props = {
   onUpdateApartment?: (aptId: string, data: Record<string, any>) => void;
   onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; kaltmiete: number; nebenkostenWarm: number; notPaid?: boolean }) => void;
   onAddRentPayments?: (data: { apartmentId: string; year: number; payments: { month: number; kaltmiete: number; nebenkostenWarm: number }[] }) => void;
+  onUpdateRentPayment?: (data: { id: string; value: number; kaltmiete: number; nebenkostenWarm: number }) => void;
+  onDeleteRentPayment?: (id: string) => void;
   onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number }) => void;
   onUpdateCost?: (data: { id: string; value: number }) => void;
   onAddAptCost?: (data: { apartmentId: string; line: string; name: string; year: number; value: number; verteiler?: number; anteil?: number; schluessel?: string }) => void;
@@ -1057,7 +1059,7 @@ function TenantModal({ task, onClose, onNavigate, onDeclareVacant }: {
 
 const MONTH_FULL = ["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
 
-function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSave, onSaveAll, onMarkNotPaid }: {
+function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSave, onSaveAll, onMarkNotPaid, onUpdate, onDelete }: {
   task: Task;
   year: number;
   tenants: any[];
@@ -1066,14 +1068,36 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
   onSave: (month: number, kalt: number, nk: number) => void;
   onSaveAll?: (payments: { month: number; kalt: number; nk: number }[]) => void;
   onMarkNotPaid?: (month: number) => void;
+  onUpdate?: (data: { id: string; value: number; kaltmiete: number; nebenkostenWarm: number }) => void;
+  onDelete?: (id: string) => void;
 }) {
-  const paidMonths = useMemo(() => new Set(
-    allRentPayments
-      .filter(p => String(p["apartment-id"]) === task.aptId && Number(p.year) === year)
-      .map(p => Number(p.month))
-  ), [allRentPayments, task.aptId, year]);
+  const now = new Date();
+  // Same cutoff the pending-task check itself uses (see computeTasks's
+  // maxPaidMonth): only months that have already elapsed.
+  const maxElapsedMonth = year === now.getFullYear() ? now.getMonth() : 12;
 
-  const months = (task.missingMonths ?? []).filter(m => !paidMonths.has(m));
+  const aptTenants = useMemo(
+    () => tenants.filter(t => String(t["apartment-id"]) === task.aptId),
+    [tenants, task.aptId]
+  );
+
+  // Every month the apartment had an active tenant, up to the last elapsed
+  // month — not just the still-missing ones — so already-recorded months
+  // show up here too, read-only, instead of being silently left out.
+  const months = useMemo(() => {
+    const s = new Set<number>();
+    for (const t of aptTenants) {
+      for (const m of tenantActiveMonths(t, year)) {
+        if (m <= maxElapsedMonth) s.add(m);
+      }
+    }
+    return Array.from(s).sort((a, b) => a - b);
+  }, [aptTenants, year, maxElapsedMonth]);
+
+  const entryFor = (m: number) =>
+    allRentPayments.find(p => String(p["apartment-id"]) === task.aptId && Number(p.year) === year && Number(p.month) === m) ?? null;
+
+  const emptyMonths = useMemo(() => months.filter(m => !entryFor(m)), [months, allRentPayments]);
 
   const activeTenant = useMemo(() => {
     const yearStart = new Date(year, 0, 1);
@@ -1091,23 +1115,40 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
   const hasTenantValues = tenantKalt + tenantNk > 0;
 
   const [inputs, setInputs] = useState<Record<number, { kalt: string; nk: string }>>(() =>
-    Object.fromEntries(months.map(m => [m, { kalt: "", nk: "" }]))
+    Object.fromEntries(emptyMonths.map(m => [m, { kalt: "", nk: "" }]))
   );
+  const [editingMonth, setEditingMonth] = useState<number | null>(null);
+  const [editValues, setEditValues] = useState<{ kalt: string; nk: string }>({ kalt: "", nk: "" });
 
   const getKalt  = (m: number) => { const v = parseFloat(inputs[m]?.kalt ?? ""); return isNaN(v) ? 0 : v; };
   const getNk    = (m: number) => { const v = parseFloat(inputs[m]?.nk   ?? ""); return isNaN(v) ? 0 : v; };
   const getTotal = (m: number) => getKalt(m) + getNk(m);
 
-  const filledMonths  = months.filter(m => getTotal(m) > 0);
+  const filledMonths  = emptyMonths.filter(m => getTotal(m) > 0);
   const grandTotal    = filledMonths.reduce((s, m) => s + getTotal(m), 0);
 
   const fillAllFromTenant = () =>
-    setInputs(Object.fromEntries(months.map(m => [m, {
+    setInputs(Object.fromEntries(emptyMonths.map(m => [m, {
       kalt: tenantKalt > 0 ? tenantKalt.toFixed(2) : "",
       nk:   tenantNk   > 0 ? tenantNk.toFixed(2)   : "",
     }])));
 
   const fmtEur = (v: number) => "€ " + v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function startEdit(entry: any) {
+    setEditingMonth(Number(entry.month));
+    setEditValues({
+      kalt: entry.kaltmiete != null ? String(entry.kaltmiete) : (entry.value != null ? String(entry.value) : ""),
+      nk:   entry["nebenkosten-warm"] != null ? String(entry["nebenkosten-warm"]) : "",
+    });
+  }
+  function cancelEdit() { setEditingMonth(null); }
+  function commitEdit(entry: any) {
+    const kalt = parseFloat(editValues.kalt.replace(",", ".")) || 0;
+    const nk   = parseFloat(editValues.nk.replace(",", ".")) || 0;
+    onUpdate?.({ id: entry.id, value: kalt + nk, kaltmiete: kalt, nebenkostenWarm: nk });
+    setEditingMonth(null);
+  }
 
   return (
     <DialogContent className="max-w-2xl flex flex-col max-h-[85vh] overflow-hidden">
@@ -1116,7 +1157,7 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
         <p className="text-sm text-muted-foreground">{task.propertyName} · {task.aptCode} · {year}</p>
       </DialogHeader>
 
-      {hasTenantValues && (
+      {hasTenantValues && emptyMonths.length > 0 && (
         <div className="shrink-0 flex items-center justify-between rounded-md border bg-muted/50 px-3 py-2">
           <span className="text-xs text-muted-foreground">
             Mietvertrag: Kaltmiete {tenantKalt > 0 ? fmtEur(tenantKalt) : "—"} · NK warm {tenantNk > 0 ? fmtEur(tenantNk) : "—"}
@@ -1135,13 +1176,90 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
               <th className="text-right text-xs font-medium text-muted-foreground pb-2 px-2">Kaltmiete</th>
               <th className="text-right text-xs font-medium text-muted-foreground pb-2 px-2">NK warm</th>
               <th className="text-right text-xs font-medium text-muted-foreground pb-2 pl-3">Gesamt</th>
-              {hasTenantValues && <th className="w-8 pb-2" />}
-              <th className="w-8 pb-2" />
-              <th className="w-4 pb-2" />
+              <th className="w-20 pb-2" />
             </tr>
           </thead>
           <tbody>
             {months.map(m => {
+              const entry = entryFor(m);
+
+              // ── Already recorded ───────────────────────────────────────
+              if (entry) {
+                if (editingMonth === m) {
+                  const kalt  = parseFloat(editValues.kalt.replace(",", ".")) || 0;
+                  const nk    = parseFloat(editValues.nk.replace(",", ".")) || 0;
+                  const total = kalt + nk;
+                  return (
+                    <tr key={m} className="border-b last:border-b-0">
+                      <td className="py-2.5 pr-3 font-medium">{MONTH_FULL[m - 1]}</td>
+                      <td className="py-2.5 px-2">
+                        <Input autoFocus type="number" min="0" step="0.01" className="h-7 w-28 text-right text-sm ml-auto block"
+                          value={editValues.kalt} onChange={e => setEditValues(v => ({ ...v, kalt: e.target.value }))}
+                          onKeyDown={e => { if (e.key === "Enter") commitEdit(entry); if (e.key === "Escape") cancelEdit(); }} />
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <Input type="number" min="0" step="0.01" className="h-7 w-28 text-right text-sm ml-auto block"
+                          value={editValues.nk} onChange={e => setEditValues(v => ({ ...v, nk: e.target.value }))}
+                          onKeyDown={e => { if (e.key === "Enter") commitEdit(entry); if (e.key === "Escape") cancelEdit(); }} />
+                      </td>
+                      <td className="py-2.5 pl-3 text-right font-medium tabular-nums">{total > 0 ? fmtEur(total) : "—"}</td>
+                      <td className="py-2.5 pl-1">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button size="sm" className="h-7 px-2 text-xs" onClick={() => commitEdit(entry)}>Speichern</Button>
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={cancelEdit}>Abbrechen</Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                if (entry["not-paid"]) {
+                  return (
+                    <tr key={m} className="border-b last:border-b-0">
+                      <td className="py-2.5 pr-3 font-medium">{MONTH_FULL[m - 1]}</td>
+                      <td colSpan={2} className="py-2.5 px-2 text-right">
+                        <span className="inline-flex items-center gap-1 text-amber-700 text-xs font-medium">
+                          <Ban className="h-3.5 w-3.5" />Nicht bezahlt
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-3 text-right text-muted-foreground">—</td>
+                      <td className="py-2.5 pl-1">
+                        <div className="flex items-center justify-end">
+                          <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                            title="Markierung aufheben" onClick={() => onDelete?.(entry.id)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                const hasBreakdown = entry.kaltmiete != null || entry["nebenkosten-warm"] != null;
+                const total = Number(entry.value ?? (Number(entry.kaltmiete ?? 0) + Number(entry["nebenkosten-warm"] ?? 0)));
+                return (
+                  <tr key={m} className="border-b last:border-b-0">
+                    <td className="py-2.5 pr-3 font-medium">{MONTH_FULL[m - 1]}</td>
+                    <td className="py-2.5 px-2 text-right tabular-nums">{hasBreakdown ? fmtEur(Number(entry.kaltmiete ?? 0)) : "—"}</td>
+                    <td className="py-2.5 px-2 text-right tabular-nums">{hasBreakdown ? fmtEur(Number(entry["nebenkosten-warm"] ?? 0)) : "—"}</td>
+                    <td className="py-2.5 pl-3 text-right font-medium tabular-nums">{fmtEur(total)}</td>
+                    <td className="py-2.5 pl-1">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                          title="Bearbeiten" onClick={() => startEdit(entry)}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                          title="Löschen" onClick={() => onDelete?.(entry.id)}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }
+
+              // ── Not yet recorded — editable ─────────────────────────────
               const total = getTotal(m);
               return (
                 <tr key={m} className="border-b last:border-b-0">
@@ -1167,35 +1285,32 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
                   <td className="py-2.5 pl-3 text-right font-medium tabular-nums">
                     {total > 0 ? fmtEur(total) : "—"}
                   </td>
-                  {hasTenantValues && (
-                    <td className="py-2.5 pl-1">
-                      <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                        title="Aus Mietvertrag übernehmen"
-                        disabled={!hasTenantValues}
-                        onClick={() => setInputs(prev => ({ ...prev, [m]: {
-                          kalt: tenantKalt > 0 ? tenantKalt.toFixed(2) : "",
-                          nk:   tenantNk   > 0 ? tenantNk.toFixed(2)   : "",
-                        } }))}>
-                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
-                      </Button>
-                    </td>
-                  )}
                   <td className="py-2.5 pl-1">
-                    <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-amber-700"
-                      title="Nicht bezahlt"
-                      onClick={() => onMarkNotPaid?.(m)}>
-                      <Ban className="h-3.5 w-3.5" />
-                    </Button>
+                    <div className="flex items-center justify-end gap-1">
+                      {hasTenantValues && (
+                        <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                          title="Aus Mietvertrag übernehmen"
+                          onClick={() => setInputs(prev => ({ ...prev, [m]: {
+                            kalt: tenantKalt > 0 ? tenantKalt.toFixed(2) : "",
+                            nk:   tenantNk   > 0 ? tenantNk.toFixed(2)   : "",
+                          } }))}>
+                          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
+                        </Button>
+                      )}
+                      <Button variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-amber-700"
+                        title="Nicht bezahlt"
+                        onClick={() => onMarkNotPaid?.(m)}>
+                        <Ban className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </td>
-                  <td className="py-2.5 pl-1 text-xs text-muted-foreground/40">{total > 0 ? "✓" : ""}</td>
                 </tr>
               );
             })}
             {filledMonths.length > 0 && (
               <tr>
-                <td colSpan={hasTenantValues ? 3 : 2} className="pt-3 text-sm font-medium text-muted-foreground">Gesamt</td>
+                <td colSpan={3} className="pt-3 text-sm font-medium text-muted-foreground">Neu erfasst</td>
                 <td className="pt-3 pl-3 text-right font-semibold tabular-nums">{fmtEur(grandTotal)}</td>
-                {hasTenantValues && <td />}
                 <td />
               </tr>
             )}
@@ -1406,6 +1521,8 @@ export default function PendingTasksWidget({
   onUpdateApartment,
   onAddRentPayment,
   onAddRentPayments,
+  onUpdateRentPayment,
+  onDeleteRentPayment,
   onAddCost,
   onUpdateCost,
   onAddAptCost,
@@ -1762,7 +1879,15 @@ export default function PendingTasksWidget({
           />
         )}
         {activeTask?.type === "missing-rent-payments" && (
-          <RentPaymentsModal task={activeTask} year={targetYear} tenants={tenants} allRentPayments={allRentPayments} onClose={() => setActiveTask(null)} onSave={handleAddRentPaymentSave} onSaveAll={handleAddAllRentPaymentsSave} onMarkNotPaid={handleMarkRentNotPaid} />
+          <RentPaymentsModal
+            task={activeTask} year={targetYear} tenants={tenants} allRentPayments={allRentPayments}
+            onClose={() => setActiveTask(null)}
+            onSave={handleAddRentPaymentSave}
+            onSaveAll={handleAddAllRentPaymentsSave}
+            onMarkNotPaid={handleMarkRentNotPaid}
+            onUpdate={onUpdateRentPayment}
+            onDelete={onDeleteRentPayment}
+          />
         )}
         {activeTask?.type === "missing-garage-payments" && (
           <GaragePaymentsModal task={activeTask} year={targetYear} garagePayments={garagePayments} onClose={() => setActiveTask(null)} onSaveAll={handleGaragePaymentsSave} />
