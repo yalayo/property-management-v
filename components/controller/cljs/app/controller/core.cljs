@@ -290,7 +290,7 @@
                 (js/Promise.resolve nil)
                 (js-await [property       ((:pull storage) property-id '*)
                            tenant-eids    ((:find-by-attr storage) :tenant/apartment-id apartment-id)
-                           tenants        (pull-many+ storage (vec tenant-eids) '[*])
+                           tenants-raw    (pull-many+ storage (vec tenant-eids) '[*])
                            prop-cost-eids ((:q storage) {:where [['?e :cost/property-id property-id]
                                                                   ['?e :cost/year year]]})
                            prop-costs     (pull-many+ storage (vec prop-cost-eids) '[*])
@@ -299,7 +299,8 @@
                            apt-costs      (pull-many+ storage (vec apt-cost-eids) '[*])
                            payment-eids   ((:q storage) {:where [['?e :rent-payment/apartment-id apartment-id]
                                                                   ['?e :rent-payment/year year]]})]
-                          (let [active-tenant-count (count (filter #(tenant-active-in-year? % year) tenants))
+                          (let [tenants             (remove :tenant/archived tenants-raw)
+                                active-tenant-count (count (filter #(tenant-active-in-year? % year) tenants))
                                 required-lines      (into #{} (map :cost/line) prop-costs)
                                 present-lines       (into #{} (map :apartment-cost/line) apt-costs)
                                 process-id          (nk-process-id apartment-id year)]
@@ -799,7 +800,10 @@
     (fn [org-id]
       (js-await [eids    ((:find-by-attr storage) :tenant/organization-id org-id)
                  tenants (pull-many+ storage eids '[*])]
-                {:tenants tenants}))))
+                ;; Archived tenants (see handle-update-tenant!) are kept in storage for
+                ;; history but excluded here so every screen/calculation built on this
+                ;; bulk list (billing, onboarding tasks, reports, ...) ignores them.
+                {:tenants (remove :tenant/archived tenants)}))))
 
 (defn- handle-get-tenants-by-apartment! [storage data user]
   (with-org user
@@ -808,7 +812,7 @@
         (js-await [eids    ((:q storage) {:where [['?e :tenant/apartment-id apartment-id]
                                                    ['?e :tenant/organization-id org-id]]})
                    tenants (pull-many+ storage (vec eids) '[*])]
-                  {:tenants tenants})))))
+                  {:tenants (remove :tenant/archived tenants)})))))
 
 (defn- handle-create-tenant! [core storage data user]
   (with-org user
@@ -889,7 +893,7 @@
                     (let [result ((:process core) {:command :update-tenant :data data})]
                       (if (:error result)
                         result
-                        (let [{:keys [first-name last-name email phone start-date end-date birthday household-members residents-count kaltmiete nebenkosten-warm deposit street postal-city]} (:updates result)
+                        (let [{:keys [first-name last-name email phone start-date end-date birthday household-members residents-count kaltmiete nebenkosten-warm deposit street postal-city archived]} (:updates result)
                               facts (cond-> {:db/id eid}
                                       (some? first-name)        (assoc :tenant/first-name first-name)
                                       (some? last-name)         (assoc :tenant/last-name last-name)
@@ -904,21 +908,51 @@
                                       (some? nebenkosten-warm)  (assoc :tenant/nebenkosten-warm nebenkosten-warm)
                                       (some? deposit)           (assoc :tenant/deposit deposit)
                                       (some? street)            (assoc :tenant/street street)
-                                      (some? postal-city)       (assoc :tenant/postal-city postal-city))]
-                          (js-await [{:keys [tx-id]}
-                                     ((:transact! storage)
-                                      [facts] nil)]
-                                    (js-await [fire-result
-                                               (let [apartment-id (:tenant/apartment-id entity)
-                                                     eff-start    (or start-date (:tenant/start-date entity))
-                                                     year         (if (seq eff-start)
-                                                                    (js/parseInt (.substring eff-start 0 4))
-                                                                    (current-year))]
-                                                 (if apartment-id
-                                                   (observe-nk-readiness! storage user apartment-id year)
-                                                   (js/Promise.resolve nil)))]
-                                      (cond-> {:tx-id tx-id}
-                                        fire-result (assoc :fire [fire-result])))))))))))))
+                                      (some? postal-city)       (assoc :tenant/postal-city postal-city)
+                                      ;; Archiving never deletes the tenant row — it just hides it from
+                                      ;; the normal tenant lists (handle-get-tenants!/-by-apartment!) so
+                                      ;; historical data and any past calculations stay intact and
+                                      ;; auditable, while a duplicate/overlapping record stops showing
+                                      ;; up in the UI and stops being double-counted.
+                                      (some? archived)          (assoc :tenant/archived archived))
+                              do-transact!
+                              (fn []
+                                (js-await [{:keys [tx-id]}
+                                           ((:transact! storage)
+                                            [facts] nil)]
+                                          (js-await [fire-result
+                                                     (let [apartment-id (:tenant/apartment-id entity)
+                                                           eff-start    (or start-date (:tenant/start-date entity))
+                                                           year         (if (seq eff-start)
+                                                                          (js/parseInt (.substring eff-start 0 4))
+                                                                          (current-year))]
+                                                       (if apartment-id
+                                                         (observe-nk-readiness! storage user apartment-id year)
+                                                         (js/Promise.resolve nil)))]
+                                                    (cond-> {:tx-id tx-id}
+                                                      fire-result (assoc :fire [fire-result])))))
+                              apartment-id (:tenant/apartment-id entity)]
+                          ;; Only re-check for overlaps when the edit actually touches the
+                          ;; lease dates — see handle-create-tenant!'s identical guard. This
+                          ;; is what closes the gap that let the duplicate/overlapping-tenant
+                          ;; records (the one PendingTasksWidget's "big warning" now surfaces)
+                          ;; get created in the first place: creation was already guarded,
+                          ;; editing dates afterwards wasn't.
+                          (if (and apartment-id (or (some? start-date) (some? end-date)))
+                            (let [eff-start (if (some? start-date) start-date (:tenant/start-date entity))
+                                  eff-end   (if (some? end-date)   end-date   (:tenant/end-date entity))]
+                              (js-await [other-eids ((:q storage) {:where [['?e :tenant/apartment-id apartment-id]
+                                                                            ['?e :tenant/organization-id org-id]]})
+                                         others      (pull-many+ storage (vec other-eids) '[*])]
+                                        (if (some #(and (not= (:db/id %) eid)
+                                                        (not (:tenant/archived %))
+                                                        (dates-overlap? eff-start eff-end
+                                                                        (:tenant/start-date %)
+                                                                        (:tenant/end-date %)))
+                                                  others)
+                                          {:error :date-overlap}
+                                          (do-transact!))))
+                            (do-transact!)))))))))))
 
 (defn- handle-delete-tenant! [storage data user]
   (with-org user
@@ -2353,8 +2387,9 @@
                    apt-eids       ((:find-by-attr storage) :apartment/organization-id org-id)
                    apartments     (pull-many+ storage apt-eids '[*])
                    tenant-eids    ((:find-by-attr storage) :tenant/organization-id org-id)
-                   tenants        (pull-many+ storage tenant-eids '[*])]
-                  (let [category-by-key (into {} (map (fn [et] [(:expense-type/key et) (:expense-type/hmrc-category et)])
+                   tenants-raw    (pull-many+ storage tenant-eids '[*])]
+                  (let [tenants (remove :tenant/archived tenants-raw)
+                        category-by-key (into {} (map (fn [et] [(:expense-type/key et) (:expense-type/hmrc-category et)])
                                                        expense-types))
                         rents-received
                         (reduce (fn [sum rp]

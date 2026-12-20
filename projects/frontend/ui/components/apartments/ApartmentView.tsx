@@ -68,6 +68,7 @@ type Tenant = {
   street?: string | null;
   "postal-city"?: string | null;
   "contract-template-id"?: string | number | null;
+  archived?: boolean;
 };
 
 type TenantUpdateData = {
@@ -81,6 +82,7 @@ type TenantUpdateData = {
   deposit?: number;
   street?: string;
   postalCity?: string;
+  archived?: boolean;
 };
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string; "distribution-method"?: string };
@@ -221,6 +223,19 @@ function tenantDisplayName(tenant: Tenant): string {
 function isActiveTenant(tenant: Tenant): boolean {
   const ed = tenant["end-date"];
   return !ed || ed === "";
+}
+
+// Mirrors the backend's dates-overlap? (components/controller/.../core.cljs) so the
+// warning shown here agrees with what the server would reject on a fresh create/edit.
+function datesOverlap(aStart: string | undefined, aEnd: string | undefined, bStart: string | undefined, bEnd: string | undefined): boolean {
+  const aEndInf = !aEnd;
+  const bEndInf = !bEnd;
+  const effAStart = aStart || "0000-01-01";
+  const effBStart = bStart || "0000-01-01";
+  if (aEndInf && bEndInf) return true;
+  if (aEndInf) return effAStart <= (bEnd as string);
+  if (bEndInf) return effBStart <= (aEnd as string);
+  return effAStart <= (bEnd as string) && effBStart <= (aEnd as string);
 }
 
 function costLineName(line: CostLine, lang: string): string {
@@ -436,6 +451,7 @@ export default function ApartmentView({
   const [tenantEmail,      setTenantEmail]      = useState("");
   const [emailError,       setEmailError]       = useState("");
   const [localAssignedTenant, setLocalAssignedTenant] = useState<Tenant | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Tenant | null>(null);
   const [addForm, setAddForm] = useState({
     firstName: "", lastName: "", email: "", phone: "",
     startDate: `${new Date().getFullYear()}-01-01`, endDate: "",
@@ -607,6 +623,22 @@ export default function ApartmentView({
   const mgmtTenant      = yearTenants.find(tn => tn.id === mgmtTenantTab) ?? yearTenants[0] ?? null;
   const dataSelectedTenant = yearTenants.find(tn => tn.id === dataTenantTab) ?? yearTenants[0] ?? null;
   const visibleMonths: readonly number[] = dataSelectedTenant ? tenantMonthsInYear(dataSelectedTenant, year) : MONTHS;
+
+  // Two tenant records with genuinely overlapping lease dates for the same apartment —
+  // normally impossible (create/update are both guarded server-side), but can still exist
+  // from data entered before that guard, or from a direct data fix. Surfaced as a big
+  // warning rather than silently picking one, since either could be the "wrong" one and
+  // both currently feed rent/Nebenkosten calculations for this apartment.
+  const overlappingTenantIds = new Set<string>();
+  for (let i = 0; i < yearTenants.length; i++) {
+    for (let j = i + 1; j < yearTenants.length; j++) {
+      const a = yearTenants[i], b = yearTenants[j];
+      if (datesOverlap(a["start-date"], a["end-date"], b["start-date"], b["end-date"])) {
+        overlappingTenantIds.add(a.id);
+        overlappingTenantIds.add(b.id);
+      }
+    }
+  }
 
   // Unassigned tenants for "assign existing"
   const filteredUnassigned = tenants.filter(tn => {
@@ -1563,6 +1595,38 @@ export default function ApartmentView({
             </>
           ) : (
             <>
+              {overlappingTenantIds.size > 0 && (
+                <div className="rounded-xl border-2 border-destructive/50 bg-destructive/5 p-4 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+                    <div className="space-y-1 min-w-0">
+                      <p className="font-semibold text-sm text-destructive">
+                        {t("overlap.title", { defaultValue: "Overlapping tenant records" })}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        {t("overlap.description", {
+                          defaultValue: "Two or more tenant records cover the same time period for this apartment. This can distort rent and Nebenkosten calculations. Please archive the record that is wrong or outdated — its data stays in the system for history, it just stops being shown and counted here.",
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pl-8">
+                    {yearTenants.filter(tn => overlappingTenantIds.has(tn.id)).map(tn => (
+                      <Button
+                        key={tn.id}
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() => setArchiveTarget(tn)}
+                      >
+                        <Trash2 className="h-3 w-3 mr-1.5" />
+                        {t("overlap.archiveButton", { name: tenantDisplayName(tn), defaultValue: `Archive "${tenantDisplayName(tn)}"` })}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Inner tenant selector */}
               {yearTenants.length > 1 && (
                 <div className="flex border rounded-xl overflow-x-auto bg-muted/30">
@@ -1570,13 +1634,16 @@ export default function ApartmentView({
                     <button
                       key={tn.id}
                       type="button"
-                      className={`flex-1 min-w-0 px-4 py-2.5 text-sm font-medium transition-colors text-left ${
+                      className={`flex-1 min-w-0 px-4 py-2.5 text-sm font-medium transition-colors text-left relative ${
                         mgmtTenant?.id === tn.id
                           ? "bg-background border-b-2 border-primary text-foreground"
                           : "text-muted-foreground hover:bg-muted/60"
                       }`}
                       onClick={() => { setMgmtTenantTab(tn.id); setEditingTenantId(null); setEditForm({}); }}
                     >
+                      {overlappingTenantIds.has(tn.id) && (
+                        <AlertCircle className="h-3.5 w-3.5 text-destructive absolute top-1.5 right-1.5" />
+                      )}
                       <span className="truncate block font-semibold">{tenantDisplayName(tn)}</span>
                       <span className="block text-xs font-normal text-muted-foreground truncate">
                         {formatDate(tn["start-date"])}
@@ -2863,6 +2930,44 @@ export default function ApartmentView({
               {isSaving
                 ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{tCommon("deleting")}</>
                 : tCommon("delete")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Archive overlapping tenant dialog ── */}
+      <Dialog open={!!archiveTarget} onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {t("overlap.confirmTitle", { name: archiveTarget ? tenantDisplayName(archiveTarget) : "", defaultValue: `Archive "${archiveTarget ? tenantDisplayName(archiveTarget) : ""}"?` })}
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground py-2">
+            {t("overlap.confirmBody", {
+              defaultValue: "This tenant record will stop appearing here and will no longer be counted in rent or Nebenkosten calculations. Its data is not deleted — it stays in the system for history and can be looked up later if needed.",
+            })}
+          </p>
+          <div className="flex justify-end gap-3">
+            <Button variant="outline" onClick={() => setArchiveTarget(null)} disabled={tenantsSaving}>
+              {tCommon("cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={tenantsSaving}
+              onClick={() => {
+                if (archiveTarget) {
+                  onUpdateTenant?.(archiveTarget.id, { archived: true });
+                  if (mgmtTenantTab === archiveTarget.id) setMgmtTenantTab(null);
+                  if (dataTenantTab === archiveTarget.id) setDataTenantTab(null);
+                  toast({ title: tCommon("saved"), duration: 2000 });
+                }
+                setArchiveTarget(null);
+              }}
+            >
+              {tenantsSaving
+                ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{tCommon("saving")}</>
+                : <><Trash2 className="mr-2 h-4 w-4" />{t("overlap.confirmButton", { defaultValue: "Archive" })}</>}
             </Button>
           </div>
         </DialogContent>

@@ -669,6 +669,14 @@ const resources = {
       assigning: "Assigning...",
       tenants: "Tenants",
       noTenantsInYear: "No tenants in {{year}}",
+      overlap: {
+        title: "Overlapping tenant records",
+        description: "Two or more tenant records cover the same time period for this apartment. This can distort rent and Nebenkosten calculations. Please archive the record that is wrong or outdated — its data stays in the system for history, it just stops being shown and counted here.",
+        archiveButton: "Archive \"{{name}}\"",
+        confirmTitle: "Archive \"{{name}}\"?",
+        confirmBody: "This tenant record will stop appearing here and will no longer be counted in rent or Nebenkosten calculations. Its data is not deleted — it stays in the system for history and can be looked up later if needed.",
+        confirmButton: "Archive",
+      },
       onboarding: {
         title: "Tenant Onboarding",
         description: "Invite a tenant to begin the onboarding process for this apartment.",
@@ -2369,6 +2377,14 @@ const resources = {
       assigning: "Wird zugewiesen...",
       tenants: "Mieter",
       noTenantsInYear: "Keine Mieter in {{year}}",
+      overlap: {
+        title: "Sich überschneidende Mieterdatensätze",
+        description: "Zwei oder mehr Mieterdatensätze decken denselben Zeitraum für diese Wohnung ab. Das kann Miet- und Nebenkostenberechnungen verfälschen. Bitte archivieren Sie den falschen oder veralteten Datensatz — die Daten bleiben zur Historie im System erhalten, sie werden hier nur nicht mehr angezeigt und nicht mehr mitgezählt.",
+        archiveButton: "\"{{name}}\" archivieren",
+        confirmTitle: "\"{{name}}\" archivieren?",
+        confirmBody: "Dieser Mieterdatensatz wird hier nicht mehr angezeigt und nicht mehr in Miet- oder Nebenkostenberechnungen berücksichtigt. Die Daten werden nicht gelöscht — sie bleiben zur Historie im System und können bei Bedarf später eingesehen werden.",
+        confirmButton: "Archivieren",
+      },
       onboarding: {
         title: "Mieter-Onboarding",
         description: "Laden Sie einen Mieter ein, um den Onboarding-Prozess für diese Wohnung zu beginnen.",

@@ -326,7 +326,8 @@
                         :nebenkosten-warm  (:nebenkostenWarm d)
                         :deposit           (:deposit d)
                         :street            (:street d)
-                        :postal-city       (:postalCity d)}])))
+                        :postal-city       (:postalCity d)
+                        :archived          (:archived d)}])))
                                                :tenants-saving?    tenants-saving?
                                                :apt-costs          (clj->js apt-costs)
                                                :apt-costs-loading?    apt-costs-loading?
@@ -789,7 +790,11 @@
                                         (:startDate d)       (assoc :start-date (:startDate d))
                                         (:kaltmiete d)       (assoc :kaltmiete (:kaltmiete d))
                                         (:nebenkostenWarm d) (assoc :nebenkosten-warm (:nebenkostenWarm d))
-                                        (:residentsCount d)  (assoc :residents-count (:residentsCount d)))]))))
+                                        (:residentsCount d)  (assoc :residents-count (:residentsCount d))
+                                        ;; Archiving an overlapping/duplicate tenant record (see
+                                        ;; ApartmentView.tsx's overlap warning) — hides it from every
+                                        ;; tenant list/calculation without deleting its history.
+                                        (some? (:archived d)) (assoc :archived (:archived d)))]))))
            :onAddAptCost      (when can-create?
                                 (fn [data]
                                   (let [d (js->clj data :keywordize-keys true)]

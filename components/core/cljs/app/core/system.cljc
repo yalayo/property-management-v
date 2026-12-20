@@ -135,7 +135,8 @@
                :nebenkosten-warm  (get data :nebenkosten-warm)
                :deposit           (get data :deposit)
                :street            (get data :street)
-               :postal-city       (get data :postal-city)}}
+               :postal-city       (get data :postal-city)
+               :archived          (get data :archived)}}
 
     :create-owner
     (let [{:keys [apartment-id name]} data]
