@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, Building2, User, Warehouse, Search, Plus } from "lucide-react";
 import { Button } from "../ui/button";
@@ -61,7 +61,13 @@ type Props = {
   onViewApartment?: (aptId: any) => void;
   onViewTenant?: (tenantId: any) => void;
   onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string }) => void;
+  /** A changing nonce: jump straight to the Apartments tab and open the add-
+   *  apartment dialog, used by the "add first apartment" onboarding task. */
+  autoOpenAddApartment?: number;
   onAddTenant?: (data: any) => void;
+  /** Jump straight to the Tenants tab and open the add-tenant dialog with
+   *  this apartment preselected — used by the "add first tenant" task. */
+  autoOpenAddTenant?: { aptId: string; nonce: number } | null;
   aptsSaving?: boolean;
   tenantsSaving?: boolean;
   garages?: any[];
@@ -86,7 +92,7 @@ type Props = {
 
 // ── Apartments tab ────────────────────────────────────────────────────────────
 
-function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartment, onAddApartment, aptsSaving, isReadOnly }: {
+function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartment, onAddApartment, aptsSaving, isReadOnly, autoOpenAddApartment }: {
   apartments: any[];
   tenants: any[];
   t: (key: string) => string;
@@ -96,8 +102,15 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
   onAddApartment?: (propertyId: string, data: { code: string; wohnflaeche?: string; stromZaehlerNr?: string; wasserZaehlerNrn?: string[]; special?: boolean; specialKey?: string }) => void;
   aptsSaving?: boolean;
   isReadOnly?: boolean;
+  /** A changing nonce (not just a boolean) so the dialog re-opens even if
+   *  this tab was already mounted from an earlier "add apartment" task. */
+  autoOpenAddApartment?: number;
 }) {
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(() => !!autoOpenAddApartment);
+
+  useEffect(() => {
+    if (autoOpenAddApartment) setAddOpen(true);
+  }, [autoOpenAddApartment]);
   const [filterText, setFilterText] = useState("");
   const [newCode, setNewCode] = useState("");
   const [newWohnflaeche, setNewWohnflaeche] = useState("");
@@ -252,7 +265,7 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
 
 // ── Tenants tab ───────────────────────────────────────────────────────────────
 
-function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tTenants, tCommon, onViewTenant, onAddTenant, tenantsSaving, isReadOnly }: {
+function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tTenants, tCommon, onViewTenant, onAddTenant, tenantsSaving, isReadOnly, autoOpenAddTenant }: {
   tenants: any[];
   allTenants: any[];
   propertyApartments: any[];
@@ -264,8 +277,16 @@ function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tT
   onAddTenant?: (data: any) => void;
   tenantsSaving?: boolean;
   isReadOnly?: boolean;
+  /** Opens the add-tenant dialog straight away, with this apartment
+   *  preselected — used by the "add first tenant" onboarding task. A
+   *  changing nonce so it re-opens even if this tab was already mounted. */
+  autoOpenAddTenant?: { aptId: string; nonce: number } | null;
 }) {
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(() => !!autoOpenAddTenant);
+
+  useEffect(() => {
+    if (autoOpenAddTenant) setAddOpen(true);
+  }, [autoOpenAddTenant?.nonce]);
 
   // Derive "occupied" from active tenancy dates (same rule as the Wohnungen tab),
   // not from the separately-stored apartment flag, which can go stale.
@@ -304,6 +325,7 @@ function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tT
             isLoading={tenantsSaving}
             onClose={() => setAddOpen(false)}
             onSubmit={(data) => { onAddTenant?.(data); setAddOpen(false); }}
+            initialApartmentId={autoOpenAddTenant?.aptId}
           />
         </DialogContent>
       </Dialog>
@@ -587,7 +609,9 @@ export default function PropertyDetail({
   onViewApartment,
   onViewTenant,
   onAddApartment,
+  autoOpenAddApartment,
   onAddTenant,
+  autoOpenAddTenant,
   aptsSaving,
   tenantsSaving,
   garages = [],
@@ -627,12 +651,22 @@ export default function PropertyDetail({
     const hidden = (restored === "nebenkosten" && market === "UK")
       || (restored === "abrechnungen" && market === "UK")
       || (restored === "controlling" && !controllingEnabled);
+    if (autoOpenAddApartment) return "apartments";
+    if (autoOpenAddTenant) return "tenants";
     return restored && !hidden ? restored : "stammdaten";
   });
   const handleDetailTabChange = (tab: string) => {
     setActiveDetailTab(tab);
     writeNavState({ propertyDetailTab: tab });
   };
+
+  useEffect(() => {
+    if (autoOpenAddApartment) setActiveDetailTab("apartments");
+  }, [autoOpenAddApartment]);
+
+  useEffect(() => {
+    if (autoOpenAddTenant) setActiveDetailTab("tenants");
+  }, [autoOpenAddTenant?.nonce]);
 
   return (
     <div className="space-y-6">
@@ -710,6 +744,7 @@ export default function PropertyDetail({
             onAddApartment={onAddApartment}
             aptsSaving={aptsSaving}
             isReadOnly={isReadOnly}
+            autoOpenAddApartment={autoOpenAddApartment}
           />
         </TabsContent>
 
@@ -726,6 +761,7 @@ export default function PropertyDetail({
             onAddTenant={onAddTenant}
             tenantsSaving={tenantsSaving}
             isReadOnly={isReadOnly}
+            autoOpenAddTenant={autoOpenAddTenant}
           />
         </TabsContent>
 

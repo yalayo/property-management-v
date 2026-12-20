@@ -289,6 +289,7 @@ const resources = {
       },
       types: {
         "no-properties": "No property yet — add your first one",
+        "missing-apartment":        "No apartment yet — add the first one for {{property}}",
         "missing-acquisition-date": "Add acquisition date — {{property}}",
         "missing-land-value":       "Add land value — {{property}}",
         "missing-building-value":   "Add building value — {{property}}",
@@ -1988,6 +1989,7 @@ const resources = {
       },
       types: {
         "no-properties": "Kein Objekt vorhanden — erstes Objekt anlegen",
+        "missing-apartment":        "Keine Wohnung vorhanden — erste Wohnung für {{property}} anlegen",
         "missing-acquisition-date": "Anschaffungsdatum hinzufügen — {{property}}",
         "missing-land-value":       "Grundstückswert hinzufügen — {{property}}",
         "missing-building-value":   "Gebäudewert hinzufügen — {{property}}",

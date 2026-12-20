@@ -30,6 +30,9 @@ type Props = {
   isLoading?: boolean;
   onClose?: () => void;
   onSubmit?: (data: TenantFormValues) => void;
+  /** Preselects the apartment dropdown — used when the form is opened for a
+   *  specific unit (e.g. the "add first tenant" onboarding task). */
+  initialApartmentId?: string;
 };
 
 export default function AddTenant({
@@ -38,6 +41,7 @@ export default function AddTenant({
   isLoading = false,
   onClose,
   onSubmit,
+  initialApartmentId,
 }: Props) {
   const { t } = useTranslation("tenants");
   const { t: tCommon } = useTranslation("common");
@@ -56,7 +60,7 @@ export default function AddTenant({
 
   const form = useForm<TenantFormValues>({
     resolver: zodResolver(tenantSchema),
-    defaultValues: { firstName: "", lastName: "", email: "", phone: "", startDate: "", endDate: "", apartmentId: "", deposit: "" },
+    defaultValues: { firstName: "", lastName: "", email: "", phone: "", startDate: "", endDate: "", apartmentId: initialApartmentId ?? "", deposit: "" },
   });
 
   const handleSubmit = (data: TenantFormValues) => {

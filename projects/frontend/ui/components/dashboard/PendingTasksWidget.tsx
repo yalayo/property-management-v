@@ -50,6 +50,17 @@ type NavContext = {
   propertyId?: string;
   aptId?: string;
   aptTab?: string;
+  /** Opens the property's own detail view (where "add apartment" lives),
+   *  instead of the generic properties-list + field-edit-dialog navigation
+   *  the other property-field tasks use. */
+  openPropertyDetail?: boolean;
+  /** Combined with openPropertyDetail: jump straight to the Apartments tab
+   *  and pop the add-apartment dialog open, instead of leaving the user to
+   *  find the tab and button themselves. */
+  openAddApartment?: boolean;
+  /** Combined with openPropertyDetail + aptId: jump straight to the Tenants
+   *  tab and pop the add-tenant dialog open with this apartment preselected. */
+  openAddTenant?: boolean;
 };
 
 type Props = {
@@ -90,6 +101,7 @@ type Props = {
 // ── Task types with inline modal ───────────────────────────────────────────────
 
 const MODAL_TYPES = new Set([
+  "missing-apartment",
   "missing-iban",
   "missing-rent-payments",
   "missing-wohnflaeche",
@@ -173,6 +185,14 @@ function computeTasks(
     const propName = property.name || propId;
 
     const propertyApts = apartments.filter(a => String(a["property-id"]) === propId);
+
+    // Onboarding nudge: a property with zero apartments can't be rented at
+    // all yet, so this takes priority over every other check for it.
+    check(propertyApts.length > 0, {
+      id: `nk-${propId}-apartment`, category: "nebenkosten", type: "missing-apartment",
+      propertyId: propId, propertyName: propName, navigateTo: "properties", priority: 3,
+    });
+
     // A Nebenkostenabrechnung only exists where something is actually let. If
     // every unit is vacant for this year there is nothing to bill, so the
     // property-level billing checks are suppressed — they reappear as soon as a
@@ -1057,6 +1077,27 @@ function TenantModal({ task, onClose, onNavigate, onDeclareVacant }: {
   );
 }
 
+function ApartmentNeededModal({ task, onClose, onNavigate }: {
+  task: Task; onClose: () => void; onNavigate: () => void;
+}) {
+  return (
+    <DialogContent className="max-w-sm">
+      <DialogHeader>
+        <DialogTitle>Keine Wohnung vorhanden</DialogTitle>
+        <p className="text-sm text-muted-foreground">{task.propertyName}</p>
+      </DialogHeader>
+      <p className="py-2 text-sm text-muted-foreground">
+        Diese Immobilie hat noch keine Wohnung. Legen Sie die erste Wohnung an, um anschließend Mieter und Mietzahlungen erfassen zu können.
+      </p>
+      <DialogFooter>
+        <Button className="w-full" onClick={() => { onNavigate(); onClose(); }}>
+          Wohnung hinzufügen <ChevronRight className="ml-1 h-3.5 w-3.5" />
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
 const MONTH_FULL = ["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
 
 function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSave, onSaveAll, onMarkNotPaid, onUpdate, onDelete }: {
@@ -1835,6 +1876,13 @@ export default function PendingTasksWidget({
       </CardContent>
 
       <Dialog open={activeTask !== null} onOpenChange={open => { if (!open) setActiveTask(null); }}>
+        {activeTask?.type === "missing-apartment" && (
+          <ApartmentNeededModal
+            task={activeTask}
+            onClose={() => setActiveTask(null)}
+            onNavigate={() => onNavigate?.(activeTask.navigateTo, { propertyId: activeTask.propertyId, openPropertyDetail: true, openAddApartment: true })}
+          />
+        )}
         {activeTask?.type === "missing-iban" && (
           <IbanModal task={activeTask} onClose={() => setActiveTask(null)} onSave={handleEditPropertySave} />
         )}
@@ -1874,7 +1922,7 @@ export default function PendingTasksWidget({
           <TenantModal
             task={activeTask}
             onClose={() => setActiveTask(null)}
-            onNavigate={() => onNavigate?.(activeTask.navigateTo, { propertyId: activeTask.propertyId, aptId: activeTask.aptId, aptTab: activeTask.aptTab })}
+            onNavigate={() => onNavigate?.("properties", { propertyId: activeTask.propertyId, aptId: activeTask.aptId, openPropertyDetail: true, openAddTenant: true })}
             onDeclareVacant={handleDeclareVacant}
           />
         )}

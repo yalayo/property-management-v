@@ -194,6 +194,8 @@ export default function Dashboard(props) {
   const [selectedProperty, setSelectedProperty] = useState<any | null>(null);
   const [pendingMigration, setPendingMigration] = useState<any | null>(null);
   const [navContext, setNavContext] = useState<{ propertyId?: string; aptId?: string; nonce: number } | null>(null);
+  const [autoOpenApartment, setAutoOpenApartment] = useState<{ propertyId: string; nonce: number } | null>(null);
+  const [autoOpenTenant, setAutoOpenTenant] = useState<{ aptId: string; nonce: number } | null>(null);
   const [returnToProperty, setReturnToProperty] = useState<any | null>(null);
   const [navMode, setNavMode] = useState<"list" | "tree">(() =>
     (localStorage.getItem("pm-nav-mode") as "list" | "tree") ?? "list"
@@ -394,7 +396,7 @@ export default function Dashboard(props) {
     admin:      "Admin",
   };
 
-  const handleSelect = (id: string, context?: { propertyId?: string; aptId?: string; aptTab?: string; tenantId?: any }) => {
+  const handleSelect = (id: string, context?: { propertyId?: string; aptId?: string; aptTab?: string; tenantId?: any; openPropertyDetail?: boolean; openAddApartment?: boolean; openAddTenant?: boolean }) => {
     setActiveTab(id);
     setNavContext(context ? { ...context, nonce: Date.now() } : null);
     props.onChangeTab?.(id);
@@ -638,7 +640,19 @@ export default function Dashboard(props) {
                 isReadOnly={props.isReadOnly}
                 isSaving={props.isSaving}
                 market={props.userMarket}
-                onNavigate={(tab, ctx) => handleSelect(tab, ctx)}
+                onNavigate={(tab, ctx) => {
+                  if (ctx?.openPropertyDetail && ctx.propertyId) {
+                    handleSelectPropertyStammdaten(ctx.propertyId);
+                    if (ctx.openAddApartment) {
+                      setAutoOpenApartment({ propertyId: ctx.propertyId, nonce: Date.now() });
+                    }
+                    if (ctx.openAddTenant && ctx.aptId) {
+                      setAutoOpenTenant({ aptId: ctx.aptId, nonce: Date.now() });
+                    }
+                    return;
+                  }
+                  handleSelect(tab, ctx);
+                }}
                 onAddProperty={props.onAddProperty}
                 onEditProperty={props.onEditProperty}
                 onAddRentPayment={props.onAddRentPayment}
@@ -727,6 +741,8 @@ export default function Dashboard(props) {
                 onViewApartment={(aptId) => { setReturnToProperty(selectedProperty); props.onSelectApartmentInline?.(aptId, "tenants"); }}
                 onViewTenant={(tenantId) => { setReturnToProperty(selectedProperty); handleSelect("tenants", { tenantId }); }}
                 onAddApartment={(_pid, data) => props.onAddApartment?.(selectedProperty.id, data)}
+                autoOpenAddApartment={autoOpenApartment?.propertyId === String(selectedProperty.id) ? autoOpenApartment.nonce : undefined}
+                autoOpenAddTenant={autoOpenTenant}
                 onAddTenant={(data) => props.onAddTenant?.(data)}
                 aptsSaving={props.aptsSaving}
                 tenantsSaving={props.tenantsSaving}
