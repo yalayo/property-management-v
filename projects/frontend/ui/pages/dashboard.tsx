@@ -196,6 +196,15 @@ export default function Dashboard(props) {
   const [navContext, setNavContext] = useState<{ propertyId?: string; aptId?: string; nonce: number } | null>(null);
   const [autoOpenApartment, setAutoOpenApartment] = useState<{ propertyId: string; nonce: number } | null>(null);
   const [autoOpenTenant, setAutoOpenTenant] = useState<{ aptId: string; nonce: number } | null>(null);
+  // Both are one-shot: PropertyDetail reads them at mount to jump to a tab
+  // and pop a dialog open. Clear them right after that commit so a later,
+  // unrelated visit to any property doesn't replay the same auto-open.
+  useEffect(() => {
+    if (autoOpenApartment) setAutoOpenApartment(null);
+  }, [autoOpenApartment]);
+  useEffect(() => {
+    if (autoOpenTenant) setAutoOpenTenant(null);
+  }, [autoOpenTenant]);
   const [returnToProperty, setReturnToProperty] = useState<any | null>(null);
   const [navMode, setNavMode] = useState<"list" | "tree">(() =>
     (localStorage.getItem("pm-nav-mode") as "list" | "tree") ?? "list"
