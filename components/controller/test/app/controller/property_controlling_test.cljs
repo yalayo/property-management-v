@@ -93,6 +93,26 @@
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 
+(deftest monthly-overview-includes-apartment-nebenkosten-share
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]
+      (-> (dispatch! storage :create-cost
+                     {:property-id "prop-1" :line "heizkosten" :name "Heizkosten" :year 2026 :value 1200}
+                     org-user)
+          (.then (fn [_] (dispatch! storage :create-apartment-cost
+                                     {:apartment-id "apt-1" :line "heizkosten" :name "Heizkosten"
+                                      :year 2026 :value 0 :verteiler 1000 :anteil 50}
+                                     org-user)))
+          (.then (fn [_] (dispatch! storage :get-property-monthly-overview
+                                     {:property-id "prop-1" :year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   ;; Apartment's annual share: 1200 * 50/1000 = 60 -> spread over 12 months = 5.
+                   (is (= 5 (get-in overview [:expenses :nebenkosten-share])))
+                   (is (= 5 (get-in overview [:expenses :total])))
+                   (is (= 1045 (:surplus overview)))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
 (def ^:private multi-property-seed-tx
   (conj seed-tx
         {:db/id "prop-2" :db/type "property"
@@ -133,6 +153,29 @@
                      (is (= 1 (count issues)))
                      (is (= "Birkenallee 2" (:property-name (first issues))))
                      (is (= 2 (:months-missing (first issues)))))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest org-monthly-controlling-overview-includes-nebenkosten-share
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data multi-property-seed-tx})]
+      (-> (dispatch! storage :create-cost
+                     {:property-id "prop-1" :line "heizkosten" :name "Heizkosten" :year 2026 :value 1200}
+                     org-user)
+          (.then (fn [_] (dispatch! storage :create-apartment-cost
+                                     {:apartment-id "apt-1" :line "heizkosten" :name "Heizkosten"
+                                      :year 2026 :value 0 :verteiler 1000 :anteil 50}
+                                     org-user)))
+          (.then (fn [_] (dispatch! storage :get-org-monthly-controlling-overview
+                                     {:year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   ;; prop-1 gets the 1200*50/1000=60 annual share -> 5/month on top of its
+                   ;; (zero, here) manual cashflow expenses; prop-2 is untouched.
+                   (let [prop-1 (first (filter #(= "prop-1" (:property-id %)) (:by-property overview)))
+                         prop-2 (first (filter #(= "prop-2" (:property-id %)) (:by-property overview)))]
+                     (is (= 5 (:expenses prop-1)))
+                     (is (= 0 (:expenses prop-2)))
+                     (is (= 5 (:total-expenses overview))))
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 

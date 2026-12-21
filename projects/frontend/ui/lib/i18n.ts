@@ -1639,6 +1639,8 @@ const resources = {
       },
       expenses: {
         title: "Expenses",
+        nebenkostenShare: "Nebenkosten share (apartments, ÷12)",
+        nebenkostenShareHint: "Each apartment's share of the costs reported on the Nebenkostenabrechnung for this property, spread evenly across the year.",
       },
       surplus: {
         title: "Surplus / available liquidity",
@@ -3349,6 +3351,8 @@ const resources = {
       },
       expenses: {
         title: "Ausgaben",
+        nebenkostenShare: "Nebenkosten-Anteil (Wohnungen, ÷12)",
+        nebenkostenShareHint: "Der auf diese Immobilie entfallende Nebenkostenanteil je Wohnung aus der Nebenkostenabrechnung, gleichmäßig auf das Jahr verteilt.",
       },
       surplus: {
         title: "Überschuss / verfügbare Liquidität",

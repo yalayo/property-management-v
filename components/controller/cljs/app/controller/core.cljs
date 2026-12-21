@@ -3084,6 +3084,84 @@
                       :months-missing       missing}))))
          vec)))
 
+(defn- effective-cost-val
+  "A property cost line's value for `year`, inherited from the latest earlier
+  year if unset. Mirrors lib/nebenkostenCalc.ts's effectiveCostVal."
+  [costs line-key year]
+  (or (->> costs
+           (filter #(and (= (:cost/line %) line-key) (= (:cost/year %) year)))
+           first
+           :cost/value)
+      (->> costs
+           (filter #(and (= (:cost/line %) line-key) (< (:cost/year %) year)))
+           (sort-by :cost/year >)
+           first
+           :cost/value)))
+
+(defn- calc-line-share
+  "One cost line's prorated share for a whole apartment-year. Mirrors
+  lib/nebenkostenCalc.ts's calcLineShare, minus its tenant-occupancy `ratio`
+  (always 1 here — this is the apartment's own full-year allocated share,
+  not one tenant's prorated slice of it)."
+  [{:keys [method prop-total verteiler anteil value is-special special-key]}]
+  (cond
+    (= method "consumed") (or value 0)
+    is-special            (if (and special-key (pos? prop-total))
+                             (* prop-total (/ special-key 100))
+                             0)
+    (and (pos? prop-total) (pos? verteiler) (pos? anteil))
+    (* prop-total (/ anteil verteiler))
+    :else (or value 0)))
+
+(defn- apartment-annual-nk-share
+  "This apartment's total allocated share, for `year`, of every property cost
+  line reported in the Nebenkostenabrechnung (the :cost entities, regardless
+  of whether they were typed in directly or matched from a bank statement) —
+  the apartment-level (non-tenant-specific, i.e. :apartment-cost/tenant-id
+  nil) entry is used for verteiler/anteil, since this is the unit's own
+  run-rate, not a particular tenant's settlement. Feeds the Objekt-Controlling
+  expense figure (see handle-get-property-monthly-overview! and
+  handle-get-org-monthly-controlling-overview!), divided by 12 there to turn
+  an annual Nebenkosten figure into a monthly one."
+  [apartment apt-costs-for-apt property-costs expense-type-method-by-key year]
+  (let [is-special  (boolean (:apartment/special apartment))
+        special-key (:apartment/special-key apartment)
+        line-keys   (into #{} (comp (filter #(<= (:cost/year %) year)) (map :cost/line)) property-costs)]
+    (reduce
+     (fn [sum line-key]
+       (if (some #(and (= (:apartment-cost/line %) line-key)
+                       (= (:apartment-cost/year %) year)
+                       (:apartment-cost/skip %))
+                 apt-costs-for-apt)
+         sum
+         (let [base-entry (first (filter #(and (= (:apartment-cost/line %) line-key)
+                                                (= (:apartment-cost/year %) year)
+                                                (nil? (:apartment-cost/tenant-id %)))
+                                          apt-costs-for-apt))
+               value      (or (:apartment-cost/value base-entry) 0)
+               method     (get expense-type-method-by-key line-key "living-area")
+               prop-total (or (effective-cost-val property-costs line-key year) 0)
+               verteiler  (or (:apartment-cost/verteiler base-entry) 0)
+               anteil     (or (:apartment-cost/anteil base-entry) 0)]
+           (+ sum (calc-line-share {:method method :prop-total prop-total :verteiler verteiler
+                                     :anteil anteil :value value :is-special is-special :special-key special-key})))))
+     0
+     line-keys)))
+
+(defn- expense-type-method-map
+  "expense-type key -> :expense-type/distribution-method, org + system types
+  (same market filter as handle-get-expense-types!)."
+  [storage org-id user]
+  (js-await [org-eids      ((:find-by-attr storage) :expense-type/organization-id org-id)
+             sys-eids      ((:find-by-attr storage) :expense-type/organization-id "system")
+             expense-types (pull-many+ storage (vec (distinct (concat sys-eids org-eids))) '[*])]
+            (->> expense-types
+                 (filter (fn [et] (or (not= (:expense-type/organization-id et) "system")
+                                       (nil? (:expense-type/market et))
+                                       (= (:expense-type/market et) (:market user)))))
+                 (reduce (fn [acc et] (assoc acc (:expense-type/key et) (:expense-type/distribution-method et)))
+                         {}))))
+
 (defn- handle-get-property-monthly-overview! [storage data user]
   (with-org user
     (fn [org-id]
@@ -3103,8 +3181,15 @@
                    cashflow-entries  (pull-many+ storage (vec cf-eids) '[*])
                    re-eids           ((:q storage) {:where [['?e :property-recurring-expense/property-id     property-id]
                                                              ['?e :property-recurring-expense/organization-id org-id]]})
-                   recurring-expenses (pull-many+ storage (vec re-eids) '[*])]
+                   recurring-expenses (pull-many+ storage (vec re-eids) '[*])
+                   cost-eids         ((:q storage) {:where [['?e :cost/property-id property-id]
+                                                             ['?e :cost/organization-id org-id]]})
+                   property-costs    (pull-many+ storage (vec cost-eids) '[*])
+                   apt-cost-eids     ((:find-by-attr storage) :apartment-cost/organization-id org-id)
+                   all-org-apt-costs (pull-many+ storage apt-cost-eids '[*])
+                   et-method-by-key  (expense-type-method-map storage org-id user)]
                   (let [apt-ids (set (map #(str (:db/id %)) apartments))
+                        apt-costs (filter #(contains? apt-ids (str (:apartment-cost/apartment-id %))) all-org-apt-costs)
                         month-rent-payments (filter (fn [rp]
                                                        (and (contains? apt-ids (str (:rent-payment/apartment-id rp)))
                                                             (= (:rent-payment/year rp) year)
@@ -3123,6 +3208,25 @@
                                                                           (or (:property-cashflow-entry/amount e) 0)))
                                                       {}
                                                       (filter #(= "expense" (:property-cashflow-entry/type %)) month-entries))
+                        apt-costs-by-apt (group-by (comp str :apartment-cost/apartment-id) apt-costs)
+                        ;; Each apartment's reported-on-the-Nebenkostenabrechnung costs,
+                        ;; spread evenly across the year, folded into this month's
+                        ;; expenses alongside the manual controlling entries above and
+                        ;; whatever :cost rows came in via bank-statement matching —
+                        ;; see apartment-annual-nk-share.
+                        nk-share-annual (reduce + 0
+                                                 (map (fn [apt]
+                                                        (apartment-annual-nk-share
+                                                         apt
+                                                         (get apt-costs-by-apt (str (:db/id apt)))
+                                                         property-costs
+                                                         et-method-by-key
+                                                         year))
+                                                      apartments))
+                        nk-share-month (/ nk-share-annual 12)
+                        expenses-by-category (if (pos? nk-share-month)
+                                                (update expenses-by-category :nebenkosten-share (fnil + 0) nk-share-month)
+                                                expenses-by-category)
                         total-income   (+ from-kaltmiete from-nebenkosten other-income)
                         total-expenses (reduce + 0 (vals expenses-by-category))]
                     {:income             {:from-kaltmiete   from-kaltmiete
@@ -3157,17 +3261,26 @@
                    cf-eids           ((:find-by-attr storage) :property-cashflow-entry/organization-id org-id)
                    cashflow-entries  (pull-many+ storage cf-eids '[*])
                    re-eids           ((:find-by-attr storage) :property-recurring-expense/organization-id org-id)
-                   recurring-expenses (pull-many+ storage re-eids '[*])]
+                   recurring-expenses (pull-many+ storage re-eids '[*])
+                   cost-eids         ((:find-by-attr storage) :cost/organization-id org-id)
+                   costs             (pull-many+ storage cost-eids '[*])
+                   apt-cost-eids     ((:find-by-attr storage) :apartment-cost/organization-id org-id)
+                   apt-costs         (pull-many+ storage apt-cost-eids '[*])
+                   et-method-by-key  (expense-type-method-map storage org-id user)]
                   (let [apt-by-property (group-by #(str (:apartment/property-id %)) apartments)
                         cf-by-property  (group-by #(str (:property-cashflow-entry/property-id %)) cashflow-entries)
                         re-by-property  (group-by #(str (:property-recurring-expense/property-id %)) recurring-expenses)
+                        cost-by-property (group-by #(str (:cost/property-id %)) costs)
+                        apt-costs-by-apt (group-by (comp str :apartment-cost/apartment-id) apt-costs)
                         by-property
                         (mapv (fn [prop]
                                 (let [pid          (str (:db/id prop))
                                       pname        (:property/name prop)
-                                      prop-apt-ids (set (map #(str (:db/id %)) (get apt-by-property pid)))
+                                      prop-apts    (get apt-by-property pid)
+                                      prop-apt-ids (set (map #(str (:db/id %)) prop-apts))
                                       prop-cf      (get cf-by-property pid)
                                       prop-re      (get re-by-property pid)
+                                      prop-costs   (get cost-by-property pid)
                                       month-rent   (filter (fn [rp]
                                                               (and (contains? prop-apt-ids (str (:rent-payment/apartment-id rp)))
                                                                    (= (:rent-payment/year rp) year)
@@ -3182,9 +3295,21 @@
                                       other-income (reduce + 0 (->> month-entries
                                                                      (filter #(= "income" (:property-cashflow-entry/type %)))
                                                                      (map #(or (:property-cashflow-entry/amount %) 0))))
-                                      expenses     (reduce + 0 (->> month-entries
+                                      cf-expenses  (reduce + 0 (->> month-entries
                                                                      (filter #(= "expense" (:property-cashflow-entry/type %)))
                                                                      (map #(or (:property-cashflow-entry/amount %) 0))))
+                                      ;; This property's apartments' reported-on-the-Nebenkostenabrechnung
+                                      ;; costs, spread evenly across the year — see apartment-annual-nk-share.
+                                      nk-share-annual (reduce + 0
+                                                               (map (fn [apt]
+                                                                      (apartment-annual-nk-share
+                                                                       apt
+                                                                       (get apt-costs-by-apt (str (:db/id apt)))
+                                                                       prop-costs
+                                                                       et-method-by-key
+                                                                       year))
+                                                                    prop-apts))
+                                      expenses     (+ cf-expenses (/ nk-share-annual 12))
                                       income       (+ kaltmiete nebenkosten other-income)
                                       issues       (->> (soll-ist-issues prop-re prop-cf year month)
                                                          (mapv #(assoc % :property-id pid :property-name pname)))]

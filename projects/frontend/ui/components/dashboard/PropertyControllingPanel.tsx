@@ -208,6 +208,11 @@ export default function PropertyControllingPanel({
               {EXPENSE_CATEGORIES.filter(c => (expenses[c] ?? 0) > 0).map(c => (
                 <div key={c}>{t(`expenseCategories.${c}`)}: € {formatEur(expenses[c])}</div>
               ))}
+              {(expenses["nebenkosten-share"] ?? 0) > 0 && (
+                <div title={t("expenses.nebenkostenShareHint")}>
+                  {t("expenses.nebenkostenShare")}: € {formatEur(expenses["nebenkosten-share"])}
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
