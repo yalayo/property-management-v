@@ -999,25 +999,6 @@ export default function ApartmentView({
   // "fill from tenant" action (the UserCheck icon in RentRow).
   const missingRentMonths = visibleMonths.filter(m => !rentEntryFor(m));
 
-  const selectedTenantMiete = dataSelectedTenant ? mieteForTenantYear(dataSelectedTenant.id) : undefined;
-  const selectedTenantKalt = selectedTenantMiete?.kaltmiete != null
-    ? Number(selectedTenantMiete.kaltmiete)
-    : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0;
-  const selectedTenantNk = selectedTenantMiete?.["nebenkosten-warm"] != null
-    ? Number(selectedTenantMiete["nebenkosten-warm"])
-    : parseFloat(String(dataSelectedTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
-
-  const registerAllRent = () => {
-    const value = selectedTenantKalt + selectedTenantNk;
-    if (value <= 0) return;
-    missingRentMonths.forEach(month => {
-      onAddRentPayment?.({
-        apartmentId: String(apartment.id), year, month, value,
-        kaltmiete: selectedTenantKalt, nebenkostenWarm: selectedTenantNk,
-      });
-    });
-  };
-
   const monthName = (m: number) =>
     new Intl.DateTimeFormat(i18n.language, { month: "long" }).format(new Date(2024, m - 1, 1));
 
@@ -1072,6 +1053,25 @@ export default function ApartmentView({
 
   const mieteForTenantYear = (tenantId: string): TenantMiete | undefined =>
     tenantMieten.find(m => String(m["tenant-id"]) === String(tenantId) && Number(m.year) === year);
+
+  const selectedTenantMiete = dataSelectedTenant ? mieteForTenantYear(dataSelectedTenant.id) : undefined;
+  const selectedTenantKalt = selectedTenantMiete?.kaltmiete != null
+    ? Number(selectedTenantMiete.kaltmiete)
+    : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0;
+  const selectedTenantNk = selectedTenantMiete?.["nebenkosten-warm"] != null
+    ? Number(selectedTenantMiete["nebenkosten-warm"])
+    : parseFloat(String(dataSelectedTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
+
+  const registerAllRent = () => {
+    const value = selectedTenantKalt + selectedTenantNk;
+    if (value <= 0) return;
+    missingRentMonths.forEach(month => {
+      onAddRentPayment?.({
+        apartmentId: String(apartment.id), year, month, value,
+        kaltmiete: selectedTenantKalt, nebenkostenWarm: selectedTenantNk,
+      });
+    });
+  };
 
   const openMieteEdit = (tenant: Tenant) => {
     const m = mieteForTenantYear(tenant.id);
