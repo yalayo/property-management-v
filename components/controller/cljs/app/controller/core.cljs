@@ -1569,8 +1569,29 @@
         (js-await [entity ((:pull storage) eid '*)]
                   (if (not= (:cost/organization-id entity) org-id)
                     {:error :not-found}
-                    (js-await [_ ((:excise! storage) eid nil)]
-                              {:ok true})))))))
+                    ;; Once the property-level cost line is gone, every per-apartment
+                    ;; allocation derived from it (verteiler/anteil/value computed
+                    ;; against it, whether an apartment-level base entry or a
+                    ;; tenant-specific override) is stale data with nothing left to
+                    ;; back it — excise it too, scoped to this property's apartments
+                    ;; and this exact line/year, so the Nebenkosten share folded into
+                    ;; Objekt-Controlling's expenses (apartment-annual-nk-share above)
+                    ;; and every other reader of apartment-cost drop it automatically.
+                    (let [property-id (:cost/property-id entity)
+                          line        (:cost/line entity)
+                          year        (:cost/year entity)]
+                      (js-await [apt-eids   ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+                                 ac-eids    ((:q storage) {:where [['?e :apartment-cost/line            line]
+                                                                    ['?e :apartment-cost/year            year]
+                                                                    ['?e :apartment-cost/organization-id org-id]]})
+                                 ac-entries (pull-many+ storage (vec ac-eids) '[*])]
+                                (let [apt-id-set (into #{} (map str) apt-eids)
+                                      stale      (filter #(contains? apt-id-set (str (:apartment-cost/apartment-id %)))
+                                                          ac-entries)]
+                                  (js-await [_ ((:excise! storage) eid nil)
+                                             _ (js/Promise.all
+                                                (into-array (map (fn [c] ((:excise! storage) (:db/id c) nil)) stale)))]
+                                            {:ok true :removed-apartment-costs (count stale)}))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Rent-payment handlers

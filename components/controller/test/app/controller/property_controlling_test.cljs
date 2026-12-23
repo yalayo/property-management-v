@@ -113,6 +113,59 @@
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 
+(deftest deleting-a-cost-removes-its-apartment-cost-allocations-and-its-nk-share
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory {:tx-data seed-tx})]
+      (-> (dispatch! storage :create-cost
+                     {:property-id "prop-1" :line "heizkosten" :name "Heizkosten" :year 2026 :value 1200}
+                     org-user)
+          (.then (fn [{:keys [cost-id]}]
+                   (dispatch! storage :create-apartment-cost
+                              {:apartment-id "apt-1" :line "heizkosten" :name "Heizkosten"
+                               :year 2026 :value 0 :verteiler 1000 :anteil 50}
+                              org-user)
+                   (js/Promise.resolve cost-id)))
+          (.then (fn [cost-id] (dispatch! storage :delete-cost {:id cost-id} org-user)))
+          (.then (fn [_] (dispatch! storage :get-apartment-costs {:apartment-id "apt-1"} org-user)))
+          (.then (fn [{:keys [costs]}]
+                   (is (empty? costs) "the stale apartment-cost allocation was excised along with its cost line")
+                   (dispatch! storage :get-property-monthly-overview
+                              {:property-id "prop-1" :year 2026 :month 11} org-user)))
+          (.then (fn [overview]
+                   (is (nil? (get-in overview [:expenses :nebenkosten-share]))
+                       "with the cost line and its allocation both gone, no share is left to fold in")
+                   (is (= 0 (get-in overview [:expenses :total])))
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
+(deftest deleting-a-cost-does-not-touch-another-propertys-allocations-for-the-same-line
+  (async done
+    (let [storage (ig/init-key ::storage-iface/memory
+                    {:tx-data (conj seed-tx
+                                     {:db/id "prop-2" :db/type "property"
+                                      :property/organization-id "org-1" :property/name "Birkenallee 2"}
+                                     {:db/id "apt-2" :db/type "apartment"
+                                      :apartment/organization-id "org-1" :apartment/property-id "prop-2"
+                                      :apartment/code "WE1"})})]
+      (-> (dispatch! storage :create-cost
+                     {:property-id "prop-1" :line "heizkosten" :name "Heizkosten" :year 2026 :value 1200}
+                     org-user)
+          (.then (fn [_] (dispatch! storage :create-cost
+                                     {:property-id "prop-2" :line "heizkosten" :name "Heizkosten" :year 2026 :value 600}
+                                     org-user)))
+          (.then (fn [_] (dispatch! storage :create-apartment-cost
+                                     {:apartment-id "apt-2" :line "heizkosten" :name "Heizkosten"
+                                      :year 2026 :value 0 :verteiler 1000 :anteil 50}
+                                     org-user)))
+          (.then (fn [_] (dispatch! storage :get-costs {:property-id "prop-1"} org-user)))
+          (.then (fn [{:keys [costs]}]
+                   (dispatch! storage :delete-cost {:id (:db/id (first costs))} org-user)))
+          (.then (fn [_] (dispatch! storage :get-apartment-costs {:apartment-id "apt-2"} org-user)))
+          (.then (fn [{:keys [costs]}]
+                   (is (= 1 (count costs)) "prop-2's own apartment-cost allocation for the same line/year survives")
+                   (done)))
+          (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
+
 (def ^:private multi-property-seed-tx
   (conj seed-tx
         {:db/id "prop-2" :db/type "property"
