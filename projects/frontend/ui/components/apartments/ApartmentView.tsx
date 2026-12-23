@@ -976,7 +976,6 @@ export default function ApartmentView({
       onAddRentPayment?.({ apartmentId: String(apartment.id), year, month, value, kaltmiete: kalt, nebenkostenWarm: nk });
     }
     closeRentEdit(month);
-    toast({ title: tCommon("saved"), duration: 2000 });
   };
 
   const prevRentMonthsToCopy = MONTHS.filter(m => {
@@ -991,6 +990,30 @@ export default function ApartmentView({
         apartmentId: String(apartment.id), year, month, value: Number(prev.value),
         ...(prev.kaltmiete != null && { kaltmiete: Number(prev.kaltmiete) }),
         ...(prev["nebenkosten-warm"] != null && { nebenkostenWarm: Number(prev["nebenkosten-warm"]) }),
+      });
+    });
+  };
+
+  // Every visible month for the selected tenant that has no rent-payment yet —
+  // fed into registerAllRent, the bulk counterpart of each row's single
+  // "fill from tenant" action (the UserCheck icon in RentRow).
+  const missingRentMonths = visibleMonths.filter(m => !rentEntryFor(m));
+
+  const selectedTenantMiete = dataSelectedTenant ? mieteForTenantYear(dataSelectedTenant.id) : undefined;
+  const selectedTenantKalt = selectedTenantMiete?.kaltmiete != null
+    ? Number(selectedTenantMiete.kaltmiete)
+    : parseFloat(String(dataSelectedTenant?.kaltmiete ?? 0).replace(",", ".")) || 0;
+  const selectedTenantNk = selectedTenantMiete?.["nebenkosten-warm"] != null
+    ? Number(selectedTenantMiete["nebenkosten-warm"])
+    : parseFloat(String(dataSelectedTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
+
+  const registerAllRent = () => {
+    const value = selectedTenantKalt + selectedTenantNk;
+    if (value <= 0) return;
+    missingRentMonths.forEach(month => {
+      onAddRentPayment?.({
+        apartmentId: String(apartment.id), year, month, value,
+        kaltmiete: selectedTenantKalt, nebenkostenWarm: selectedTenantNk,
       });
     });
   };
@@ -1476,7 +1499,7 @@ export default function ApartmentView({
                 title={tCosts("fillFromTenant")} disabled={rentSaving || tenantKalt + tenantNk <= 0}
                 onClick={() => {
                   const value = tenantKalt + tenantNk;
-                  if (value > 0) { onAddRentPayment?.({ apartmentId: String(apartment.id), year, month, value, kaltmiete: tenantKalt, nebenkostenWarm: tenantNk }); toast({ title: tCommon("saved"), duration: 2000 }); }
+                  if (value > 0) { onAddRentPayment?.({ apartmentId: String(apartment.id), year, month, value, kaltmiete: tenantKalt, nebenkostenWarm: tenantNk }); }
                 }}>
                 <UserCheck className="h-3.5 w-3.5" />
               </Button>
@@ -1487,7 +1510,6 @@ export default function ApartmentView({
               title={tCosts("markNotPaid")} disabled={rentSaving}
               onClick={() => {
                 onAddRentPayment?.({ apartmentId: String(apartment.id), year, month, value: 0, kaltmiete: 0, nebenkostenWarm: 0, notPaid: true });
-                toast({ title: tCommon("saved"), duration: 2000 });
               }}>
               <Ban className="h-3.5 w-3.5" />
             </Button>
@@ -2254,12 +2276,20 @@ export default function ApartmentView({
                       </p>
                     )}
                   </div>
-                  {prevRentMonthsToCopy.length > 0 && (
-                    <Button variant="outline" size="sm" className="h-7 text-xs" disabled={rentSaving} onClick={copyPrevYearRent}>
-                      <Copy className="h-3 w-3 mr-1.5" />
-                      {tCosts("copyFromYear", { year: year - 1 })}
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {dataSelectedTenant && missingRentMonths.length > 0 && selectedTenantKalt + selectedTenantNk > 0 && (
+                      <Button variant="outline" size="sm" className="h-7 text-xs" disabled={rentSaving} onClick={registerAllRent}>
+                        <UserCheck className="h-3 w-3 mr-1.5" />
+                        {tCosts("registerAllRent")}
+                      </Button>
+                    )}
+                    {prevRentMonthsToCopy.length > 0 && (
+                      <Button variant="outline" size="sm" className="h-7 text-xs" disabled={rentSaving} onClick={copyPrevYearRent}>
+                        <Copy className="h-3 w-3 mr-1.5" />
+                        {tCosts("copyFromYear", { year: year - 1 })}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 {rentLoading ? (
                   <p className="text-sm text-muted-foreground">{tCosts("loading")}</p>
