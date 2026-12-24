@@ -107,6 +107,43 @@
                           (array-seq (.-results r))))))))
 
 ;; ---------------------------------------------------------------------------
+;; Batched pull — current facts for many entities in as few queries as
+;; possible (chunked to stay under SQLite's bound-parameter limit), instead
+;; of the N individual single-entity queries a caller looping over
+;; pull-entity+ used to issue. Returns {entity-id -> entity-map}, with an
+;; entry (even if just {:db/id eid}) for every requested id, matching
+;; pull-entity+'s shape for entities with no current facts.
+;; ---------------------------------------------------------------------------
+
+(def ^:private max-in-params 100)
+
+(defn- pull-entities-chunk+ [^js db prefix ids]
+  (let [placeholders (str/join "," (repeat (count ids) "?"))
+        stmt (.prepare db (str "SELECT entity_id, attribute, value FROM " (tbl prefix "current_facts")
+                                " WHERE entity_id IN (" placeholders ")"))]
+    (-> (.apply (.-bind stmt) stmt (into-array ids))
+        .all
+        (.then (fn [^js r] (array-seq (.-results r)))))))
+
+(defn pull-entities+ [^js db prefix entity-ids]
+  (let [ids (vec (distinct entity-ids))]
+    (if (empty? ids)
+      (js/Promise.resolve {})
+      (-> (js/Promise.all
+           (into-array (map #(pull-entities-chunk+ db prefix %) (partition-all max-in-params ids))))
+          (.then (fn [chunk-results]
+                   (let [rows   (apply concat (array-seq chunk-results))
+                         by-eid (group-by (fn [^js row] (.-entity_id row)) rows)]
+                     (into {}
+                           (map (fn [eid]
+                                  [eid (into {:db/id eid}
+                                             (map (fn [^js row]
+                                                    [(keyword (.-attribute row))
+                                                     (core/decode-value (.-value row))])
+                                                  (get by-eid eid)))]))
+                           ids))))))))
+
+;; ---------------------------------------------------------------------------
 ;; PATTERN E — time-travel: entity state as of a given tx-id
 ;; ---------------------------------------------------------------------------
 

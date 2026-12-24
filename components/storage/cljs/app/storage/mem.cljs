@@ -85,12 +85,20 @@
 
     (js/Promise.resolve {:tx-id tx-id :entity-ids (vec @entity-ids)})))
 
+(defn- pull-entity-sync [state entity-id]
+  (into {:db/id entity-id}
+        (map (fn [[attr {:keys [value]}]]
+               [(keyword attr) (core/decode-value value)])
+             (current-facts-for state entity-id))))
+
 (defn pull-entity+ [state entity-id]
+  (js/Promise.resolve (pull-entity-sync state entity-id)))
+
+;; Mirrors eav.cljs's pull-entities+ — no real batching benefit in-memory,
+;; but keeps the two storage backends' interfaces symmetric.
+(defn pull-entities+ [state entity-ids]
   (js/Promise.resolve
-   (into {:db/id entity-id}
-         (map (fn [[attr {:keys [value]}]]
-                [(keyword attr) (core/decode-value value)])
-              (current-facts-for state entity-id)))))
+   (into {} (map (fn [eid] [eid (pull-entity-sync state eid)])) entity-ids)))
 
 (defn lookup+ [state entity-id attr]
   (let [attr-sql (core/attr->sql attr)

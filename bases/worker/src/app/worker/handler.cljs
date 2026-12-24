@@ -174,32 +174,39 @@
                           (cf/response-edn result {:status 400})
                           (cf/response-edn result {:status 201}))))))
 
+(defn- resolve-query-command
+  "Shared by `query` (one entity per HTTP call) and `query-batch` (several
+  per call): reads :entity from a /query-shaped body and maps it to a read
+  command, the same way for both."
+  [body]
+  (let [entity (:entity body)]
+    (cond
+      (and (= entity :apartment)      (:property-id body))  :get-apartments-by-property
+      (and (= entity :cost)           (:property-id body))  :get-costs
+      (= entity :cost)                                       :get-all-costs
+      (and (= entity :apartment-cost) (:apartment-id body)) :get-apartment-costs
+      (= entity :apartment-cost)                             :get-all-apartment-costs
+      (and (= entity :rent-payment)   (:apartment-id body)) :get-rent-payments
+      (= entity :rent-payment)                               :get-all-rent-payments
+      (and (= entity :mandatory-expense-config) (:property-id body)) :get-mandatory-expense-configs
+      (= entity :mandatory-expense-config)                    :get-all-mandatory-expense-configs
+      (and (= entity :owner) (:apartment-id body)) :get-owners-by-apartment
+      (and (= entity :owner) (:property-id body)) :get-owners-by-property
+      (and (= entity :wirtschaftsplan) (:property-id body) (:year body)) :get-wirtschaftsplan
+      (and (= entity :versammlung)     (:property-id body)) :get-versammlungen
+      (and (= entity :beschluss)       (:property-id body)) :get-beschluesse
+      (and (= entity :hausgeld-payment) (:owner-id body))    :get-hausgeld-payments
+      (and (= entity :hausgeld-payment) (:property-id body)) :get-hausgeld-payments
+      (and (= entity :jahresabrechnung) (:property-id body) (:year body)) :get-jahresabrechnung
+      :else (get entity->command entity))))
+
 (defn query
   "Returns a Reitit route handler for POST queries.
   Reads :entity from the EDN body and maps it to a read command."
   [_core _storage controller]
   (fn [{:keys [request user env]}]
     (js-await [body (cf/request->edn request)]
-              (let [entity  (:entity body)
-                    command (cond
-                              (and (= entity :apartment)      (:property-id body))  :get-apartments-by-property
-                              (and (= entity :cost)           (:property-id body))  :get-costs
-                              (= entity :cost)                                       :get-all-costs
-                              (and (= entity :apartment-cost) (:apartment-id body)) :get-apartment-costs
-                              (= entity :apartment-cost)                             :get-all-apartment-costs
-                              (and (= entity :rent-payment)   (:apartment-id body)) :get-rent-payments
-                              (= entity :rent-payment)                               :get-all-rent-payments
-                              (and (= entity :mandatory-expense-config) (:property-id body)) :get-mandatory-expense-configs
-                              (= entity :mandatory-expense-config)                    :get-all-mandatory-expense-configs
-                              (and (= entity :owner) (:apartment-id body)) :get-owners-by-apartment
-                              (and (= entity :owner) (:property-id body)) :get-owners-by-property
-                              (and (= entity :wirtschaftsplan) (:property-id body) (:year body)) :get-wirtschaftsplan
-                              (and (= entity :versammlung)     (:property-id body)) :get-versammlungen
-                              (and (= entity :beschluss)       (:property-id body)) :get-beschluesse
-                              (and (= entity :hausgeld-payment) (:owner-id body))    :get-hausgeld-payments
-                              (and (= entity :hausgeld-payment) (:property-id body)) :get-hausgeld-payments
-                              (and (= entity :jahresabrechnung) (:property-id body) (:year body)) :get-jahresabrechnung
-                              :else (get entity->command entity))]
+              (let [command (resolve-query-command body)]
                 (if-not command
                   (cf/response-edn {:error :unknown-entity} {:status 400})
                   (js-await [result (controller {:command command
@@ -209,6 +216,34 @@
                             (if (:error result)
                               (cf/response-edn result {:status 400})
                               (cf/response-edn result {:status 200}))))))))
+
+(defn query-batch
+  "Returns a Reitit route handler for POST /query-batch: runs several /query-
+  style entity requests (same body shape each, see resolve-query-command) in
+  parallel over one HTTP round trip instead of the frontend firing one
+  /query call per entity — see app.core-ui.events/::query's batching layer,
+  the caller of this route. Body: {:queries [{:entity :apartment ...} ...]}.
+  Response: {:results [<same shape `query` would return for each, in the
+  same order, 200 either way — a per-item {:error ...} is still reported, so
+  the caller can tell an individual entity's read failing (e.g. feature-
+  gated) apart from the whole batch failing>]}."
+  [_core _storage controller]
+  (fn [{:keys [request user env]}]
+    (js-await [body (cf/request->edn request)]
+              (let [queries (:queries body)]
+                (if (or (not (sequential? queries)) (empty? queries))
+                  (cf/response-edn {:error :no-queries} {:status 400})
+                  (js-await [results (js/Promise.all
+                                      (into-array
+                                       (map (fn [q]
+                                              (if-let [command (resolve-query-command q)]
+                                                (controller {:command command
+                                                            :data    (dissoc q :entity)
+                                                            :user    user
+                                                            :env     env})
+                                                (js/Promise.resolve {:error :unknown-entity})))
+                                            queries)))]
+                            (cf/response-edn {:results (vec (array-seq results))} {:status 200})))))))
 
 ;; ── Live bank connection (FinTS) ─────────────────────────────────────────────
 ;; These bypass the generic `controller` command dispatch on purpose: the

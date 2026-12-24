@@ -116,20 +116,23 @@
                                :on-success      [::on-success form-id]
                                :on-failure      [::on-failure form-id]}})))
 
+(defn- auth-error?
+  [error]
+  (let [status   (:status error)
+        response (:response error)]
+    (or (= 401 status)
+        (= :unauthenticated (:error response))
+        (= :unauthorized    (:error response)))))
+
 (re-frame/reg-event-fx ::api-failure
   interceptors
   (fn [_ [_ on-failure error]]
-    (let [status    (:status error)
-          response  (:response error)
-          auth-err? (or (= 401 status)
-                        (= :unauthenticated (:error response))
-                        (= :unauthorized    (:error response)))]
-      (if auth-err?
-        ;; Full reset — see ::logout above.
-        {:db           {}
-         :rules/logout nil}
-        (when on-failure
-          {:dispatch (conj (if (vector? on-failure) on-failure [on-failure]) error)})))))
+    (if (auth-error? error)
+      ;; Full reset — see ::logout above.
+      {:db           {}
+       :rules/logout nil}
+      (when on-failure
+        {:dispatch (conj (if (vector? on-failure) on-failure [on-failure]) error)}))))
 
 (re-frame/reg-event-fx ::command
   (fn [{:keys [db]} [_ cmd-type data on-success on-failure]]
@@ -335,18 +338,73 @@
              :from-date   (aget data "fromDate")
              :to-date     (aget data "toDate")}))
 
+;; ── Query batching ───────────────────────────────────────────────────────────
+;; Dozens of call sites (every domain's ::load-X event) dispatch ::query
+;; independently — e.g. the dashboard's onLoadData fires ~20 of them
+;; back-to-back on mount. Rather than touch every call site, ::query itself
+;; just buffers its request; whichever buffered request is first to run
+;; schedules one microtask-deferred flush, so every ::query dispatched
+;; synchronously in the same burst (the common case — anything dispatched
+;; from a plain function body, as onLoadData's dispatches are) rides along
+;; in a single POST /api/query-batch instead of each firing its own
+;; /api/query round trip. Call sites keep the exact same
+;; (params on-success on-failure) signature and the exact same response
+;; shape their on-success/on-failure handlers already expect.
+
+(defonce ^:private query-batch-buffer (atom []))
+(defonce ^:private query-batch-scheduled? (atom false))
+
+(re-frame/reg-fx ::enqueue-query
+  (fn [{:keys [query on-success on-failure]}]
+    (swap! query-batch-buffer conj {:query query :on-success on-success :on-failure on-failure})
+    (when (compare-and-set! query-batch-scheduled? false true)
+      (.then (js/Promise.resolve nil)
+             (fn [_] (re-frame/dispatch [::flush-query-batch]))))))
+
 (re-frame/reg-event-fx ::query
-  (fn [{:keys [db]} [_ params on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/query")
-                    :params          params
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         8000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+  (fn [_ [_ params on-success on-failure]]
+    {::enqueue-query {:query params :on-success on-success :on-failure on-failure}}))
+
+(re-frame/reg-event-fx ::flush-query-batch
+  (fn [{:keys [db]} _]
+    (let [items (vec @query-batch-buffer)]
+      (reset! query-batch-buffer [])
+      (reset! query-batch-scheduled? false)
+      (when (seq items)
+        (let [token (get-in db [:user :token] "")]
+          {:http-xhrio {:method          :post
+                        :uri             (str (api-url) "/api/query-batch")
+                        :params          {:queries (mapv :query items)}
+                        :headers         {"Authorization" (str "Bearer " token)}
+                        :format          (ajax-edn/edn-request-format)
+                        :response-format (ajax-edn/edn-response-format)
+                        :timeout         20000
+                        :on-success      [::query-batch-success items]
+                        :on-failure      [::query-batch-http-failure items]}})))))
+
+(re-frame/reg-event-fx ::query-batch-success
+  ;; Each item's own result is routed to its on-success, UNLESS that one
+  ;; entity's read errored (e.g. feature-gated) — then its on-failure runs
+  ;; instead, matching what a standalone /api/query call would have done
+  ;; (a per-query {:error ...} there comes back as an HTTP 400, which fires
+  ;; on-failure, not on-success).
+  (fn [_ [_ items response]]
+    {:fx (->> (map vector items (:results response))
+              (keep (fn [[{:keys [on-success on-failure]} result]]
+                      (if (:error result)
+                        (when on-failure [:dispatch (conj (vec on-failure) {:response result})])
+                        (when on-success [:dispatch (conj (vec on-success) result)]))))
+              vec)}))
+
+(re-frame/reg-event-fx ::query-batch-http-failure
+  (fn [_ [_ items error]]
+    (if (auth-error? error)
+      {:db           {}
+       :rules/logout nil}
+      {:fx (->> items
+                (keep (fn [{:keys [on-failure]}]
+                        (when on-failure [:dispatch (conj (vec on-failure) error)])))
+                vec)})))
 
 ;; ── Email inbox ──────────────────────────────────────────────────────────────
 ;; The email list/detail live in a Durable Object, not the EAV store, so they

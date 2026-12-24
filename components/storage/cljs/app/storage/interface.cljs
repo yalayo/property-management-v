@@ -62,6 +62,11 @@
              (-> (eav/pull-entity+ db prefix eid)
                  (.then #(apply-pattern % pattern))))
 
+           :pull-many
+           (fn [eids pattern]
+             (-> (eav/pull-entities+ db prefix eids)
+                 (.then (fn [by-eid] (mapv #(apply-pattern (get by-eid % {:db/id %}) pattern) eids)))))
+
            :lookup        (fn [eid attr]   (eav/lookup+       db prefix eid attr))
            :as-of         (fn [eid tx-id]  (eav/as-of+        db prefix eid tx-id))
            :history       (fn [eid]        (eav/history+       db prefix eid))
@@ -109,6 +114,11 @@
              (fn [eid pattern]
                (-> (mem/pull-entity+ state eid)
                    (.then #(apply-pattern % pattern))))
+
+             :pull-many
+             (fn [eids pattern]
+               (-> (mem/pull-entities+ state eids)
+                   (.then (fn [by-eid] (mapv #(apply-pattern (get by-eid % {:db/id %}) pattern) eids)))))
 
              :lookup        (fn [eid attr]   (mem/lookup+       state eid attr))
              :as-of         (fn [eid tx-id]  (mem/as-of+        state eid tx-id))
@@ -165,9 +175,7 @@
   ([attrs tx-meta]   ((:transact-schema! @impl) attrs tx-meta)))
 
 (defn pull       [eid pattern]  ((:pull         @impl) eid pattern))
-(defn pull-many  [eids pattern]
-  (-> (js/Promise.all (into-array (map #(pull % pattern) eids)))
-      (.then (fn [results] (vec (array-seq results))))))
+(defn pull-many  [eids pattern] ((:pull-many    @impl) eids pattern))
 
 (defn entity     [eid]          ((:pull         @impl) eid '*))
 (defn lookup     [eid attr]     ((:lookup        @impl) eid attr))

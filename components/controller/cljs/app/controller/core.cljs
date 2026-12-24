@@ -32,8 +32,7 @@
     {:error :unauthorized}))
 
 (defn- pull-many+ [storage eids pattern]
-  (-> (js/Promise.all (into-array (map #((:pull storage) % pattern) eids)))
-      (.then (fn [results] (vec (array-seq results))))))
+  ((:pull-many storage) eids pattern))
 
 (defn- audit-base-meta
   "Actor info stamped onto every write's tx-meta: who (account email/id) in
