@@ -81,10 +81,12 @@ running and didn't error.
 
 ## Other scripts
 
+- `npm test` — unit tests for the pure functions in `ui/lib` (add new test
+  files to the `test` script in `package.json`).
 - `npm run check` — TypeScript type-check (`tsc`, no emit).
 - `cd ../cloudflare && npm test` — backend test suite (unit/integration/
-  fugato); see the repo root `CLAUDE.md`/`TESTING.md`. There is currently no
-  automated test runner for this frontend project itself — verify UI changes
-  by running the dev server and exercising the affected screens directly.
+  fugato); see the repo root `CLAUDE.md`/`TESTING.md`. This does not
+  cover the UI — verify UI changes by running the dev server and exercising
+  the affected screens directly.
 
 test-1:QaVerify-2026!

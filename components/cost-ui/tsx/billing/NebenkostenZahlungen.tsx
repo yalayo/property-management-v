@@ -114,7 +114,7 @@ export default function NebenkostenZahlungen({
       const marker = nkOutstandings.find((o: any) =>
         String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId && Number(o.year) === y) ?? null;
       const computed = computeTenantYearNet({
-        tenant, apartment, year: y, propertyCosts, aptCosts: aptCostsForApt, rentPayments: rentPaymentsForApt, lineMethod,
+        tenant, apartment, tenants, year: y, propertyCosts, aptCosts: aptCostsForApt, rentPayments: rentPaymentsForApt, lineMethod,
       });
       const owed = marker ? Number(marker.amount ?? 0) : (computed ?? 0);
       const settlements = nebenkostenSettlements.filter((s: any) =>

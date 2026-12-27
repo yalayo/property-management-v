@@ -2126,6 +2126,40 @@
                               {:ok true})))))))
 
 ;; ---------------------------------------------------------------------------
+;; NK-Explanation-View handlers — one record per time a landlord opens the
+;; explanation of a tenant's Nebenkostenabrechnung. Deliberately absent from
+;; features/command->feature and trial-gated-commands: opening it is possible
+;; for read-only users too, and must not silently go unrecorded.
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-all-nk-explanation-views! [storage user]
+  (with-org user
+    (fn [org-id]
+      (js-await [eids  ((:find-by-attr storage) :nk-explanation-view/organization-id org-id)
+                 views (pull-many+ storage eids '[*])]
+                {:nk-explanation-views views}))))
+
+(defn- handle-record-nk-explanation-view! [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [{:keys [apartment-id tenant-id year]} data]
+        (js-await [apartment ((:pull storage) apartment-id '*)
+                   tenant    ((:pull storage) tenant-id '*)]
+                  (if-not (and (= org-id (:apartment/organization-id apartment))
+                               (= org-id (:tenant/organization-id tenant)))
+                    {:error :not-found}
+                    (js-await [{:keys [tx-id]}
+                               ((:transact! storage)
+                                [{:db/type                             "nk-explanation-view"
+                                  :nk-explanation-view/organization-id org-id
+                                  :nk-explanation-view/apartment-id    apartment-id
+                                  :nk-explanation-view/tenant-id       tenant-id
+                                  :nk-explanation-view/year            year
+                                  :nk-explanation-view/viewed-at       (.now js/Date)
+                                  :nk-explanation-view/account-email   (:email user)}] nil)]
+                              {:tx-id tx-id})))))))
+
+;; ---------------------------------------------------------------------------
 ;; Tax-income / tax-expense handlers (Anlage V supplemental)
 ;; ---------------------------------------------------------------------------
 
@@ -4541,6 +4575,8 @@
     :get-all-nk-outstandings         (handle-get-all-nk-outstandings! storage user)
     :upsert-nk-outstanding           (handle-upsert-nk-outstanding! storage data user)
     :delete-nk-outstanding           (handle-delete-nk-outstanding! storage data user)
+    :get-all-nk-explanation-views    (handle-get-all-nk-explanation-views! storage user)
+    :record-nk-explanation-view      (handle-record-nk-explanation-view! storage data user)
     :get-all-tax-incomes             (handle-get-all-tax-incomes! storage user)
     :create-tax-income               (handle-create-tax-income! storage data user)
     :delete-tax-income               (handle-delete-tax-income! storage data user)

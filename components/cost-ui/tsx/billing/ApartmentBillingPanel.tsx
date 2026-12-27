@@ -8,9 +8,10 @@ import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
+import NebenkostenErklaerung from "./NebenkostenErklaerung";
 import {
-  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal, isLineSkipped,
-  calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
+  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal, isLineSkipped, resolveTenantLine,
+  displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
   computeTenantYearNet, tenantDisplayName, fmtGermanDate,
 } from "../../lib/nebenkostenCalc";
 
@@ -44,6 +45,10 @@ type Props = {
   nkOutstandings?: any[];
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  apartments?: any[];
+  allAptCosts?: any[];
+  nkExplanationViews?: any[];
+  onExplanationOpened?: (data: any) => void;
 };
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -66,6 +71,10 @@ export default function ApartmentBillingPanel({
   nkOutstandings = [],
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  apartments = [],
+  allAptCosts,
+  nkExplanationViews,
+  onExplanationOpened,
 }: Props) {
   const { t, i18n } = useTranslation("abrechnung");
   const [generating, setGenerating] = useState(false);
@@ -173,6 +182,9 @@ export default function ApartmentBillingPanel({
   const hasTenant = tenantsForApt.length > 0;
   const hasIban   = !!(property?.iban);
 
+  const tenantLine = (tenant: any, key: string) =>
+    resolveTenantLine({ key, tenant, apartment, tenants, year, propertyCosts, aptCosts, method: lineMethod(key) });
+
   // Per-tenant billing calculation (prorated days + cost breakdown + missing months)
   const perTenantInfo = useMemo(() => {
     const yearDays = isLeapYear(year) ? 366 : 365;
@@ -181,21 +193,9 @@ export default function ApartmentBillingPanel({
       const ratio  = days / yearDays;
       const months = tenantActiveMonthsFor(tenant, year);
       const missingMonths = months.filter(m => !paidMonths.has(m));
-      const tenantId = String(tenant.id);
       const costBreakdown = activeCostLines.map(key => {
-        const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && String(c["tenant-id"]) === tenantId) ?? null;
-        const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && c["tenant-id"] == null) ?? null;
-        const entry    = tenantEntry ?? baseEntry ?? null;
-        const value    = Number(entry?.value ?? 0);
-        const method   = lineMethod(key);
-        const propTotal  = effectiveCostVal(propertyCosts, key, year) ?? 0;
-        const verteiler  = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-        const anteil     = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-        const share = calcLineShare({
-          method, propTotal, verteiler, anteil, value, ratio,
-          isSpecial: isSpecialApt, specialKey: Number(specialKeyVal),
-        });
-        return { key, name: lineName(key), method, aptValue: value, share };
+        const line = tenantLine(tenant, key);
+        return { key, name: lineName(key), method: line.method, aptValue: line.value, share: line.share };
       });
       const proratedTotal = costBreakdown.reduce((sum, { share }) => sum + share, 0);
       const prepayment = months
@@ -209,7 +209,7 @@ export default function ApartmentBillingPanel({
       const canGenerate = hasIban && missingCostLines.length === 0 && missingMonths.length === 0;
       return { tenant, days, ratio, months, missingMonths, costBreakdown, proratedTotal, prepayment, net, canGenerate };
     });
-  }, [tenantsForApt, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, apartment]);
+  }, [tenantsForApt, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, apartment, tenants, propertyCosts, expenseTypeMethodMap]);
 
   // Selected tenant (clamped to valid range)
   const selectedInfo = perTenantInfo.length > 0
@@ -236,7 +236,7 @@ export default function ApartmentBillingPanel({
   // takes precedence over the recomputed net.
 
   const computeTenantNetForYear = (tenant: any, y: number): number | null =>
-    computeTenantYearNet({ tenant, apartment, year: y, propertyCosts, aptCosts, rentPayments, lineMethod });
+    computeTenantYearNet({ tenant, apartment, tenants, year: y, propertyCosts, aptCosts, rentPayments, lineMethod });
 
   /** tenantId → [{year, pending}] for prior years with an unpaid Nachzahlung. */
   const pendingPriorByTenant = useMemo(() => {
@@ -333,28 +333,17 @@ export default function ApartmentBillingPanel({
     if (!property || !apartment) return;
     setGenerating(true);
     try {
-      const { tenant, days, ratio, prepayment } = info;
+      const { tenant, days, prepayment } = info;
       const tenantId = String(tenant.id);
       const costLines: CostLineItem[] = activeCostLines.map(key => {
-        const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && String(c["tenant-id"]) === tenantId) ?? null;
-        const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && c["tenant-id"] == null) ?? null;
-        const aptEntry    = tenantEntry ?? baseEntry ?? null;
-        const method    = lineMethod(key);
-        const propTotal = effectiveCostVal(propertyCosts, key, year) ?? 0;
-        const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-        const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-        const fullShare = Number(aptEntry?.value ?? 0);
-        const share = calcLineShare({
-          method, propTotal, verteiler, anteil, value: fullShare, ratio,
-          isSpecial: isSpecialApt, specialKey: Number(specialKeyVal),
-        });
+        const { entry, method, propTotal, isSpecial, share } = tenantLine(tenant, key);
         return {
           name:       lineName(key),
           total:      propTotal > 0 ? propTotal : null,
           share,
-          verteiler:  displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler),
-          schluessel: displaySchluesselFor(isSpecialApt, method, aptEntry?.schluessel),
-          anteil:     displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, specialKeyVal),
+          verteiler:  displayVerteilerFor(isSpecial, method, entry?.verteiler),
+          schluessel: displaySchluesselFor(isSpecial, method, entry?.schluessel),
+          anteil:     displayAnteilFor(isSpecial, method, entry?.anteil, apartment?.["special-key"]),
         };
       });
 
@@ -825,6 +814,26 @@ export default function ApartmentBillingPanel({
                       {generating ? t("generating") : t("generate")}
                     </Button>
                   </div>
+
+                  <NebenkostenErklaerung
+                    year={year}
+                    property={property}
+                    apartment={apartment}
+                    tenant={selectedInfo.tenant}
+                    apartments={apartments}
+                    tenants={tenants}
+                    propertyCosts={propertyCosts}
+                    aptCosts={aptCosts}
+                    allAptCosts={allAptCosts}
+                    rentPayments={rentPayments}
+                    prior={pendingPriorByTenant.get(tenantId) ?? []}
+                    settled={totalSettled}
+                    lineKeys={activeCostLines}
+                    lineName={lineName}
+                    lineMethod={lineMethod}
+                    views={nkExplanationViews}
+                    onOpened={onExplanationOpened}
+                  />
 
                   {tenantSettlements.map((s: any) => (
                     <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">

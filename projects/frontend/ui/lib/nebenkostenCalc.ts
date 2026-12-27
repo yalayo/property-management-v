@@ -64,7 +64,7 @@ export type LineShareInput = {
   verteiler: number;
   anteil: number;
   value: number;       // the apartment's own stored entry.value (consumed/manual fallback)
-  ratio: number;        // tenant's occupancy ratio for the year (days / days-in-year)
+  ratio: number;        // tenant's occupancy ratio for the year (days / days-in-year), 1 if the Anteil already counts days
   isSpecial: boolean;   // apartment.special
   specialKey: number;   // apartment["special-key"], NaN if unset
 };
@@ -86,6 +86,69 @@ export function calcLineShare(i: LineShareInput): number {
     return (i.propTotal * i.anteil / i.verteiler) * i.ratio;
   }
   return i.value * i.ratio;
+}
+
+/**
+ * True when a person line's Anteil already counts days (residents × days lived
+ * there), so the occupancy ratio must not be applied again. Some entries hold a
+ * plain headcount instead (PendingTasksWidget's allocation dialog) and still
+ * need the ratio; a building total of at least one person-year can only be
+ * person-days. An entry shared by several tenants holds the whole apartment's
+ * person-days, so the ratio is what splits it between them.
+ */
+export function personShareIncludesDays(i: {
+  method: string; schluessel: any; verteiler: number; year: number; isSpecial: boolean; ownEntry: boolean; soleTenant: boolean;
+}): boolean {
+  // Schlüssel can be changed by hand: 400 on a "Wohnfläche" entry is m², not days.
+  const otherBasis = ["Wohnfläche", "MEA", "Wohneinheiten", "Verbraucht"].includes(i.schluessel);
+  return i.method === "person" && !otherBasis && !i.isSpecial
+    && i.verteiler >= (isLeapYear(i.year) ? 366 : 365)
+    && (i.ownEntry || i.soleTenant);
+}
+
+export type TenantLine = {
+  key: string;
+  entry: any | null;      // the stored apartment-cost entry used (tenant's own, else the shared one)
+  method: string;
+  propTotal: number;
+  verteiler: number;
+  anteil: number;
+  value: number;
+  isSpecial: boolean;
+  specialKey: number;
+  daysIncluded: boolean;  // Anteil already counts days, see personShareIncludesDays
+  share: number;
+};
+
+/**
+ * One cost line for one tenant/year: which stored entry applies and the
+ * resulting share. Every surface that shows or explains a tenant's amount goes
+ * through here. `aptCosts` must be this apartment's entries only; `tenants` may
+ * be the full list.
+ */
+export function resolveTenantLine(opts: {
+  key: string; tenant: any; apartment: any; tenants: any[]; year: number;
+  propertyCosts: any[]; aptCosts: any[]; method: string;
+}): TenantLine {
+  const { key, tenant, apartment, tenants, year, propertyCosts, aptCosts, method } = opts;
+  const forLine     = aptCosts.filter((c: any) => c.line === key && Number(c.year) === year);
+  const tenantEntry = forLine.find((c: any) => String(c["tenant-id"]) === String(tenant.id)) ?? null;
+  const baseEntry   = forLine.find((c: any) => c["tenant-id"] == null) ?? null;
+  const entry       = tenantEntry ?? baseEntry;
+  const propTotal   = effectiveCostVal(propertyCosts, key, year) ?? 0;
+  const verteiler   = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
+  const anteil      = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
+  const value       = Number(entry?.value ?? 0);
+  const isSpecial   = !!apartment?.special;
+  const specialKey  = Number(apartment?.["special-key"]);
+  const soleTenant  = tenants.filter((tn: any) =>
+    String(tn["apartment-id"]) === String(tenant["apartment-id"]) && tenantDaysInYear(tn, year) > 0).length <= 1;
+  const daysIncluded = personShareIncludesDays({
+    method, schluessel: entry?.schluessel, verteiler, year, isSpecial, ownEntry: tenantEntry?.anteil != null, soleTenant,
+  });
+  const ratio = daysIncluded ? 1 : tenantDaysInYear(tenant, year) / (isLeapYear(year) ? 366 : 365);
+  const share = calcLineShare({ method, propTotal, verteiler, anteil, value, ratio, isSpecial, specialKey });
+  return { key, entry, method, propTotal, verteiler, anteil, value, isSpecial, specialKey, daysIncluded, share };
 }
 
 /** Displayed Verteiler for a cost line — special apartments always show 100 except for Verbrauch. */
@@ -115,39 +178,25 @@ export function displayAnteilFor(isSpecial: boolean, method: string, rawAnteil: 
 export function computeTenantYearNet(opts: {
   tenant: any;
   apartment: any;
+  tenants: any[];
   year: number;
   propertyCosts: any[];
   aptCosts: any[];
   rentPayments: any[];
   lineMethod: (key: string) => string;
 }): number | null {
-  const { tenant, apartment, year, propertyCosts, aptCosts, rentPayments, lineMethod } = opts;
-  const days = tenantDaysInYear(tenant, year);
-  if (days <= 0) return null;
-  const yearDays = isLeapYear(year) ? 366 : 365;
-  const ratio = days / yearDays;
-  const tenantId = String(tenant.id);
+  const { tenant, apartment, tenants, year, propertyCosts, aptCosts, rentPayments, lineMethod } = opts;
+  if (tenantDaysInYear(tenant, year) <= 0) return null;
   const aptId = apartment?.id != null ? String(apartment.id) : null;
 
   const lineKeys = new Set<string>();
   propertyCosts.forEach((c: any) => { if (Number(c.year) <= year) lineKeys.add(c.line); });
   if (lineKeys.size === 0) return null;
 
-  const isSpecial  = !!apartment?.special;
-  const specialKey = Number(apartment?.["special-key"]);
-
   let prorated = 0;
   for (const key of lineKeys) {
     if (isLineSkipped(aptCosts, key, year)) continue;
-    const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && String(c["tenant-id"]) === tenantId) ?? null;
-    const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && c["tenant-id"] == null) ?? null;
-    const entry       = tenantEntry ?? baseEntry ?? null;
-    const value     = Number(entry?.value ?? 0);
-    const method    = lineMethod(key);
-    const propTotal = effectiveCostVal(propertyCosts, key, year) ?? 0;
-    const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-    const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-    prorated += calcLineShare({ method, propTotal, verteiler, anteil, value, ratio, isSpecial, specialKey });
+    prorated += resolveTenantLine({ key, tenant, apartment, tenants, year, propertyCosts, aptCosts, method: lineMethod(key) }).share;
   }
 
   const paidInY = new Set(

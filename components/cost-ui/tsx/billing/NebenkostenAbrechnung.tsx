@@ -6,9 +6,10 @@ import { Card, CardContent } from "../ui/card";
 import { Input } from "../ui/input";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
+import NebenkostenErklaerung from "./NebenkostenErklaerung";
 import { formatDate } from "../../lib/date";
 import {
-  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped,
+  isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped, resolveTenantLine,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
   computeTenantYearNet, tenantDisplayName, fmtGermanDate,
 } from "../../lib/nebenkostenCalc";
@@ -77,6 +78,9 @@ type Props = {
   nkOutstandings?: any[];
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  allAptCosts?: any[];
+  nkExplanationViews?: any[];
+  onExplanationOpened?: (data: any) => void;
   navContext?: { propertyId?: string; aptId?: string; nonce?: number } | null;
 };
 
@@ -114,6 +118,9 @@ export default function NebenkostenAbrechnung({
   nkOutstandings = [],
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  allAptCosts,
+  nkExplanationViews,
+  onExplanationOpened,
   navContext,
 }: Props) {
   const { t, i18n } = useTranslation("abrechnung");
@@ -313,6 +320,9 @@ export default function NebenkostenAbrechnung({
 
   // ── Per-tenant billing info ───────────────────────────────────────────────
 
+  const tenantLine = (tenant: any, key: string) =>
+    resolveTenantLine({ key, tenant, apartment: selectedApt, tenants, year, propertyCosts, aptCosts, method: lineMethod(key) });
+
   const perTenantInfo = useMemo(() => {
     const yearDays = isLeapYear(year) ? 366 : 365;
     return focusedTenants.map((tenant: any) => {
@@ -327,22 +337,9 @@ export default function NebenkostenAbrechnung({
       const tenantPersonDays = residents * days;
 
       // Per-line cost breakdown respecting distribution method
-      const tenantId = String(tenant.id);
       const costBreakdown = activeCostLines.map(key => {
-        // Prefer this tenant's entry; fall back to unscoped (legacy) entry
-        const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && String(c["tenant-id"]) === tenantId) ?? null;
-        const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && c["tenant-id"] == null) ?? null;
-        const entry       = tenantEntry ?? baseEntry ?? null;
-        const value    = Number(entry?.value ?? 0);
-        const method   = lineMethod(key);
-        const propTotal = effectiveCostValue(propertyCosts, key, year) ?? 0;
-        const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-        const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-        const share = calcLineShare({
-          method, propTotal, verteiler, anteil, value, ratio,
-          isSpecial: !!selectedApt?.special, specialKey: Number(selectedApt?.["special-key"]),
-        });
-        return { key, name: lineName(key), method, aptValue: value, share };
+        const line = tenantLine(tenant, key);
+        return { key, name: lineName(key), method: line.method, aptValue: line.value, share: line.share };
       });
 
       const proratedTotal = costBreakdown.reduce((sum, { share }) => sum + share, 0);
@@ -360,14 +357,14 @@ export default function NebenkostenAbrechnung({
 
       return { tenant, days, ratio, months, missingMonths, costBreakdown, proratedTotal, prepayment, net, canGenerate };
     });
-  }, [focusedTenants, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, expenseTypeMethodMap, selectedApt]);
+  }, [focusedTenants, year, paidMonths, rentPayments, activeCostLines, aptCosts, hasIban, missingCostLines, expenseTypeMethodMap, selectedApt, tenants, propertyCosts]);
 
   // ── Pending Nachzahlungen from previous years ─────────────────────────────
   // Recomputes each prior year's net (same share logic as perTenantInfo) and
   // subtracts recorded settlement payments; only positive remainders count.
 
   const computeTenantNetForYear = (tenant: any, y: number): number | null =>
-    computeTenantYearNet({ tenant, apartment: selectedApt, year: y, propertyCosts, aptCosts, rentPayments, lineMethod });
+    computeTenantYearNet({ tenant, apartment: selectedApt, tenants, year: y, propertyCosts, aptCosts, rentPayments, lineMethod });
 
   /** tenantId → [{year, pending}] for prior years with an unpaid Nachzahlung.
    *  An explicit nk-outstanding marker fixes the amount at marking time and
@@ -479,31 +476,18 @@ export default function NebenkostenAbrechnung({
     if (!selectedProperty || !selectedApt) return;
     setGenerating(true);
     try {
-      const { tenant, days, ratio, prepayment } = info;
+      const { tenant, days, prepayment } = info;
 
       const tenantIdForPdf = String(tenant.id);
       const costLines: CostLineItem[] = activeCostLines.map(key => {
-        const tenantEntry = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && String(c["tenant-id"]) === tenantIdForPdf) ?? null;
-        const baseEntry   = aptCosts.find((c: any) => c.line === key && Number(c.year) === year && c["tenant-id"] == null) ?? null;
-        const aptEntry    = tenantEntry ?? baseEntry ?? null;
-        const method    = lineMethod(key);
-        const propTotal = effectiveCostValue(propertyCosts, key, year) ?? 0;
-        const verteiler = Number(tenantEntry?.verteiler ?? baseEntry?.verteiler ?? 0);
-        const anteil    = Number(tenantEntry?.anteil    ?? baseEntry?.anteil    ?? 0);
-        const fullShare = Number(aptEntry?.value ?? 0);
-        const isSpecialApt = !!selectedApt?.special;
-        const specialKeyVal = selectedApt?.["special-key"];
-        const share = calcLineShare({
-          method, propTotal, verteiler, anteil, value: fullShare, ratio,
-          isSpecial: isSpecialApt, specialKey: Number(specialKeyVal),
-        });
+        const { entry, method, propTotal, isSpecial, share } = tenantLine(tenant, key);
         return {
           name:       lineName(key),
           total:      propTotal > 0 ? propTotal : null,
           share,
-          verteiler:  displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler),
-          schluessel: displaySchluesselFor(isSpecialApt, method, aptEntry?.schluessel),
-          anteil:     displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, specialKeyVal),
+          verteiler:  displayVerteilerFor(isSpecial, method, entry?.verteiler),
+          schluessel: displaySchluesselFor(isSpecial, method, entry?.schluessel),
+          anteil:     displayAnteilFor(isSpecial, method, entry?.anteil, selectedApt?.["special-key"]),
         };
       });
 
@@ -1090,6 +1074,28 @@ export default function NebenkostenAbrechnung({
                           <FileText className="h-3.5 w-3.5" />
                           {generating ? t("generating") : t("generate")}
                         </Button>
+                      </div>
+
+                      <div className="px-4 pb-2">
+                        <NebenkostenErklaerung
+                          year={year}
+                          property={selectedProperty}
+                          apartment={selectedApt}
+                          tenant={info.tenant}
+                          apartments={apartments}
+                          tenants={tenants}
+                          propertyCosts={propertyCosts}
+                          aptCosts={aptCosts}
+                          allAptCosts={allAptCosts}
+                          rentPayments={rentPayments}
+                          prior={pendingPriorForTenant}
+                          settled={totalSettled}
+                          lineKeys={activeCostLines}
+                          lineName={lineName}
+                          lineMethod={lineMethod}
+                          views={nkExplanationViews}
+                          onOpened={onExplanationOpened}
+                        />
                       </div>
 
                       {/* Outstanding balances from previous years — folded into the Nachzahlung/Gutschrift above */}

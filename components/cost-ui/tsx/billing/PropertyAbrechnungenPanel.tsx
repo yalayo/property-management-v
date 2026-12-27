@@ -58,6 +58,8 @@ type Props = {
   onDeleteNebenkostenSettlement?: (id: string) => void;
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  nkExplanationViews?: any[];
+  onExplanationOpened?: (data: any) => void;
 };
 
 export default function PropertyAbrechnungenPanel({
@@ -78,6 +80,8 @@ export default function PropertyAbrechnungenPanel({
   onDeleteNebenkostenSettlement,
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  nkExplanationViews,
+  onExplanationOpened,
 }: Props) {
   const { t } = useTranslation("abrechnung");
   const { t: tCosts } = useTranslation("costs");
@@ -253,6 +257,10 @@ export default function PropertyAbrechnungenPanel({
           nkOutstandings={nkOutstandings}
           onMarkNkOutstanding={onMarkNkOutstanding}
           onUnmarkNkOutstanding={onUnmarkNkOutstanding}
+          apartments={apartments}
+          allAptCosts={aptCosts}
+          nkExplanationViews={nkExplanationViews}
+          onExplanationOpened={onExplanationOpened}
         />
       </div>
     );

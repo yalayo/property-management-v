@@ -700,3 +700,33 @@
  ::nk-outstanding-error
  (fn [db _]
    (assoc-in db [:nk-outstandings :saving?] false)))
+
+;; ── NK explanation views (who opened a tenant's explanation, and when) ────
+
+(re-frame/reg-event-fx
+ ::load-nk-explanation-views
+ (fn [_ _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :nk-explanation-view}
+               [::nk-explanation-views-loaded]
+               [::nk-explanation-view-error]]}))
+
+(re-frame/reg-event-db
+ ::nk-explanation-views-loaded
+ (fn [db [_ {:keys [nk-explanation-views]}]]
+   (assoc-in db [:nk-explanation-views :list] (or nk-explanation-views []))))
+
+(re-frame/reg-event-fx
+ ::record-nk-explanation-view
+ (fn [_ [_ data]]
+   {:dispatch [:app.core-ui.events/command
+               :record-nk-explanation-view
+               data
+               [::load-nk-explanation-views]
+               [::nk-explanation-view-error]]}))
+
+(re-frame/reg-event-db
+ ::nk-explanation-view-error
+ (fn [db [_ error]]
+   (js/console.error "NK explanation view:" (clj->js error))
+   db))

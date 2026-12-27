@@ -145,3 +145,8 @@
  ::nk-outstandings
  (fn [db _]
    (get-in db [:nk-outstandings :list] [])))
+
+(re-frame/reg-sub
+ ::nk-explanation-views
+ (fn [db _]
+   (get-in db [:nk-explanation-views :list] [])))

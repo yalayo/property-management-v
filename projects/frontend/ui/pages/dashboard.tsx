@@ -781,6 +781,8 @@ export default function Dashboard(props) {
                 onDeleteNebenkostenSettlement={props.onDeleteNebenkostenSettlement}
                 onMarkNkOutstanding={props.onMarkNkOutstanding}
                 onUnmarkNkOutstanding={props.onUnmarkNkOutstanding}
+                nkExplanationViews={props.nkExplanationViews}
+                onExplanationOpened={props.onExplanationOpened}
               />
             ) : (
               <PropertyList
@@ -850,6 +852,9 @@ export default function Dashboard(props) {
               nkOutstandings={props.nkOutstandings}
               onMarkNkOutstanding={props.onMarkNkOutstanding}
               onUnmarkNkOutstanding={props.onUnmarkNkOutstanding}
+              allAptCosts={props.allAptCosts}
+              nkExplanationViews={props.nkExplanationViews}
+              onExplanationOpened={props.onExplanationOpened}
               navContext={navContext}
             />
           )}

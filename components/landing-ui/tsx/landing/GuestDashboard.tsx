@@ -589,6 +589,7 @@ export default function GuestDashboard({ guestUser, onGuestUserChange, onSignUp 
             tenants={guestUser.tenants.map(tenantToComp)}
             costs={guestUser.costs ?? []}
             aptCosts={(guestUser.aptCosts ?? []).filter(c => !abrAptId || c["apartment-id"] === abrAptId)}
+            allAptCosts={guestUser.aptCosts ?? []}
             rentPayments={(guestUser.rentPayments ?? []).filter(r => !abrAptId || r["apartment-id"] === abrAptId)}
             expenseTypes={guestUser.expenseTypes ?? []}
             onLoadCosts={() => setAbrAptId(null)}

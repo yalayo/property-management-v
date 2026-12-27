@@ -57,6 +57,8 @@ type Props = {
   onDeleteNebenkostenSettlement?: (id: string) => void;
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  nkExplanationViews?: any[];
+  onExplanationOpened?: (data: any) => void;
   onBack: () => void;
   onViewApartment?: (aptId: any) => void;
   onViewTenant?: (tenantId: any) => void;
@@ -605,6 +607,8 @@ export default function PropertyDetail({
   onDeleteNebenkostenSettlement,
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  nkExplanationViews,
+  onExplanationOpened,
   onBack,
   onViewApartment,
   onViewTenant,
@@ -818,6 +822,8 @@ export default function PropertyDetail({
             onDeleteNebenkostenSettlement={onDeleteNebenkostenSettlement}
             onMarkNkOutstanding={onMarkNkOutstanding}
             onUnmarkNkOutstanding={onUnmarkNkOutstanding}
+            nkExplanationViews={nkExplanationViews}
+            onExplanationOpened={onExplanationOpened}
           />
         </TabsContent>
 

@@ -31,6 +31,7 @@
                persons-changes on-add-persons-change on-delete-persons-change
                nk-settlements on-delete-nk-settlement on-add-nk-settlement
                nk-outstandings on-mark-nk-outstanding on-unmark-nk-outstanding
+               all-apt-costs nk-explanation-views on-explanation-opened
                contract-templates contract-template-paragraphs on-assign-contract-template
                is-read-only? market _on-go-back]}]
     (let [apartments           @(re-frame/subscribe [::subs/apartments])
@@ -122,6 +123,9 @@
           :nkOutstandings          (clj->js (or nk-outstandings []))
           :onMarkNkOutstanding     on-mark-nk-outstanding
           :onUnmarkNkOutstanding   on-unmark-nk-outstanding
+          :allAptCosts             (clj->js (or all-apt-costs []))
+          :nkExplanationViews      (clj->js (or nk-explanation-views []))
+          :onExplanationOpened     on-explanation-opened
           :contractTemplates           (clj->js (or contract-templates []))
           :contractTemplateParagraphs  (clj->js (or contract-template-paragraphs []))
           :onAssignContractTemplate    on-assign-contract-template

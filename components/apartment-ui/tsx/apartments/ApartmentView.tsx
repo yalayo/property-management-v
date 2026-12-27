@@ -173,6 +173,9 @@ type Props = {
   nkOutstandings?: any[];
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  allAptCosts?: any[];
+  nkExplanationViews?: any[];
+  onExplanationOpened?: (data: any) => void;
   garages?: any[];
   contractTemplates?: any[];
   contractTemplateParagraphs?: any[];
@@ -380,6 +383,9 @@ export default function ApartmentView({
   nkOutstandings = [],
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  allAptCosts,
+  nkExplanationViews,
+  onExplanationOpened,
   garages = [],
   contractTemplates = [],
   contractTemplateParagraphs = [],
@@ -2651,6 +2657,10 @@ export default function ApartmentView({
           nkOutstandings={nkOutstandings}
           onMarkNkOutstanding={onMarkNkOutstanding}
           onUnmarkNkOutstanding={onUnmarkNkOutstanding}
+          apartments={apartments}
+          allAptCosts={allAptCosts}
+          nkExplanationViews={nkExplanationViews}
+          onExplanationOpened={onExplanationOpened}
         />
       )}
 

@@ -115,6 +115,7 @@
    :persons-change        :get-all-residents-count-changes
    :nk-settlement         :get-all-nebenkosten-settlements
    :nk-outstanding        :get-all-nk-outstandings
+   :nk-explanation-view   :get-all-nk-explanation-views
    :tax-income            :get-all-tax-incomes
    :tax-expense           :get-all-tax-expenses
    :uk-rental-income      :get-all-uk-rental-incomes

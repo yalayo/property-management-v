@@ -187,6 +187,14 @@
         nk-settlements       @(re-frame/subscribe [::cost-subs/nebenkosten-settlements])
         nk-settlements-saving? @(re-frame/subscribe [::cost-subs/nk-settlements-saving?])
         nk-outstandings      @(re-frame/subscribe [::cost-subs/nk-outstandings])
+        nk-explanation-views @(re-frame/subscribe [::cost-subs/nk-explanation-views])
+        on-explanation-opened (fn [data]
+                                (let [d (js->clj data :keywordize-keys true)]
+                                  (re-frame/dispatch
+                                   [::cost-events/record-nk-explanation-view
+                                    {:apartment-id (:apartmentId d)
+                                     :tenant-id    (:tenantId d)
+                                     :year         (:year d)}])))
         tax-incomes          @(re-frame/subscribe [::tax-subs/tax-incomes])
         tax-expenses         @(re-frame/subscribe [::tax-subs/tax-expenses])
         tax-maintenances     @(re-frame/subscribe [::tax-subs/maintenances])
@@ -273,6 +281,7 @@
                                  (re-frame/dispatch [::tenant-events/load-residents-count-changes])
                                  (re-frame/dispatch [::cost-events/load-nebenkosten-settlements])
                                  (re-frame/dispatch [::cost-events/load-nk-outstandings])
+                                 (re-frame/dispatch [::cost-events/load-nk-explanation-views])
                                  (re-frame/dispatch [::tax-events/load-tax-incomes])
                                  (re-frame/dispatch [::tax-events/load-tax-expenses])
                                  (when (= "UK" user-market)
@@ -461,6 +470,9 @@
                                                                                      :amount       (:amount d)
                                                                                      :date         (:date d)
                                                                                      :notes        (:notes d)}]))))
+                                               :all-apt-costs               all-apt-costs
+                                               :nk-explanation-views        nk-explanation-views
+                                               :on-explanation-opened       on-explanation-opened
                                                :nk-outstandings             nk-outstandings
                                                :on-mark-nk-outstanding      (when can-create?
                                                                               (fn [data]
@@ -1103,6 +1115,8 @@
                (fn [id]
                  (re-frame/dispatch [::cost-events/delete-nebenkosten-settlement id])))
            :nkOutstandings nk-outstandings
+           :nkExplanationViews  (clj->js nk-explanation-views)
+           :onExplanationOpened on-explanation-opened
            :onMarkNkOutstanding
              (when can-create?
                (fn [data]
