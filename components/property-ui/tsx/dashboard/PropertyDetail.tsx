@@ -1,16 +1,18 @@
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Building2, User, Warehouse, Search, Plus } from "lucide-react";
+import { ChevronLeft, Plus } from "lucide-react";
 import { Button } from "../ui/button";
 import { Card, CardContent } from "../ui/card";
-import { Badge } from "../ui/badge";
-import { Input } from "../ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Dialog, DialogContent } from "../ui/dialog";
 import AddTenantForm from "../tenants/AddTenant";
 import AddApartment from "../apartments/AddApartment";
 import AddGarage from "../apartments/AddGarage";
-import { getApartmentsForProperty, getTenantsForPropertyApartments, getApartmentCode } from "../../lib/propertyUtils";
+import ApartmentsGrid from "../apartments/ApartmentsGrid";
+import GaragesGrid from "../apartments/GaragesGrid";
+import TenantsGrid from "../tenants/TenantsGrid";
+import { getApartmentsForProperty, getTenantsForPropertyApartments } from "../../lib/propertyUtils";
+import { entityId, occupancyOf } from "../../lib/occupancy";
 import PropertyNebenkostenPanel from "../billing/PropertyNebenkostenPanel";
 import PropertyAbrechnungenPanel from "../billing/PropertyAbrechnungenPanel";
 import PropertyControllingPanel from "./PropertyControllingPanel";
@@ -76,6 +78,14 @@ type Props = {
   garagesSaving?: boolean;
   onAddGarage?: (propertyId: string, data: { code: string; flaeche?: string; monthlyRent?: string; tenantId?: string }) => void;
   onViewGarage?: (garageId: string) => void;
+  onAssignGarageTenant?: (garageId: any, tenantId: string) => void;
+  tenantMieten?: any[];
+  onboardingsByApartment?: Record<string, { status: string; email: string }>;
+  /** The same assign-tenant dialog as on the Wohnungen screen. */
+  onAssignTenant?: (aptId: any) => void;
+  isAssignDialogOpen?: boolean;
+  onCloseAssignDialog?: () => void;
+  assignDialogContent?: React.ReactNode;
   /** Objekt-Controlling — current-month liquidity dashboard. Not market-
    *  restricted; gated purely by the "section-controlling" feature flag. */
   controllingEnabled?: boolean;
@@ -94,9 +104,16 @@ type Props = {
 
 // ── Apartments tab ────────────────────────────────────────────────────────────
 
-function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartment, onAddApartment, aptsSaving, isReadOnly, autoOpenAddApartment }: {
+function ApartmentsTab({ apartments, tenants, garages, tenantMieten, onboardingsByApartment, t, tApts, propertyId, onViewApartment, onAssignTenant, isAssignDialogOpen, onCloseAssignDialog, assignDialogContent, onAddApartment, aptsSaving, isReadOnly, autoOpenAddApartment }: {
   apartments: any[];
   tenants: any[];
+  garages: any[];
+  tenantMieten?: any[];
+  onboardingsByApartment?: Record<string, { status: string; email: string }>;
+  onAssignTenant?: (aptId: any) => void;
+  isAssignDialogOpen?: boolean;
+  onCloseAssignDialog?: () => void;
+  assignDialogContent?: React.ReactNode;
   t: (key: string) => string;
   tApts: (key: string, opts?: any) => string;
   propertyId: string;
@@ -113,31 +130,16 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
   useEffect(() => {
     if (autoOpenAddApartment) setAddOpen(true);
   }, [autoOpenAddApartment]);
-  const [filterText, setFilterText] = useState("");
+
+  // The open dialog is kept in the persisted app state; don't let one from an earlier visit pop up.
+  useEffect(() => { onCloseAssignDialog?.(); }, []);
+
   const [newCode, setNewCode] = useState("");
   const [newWohnflaeche, setNewWohnflaeche] = useState("");
   const [newStrom, setNewStrom] = useState("");
   const [newWasser, setNewWasser] = useState<string[]>([]);
   const [newSpecial, setNewSpecial] = useState(false);
   const [newSpecialKey, setNewSpecialKey] = useState("");
-
-  const lowerFilter = filterText.toLowerCase();
-  const filteredApartments = filterText
-    ? apartments.filter((apt: any) => {
-        const code = (apt["apartment/code"] ?? apt.code ?? "").toLowerCase();
-        if (code.includes(lowerFilter)) return true;
-        const aptId = apt.id ?? apt["db/id"];
-        const aptTenants = tenants.filter((tn: any) => {
-          const raw = tn["apartment-id"];
-          const tid = raw != null && typeof raw === "object" ? (raw.id ?? raw["db/id"]) : raw;
-          return String(tid) === String(aptId);
-        });
-        const activeTenant = aptTenants.find((tn: any) => !tn["end-date"] || new Date(tn["end-date"]) >= new Date());
-        if (!activeTenant) return false;
-        const name = [activeTenant["first-name"], activeTenant["last-name"]].filter(Boolean).join(" ") || activeTenant.name || "";
-        return name.toLowerCase().includes(lowerFilter);
-      })
-    : apartments;
 
   const resetForm = () => {
     setNewCode("");
@@ -164,24 +166,6 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
-          <Input
-            placeholder={tApts("searchPlaceholder", { defaultValue: "Code oder Mieter…" })}
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            className="pl-8 h-9"
-          />
-        </div>
-        {!isReadOnly && onAddApartment && (
-          <Button size="sm" onClick={() => setAddOpen(true)}>
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            {tApts("addApartment")}
-          </Button>
-        )}
-      </div>
-
       <Dialog open={addOpen} onOpenChange={(open) => { setAddOpen(open); if (!open) resetForm(); }}>
         <DialogContent className="sm:max-w-lg">
           <AddApartment
@@ -206,75 +190,45 @@ function ApartmentsTab({ apartments, tenants, t, tApts, propertyId, onViewApartm
         </DialogContent>
       </Dialog>
 
-      {apartments.length === 0 ? (
-        <div className="text-center py-10 text-sm text-muted-foreground">
-          {t("noApartmentsInProperty")}
-        </div>
-      ) : filteredApartments.length === 0 ? (
-        <div className="text-center py-10 text-sm text-muted-foreground">
-          {t("noResults", { defaultValue: "Keine Treffer" })}
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredApartments.map((apt: any, index: number) => {
-            const aptId = apt.id ?? apt["db/id"];
-            const code = apt["apartment/code"] ?? apt.code ?? "—";
-            const aptTenants = tenants.filter((tn: any) => {
-              const raw = tn["apartment-id"];
-              const tid = raw != null && typeof raw === "object" ? (raw.id ?? raw["db/id"]) : raw;
-              return String(tid) === String(aptId);
-            });
-            const today = new Date();
-            // "Belegt" is derived from whether a tenant's start/end dates actually
-            // cover today — not from a separately-stored apartment flag, which can
-            // go stale (e.g. a lease ending without the flag being flipped back).
-            const activeTenant = aptTenants.find((tn: any) =>
-              (!tn["start-date"] || new Date(tn["start-date"]) <= today) &&
-              (!tn["end-date"]   || new Date(tn["end-date"])   >= today));
-            const occupied: boolean = !!activeTenant;
+      <Dialog open={!!isAssignDialogOpen} onOpenChange={(open) => { if (!open) onCloseAssignDialog?.(); }}>
+        <DialogContent>{assignDialogContent}</DialogContent>
+      </Dialog>
 
-            return (
-              <Card key={aptId ?? `apt-${index}`} className="overflow-hidden">
-                <CardContent className="pt-4 pb-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <button
-                      className="font-semibold text-left hover:underline hover:text-primary leading-tight"
-                      onClick={() => onViewApartment?.(aptId)}
-                    >
-                      {tApts("apartment", { code })}
-                    </button>
-                    <Badge variant={occupied ? "default" : "secondary"} className="text-xs shrink-0 ml-2">
-                      {occupied ? tApts("occupied") : tApts("available")}
-                    </Badge>
-                  </div>
-                  {activeTenant ? (
-                    <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                      <User className="h-3.5 w-3.5 shrink-0" />
-                      <span>{[activeTenant["first-name"], activeTenant["last-name"]].filter(Boolean).join(" ") || activeTenant.name || "—"}</span>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground italic">{tApts("vacantMessage")}</p>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      <ApartmentsGrid
+        apartments={apartments}
+        tenants={tenants}
+        garages={garages}
+        tenantMieten={tenantMieten}
+        onboardingsByApartment={onboardingsByApartment}
+        isReadOnly={isReadOnly}
+        onSelectApartment={onViewApartment}
+        onAssignTenant={onAssignTenant}
+        action={!isReadOnly && onAddApartment && (
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" />
+            {tApts("addApartment")}
+          </Button>
+        )}
+        empty={
+          <div className="text-center py-10 text-sm text-muted-foreground">
+            {t("noApartmentsInProperty")}
+          </div>
+        }
+      />
     </div>
   );
 }
 
 // ── Tenants tab ───────────────────────────────────────────────────────────────
 
-function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tTenants, tCommon, onViewTenant, onAddTenant, tenantsSaving, isReadOnly, autoOpenAddTenant }: {
+function TenantsTab({ tenants, allTenants, propertyApartments, garages, tenantMieten, t, tTenants, onViewTenant, onAddTenant, tenantsSaving, isReadOnly, autoOpenAddTenant }: {
   tenants: any[];
   allTenants: any[];
   propertyApartments: any[];
-  apartments: any[];
+  garages: any[];
+  tenantMieten?: any[];
   t: (key: string) => string;
   tTenants: (key: string, opts?: any) => string;
-  tCommon: (key: string) => string;
   onViewTenant?: (tenantId: any) => void;
   onAddTenant?: (data: any) => void;
   tenantsSaving?: boolean;
@@ -290,35 +244,15 @@ function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tT
     if (autoOpenAddTenant) setAddOpen(true);
   }, [autoOpenAddTenant?.nonce]);
 
-  // Derive "occupied" from active tenancy dates (same rule as the Wohnungen tab),
-  // not from the separately-stored apartment flag, which can go stale.
-  const today = new Date();
-  const isApartmentOccupiedToday = (aptId: any) => tenants.some((tn: any) => {
-    const raw = tn["apartment-id"];
-    const tid = raw != null && typeof raw === "object" ? (raw.id ?? raw["db/id"]) : raw;
-    if (String(tid) !== String(aptId)) return false;
-    return (!tn["start-date"] || new Date(tn["start-date"]) <= today)
-      && (!tn["end-date"]   || new Date(tn["end-date"])   >= today);
-  });
-
   const aptOptions = propertyApartments
-    .filter((apt: any) => !isApartmentOccupiedToday(apt["db/id"] ?? apt.id))
+    .filter((apt: any) => !occupancyOf(apt, tenants).current)
     .map((apt: any) => ({
-      id: apt["db/id"] ?? apt.id,
+      id: entityId(apt),
       code: apt["apartment/code"] ?? apt.code ?? "—",
     }));
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        {!isReadOnly && onAddTenant && (
-          <Button size="sm" onClick={() => setAddOpen(true)}>
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            {tTenants("addTenant")}
-          </Button>
-        )}
-      </div>
-
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>
           <AddTenantForm
@@ -332,62 +266,35 @@ function TenantsTab({ tenants, allTenants, propertyApartments, apartments, t, tT
         </DialogContent>
       </Dialog>
 
-      {tenants.length === 0 ? (
-        <div className="text-center py-10 text-sm text-muted-foreground">
-          {t("noTenantsInProperty")}
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {tenants.map((tenant: any) => {
-            const id = tenant["db/id"] ?? tenant.id;
-            const fullName = [tenant["first-name"], tenant["last-name"]].filter(Boolean).join(" ") || tenant.name || "—";
-            const aptCode = getApartmentCode(apartments, tenant["apartment-id"]);
-            const isActive = !tenant["end-date"] || new Date(tenant["end-date"]) >= new Date();
-
-            return (
-              <Card key={id} className="overflow-hidden">
-                <CardContent className="pt-4 pb-3 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <button
-                      className="font-semibold text-left hover:underline hover:text-primary leading-tight"
-                      onClick={() => onViewTenant?.(id)}
-                    >
-                      {fullName}
-                    </button>
-                    <Badge variant={isActive ? "default" : "secondary"} className="text-xs shrink-0 ml-2">
-                      {isActive ? tTenants("active") : tTenants("past")}
-                    </Badge>
-                  </div>
-                  {tenant.email && (
-                    <p className="text-xs text-muted-foreground">{tenant.email}</p>
-                  )}
-                  {aptCode && (
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Building2 className="h-3 w-3 shrink-0" />
-                      <span>{aptCode}</span>
-                    </div>
-                  )}
-                  {tenant["start-date"] && (
-                    <p className="text-xs text-muted-foreground">
-                      {tenant["end-date"]
-                        ? tTenants("fromTo", { from: formatDate(tenant["start-date"]), to: formatDate(tenant["end-date"]) })
-                        : tTenants("from", { from: formatDate(tenant["start-date"]) })}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      <TenantsGrid
+        tenants={tenants}
+        apartments={propertyApartments}
+        garages={garages}
+        tenantMieten={tenantMieten}
+        onManageTenant={onViewTenant}
+        action={!isReadOnly && onAddTenant && (
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" />
+            {tTenants("addTenant")}
+          </Button>
+        )}
+        empty={
+          <div className="text-center py-10 text-sm text-muted-foreground">
+            {t("noTenantsInProperty")}
+          </div>
+        }
+      />
     </div>
   );
 }
 
 // ── Garages tab ───────────────────────────────────────────────────────────────
 
-function GaragesTab({ garages, propertyId, tenants, properties, onAddGarage, onViewGarage, garagesSaving, isReadOnly }: {
+function GaragesTab({ garages, propertyId, apartments, tenants, properties, tGarages, onAddGarage, onViewGarage, onAssignGarageTenant, garagesSaving, isReadOnly }: {
   garages: any[];
+  apartments: any[];
+  tGarages: (key: string) => string;
+  onAssignGarageTenant?: (garageId: any, tenantId: string) => void;
   propertyId: string;
   tenants: any[];
   properties: any[];
@@ -418,15 +325,6 @@ function GaragesTab({ garages, propertyId, tenants, properties, onAddGarage, onV
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        {!isReadOnly && onAddGarage && (
-          <Button size="sm" onClick={() => setAddOpen(true)}>
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            {"Garage hinzufügen"}
-          </Button>
-        )}
-      </div>
-
       <Dialog open={addOpen} onOpenChange={(open) => { setAddOpen(open); if (!open) reset(); }}>
         <DialogContent className="sm:max-w-lg">
           <AddGarage
@@ -448,52 +346,26 @@ function GaragesTab({ garages, propertyId, tenants, properties, onAddGarage, onV
         </DialogContent>
       </Dialog>
 
-      {garages.length === 0 ? (
-        <div className="text-center py-10 text-sm text-muted-foreground">
-          {"Noch keine Garagen für dieses Objekt"}
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {garages.map((g: any) => {
-            const gId       = g.id ?? g["db/id"];
-            const gCode     = g.code ?? "—";
-            const occupied  = !!(g.occupied);
-            const flaeche   = g.flaeche != null ? parseFloat(String(g.flaeche)) : null;
-            const monthlyRent = g["monthly-rent"] ?? g.monthlyRent;
-            const tenantName  = g["tenant-name"] ?? null;
-            return (
-              <Card key={gId} className="overflow-hidden">
-                <CardContent className="pt-4 pb-3 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <button
-                      className="font-semibold text-left hover:underline hover:text-primary leading-tight flex items-center gap-1.5"
-                      onClick={() => onViewGarage?.(String(gId))}
-                    >
-                      <Warehouse className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                      {gCode}
-                    </button>
-                    <Badge variant={occupied ? "default" : "secondary"} className="text-xs shrink-0 ml-2">
-                      {occupied ? "Belegt" : "Frei"}
-                    </Badge>
-                  </div>
-                  {tenantName && (
-                    <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                      <User className="h-3.5 w-3.5 shrink-0" />
-                      <span>{tenantName}</span>
-                    </div>
-                  )}
-                  {(flaeche != null || monthlyRent != null) && (
-                    <div className="flex gap-3 text-xs text-muted-foreground">
-                      {flaeche != null && <span>{flaeche.toLocaleString("de-DE")} m²</span>}
-                      {monthlyRent != null && <span>€ {parseFloat(String(monthlyRent)).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / Mo.</span>}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+      <GaragesGrid
+        garages={garages}
+        tenants={tenants}
+        apartments={apartments}
+        isReadOnly={isReadOnly}
+        isSaving={garagesSaving}
+        onSelectGarage={onViewGarage}
+        onAssignTenant={onAssignGarageTenant}
+        action={!isReadOnly && onAddGarage && (
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" />
+            {tGarages("add")}
+          </Button>
+        )}
+        empty={
+          <div className="text-center py-10 text-sm text-muted-foreground">
+            {tGarages("noneInProperty")}
+          </div>
+        }
+      />
     </div>
   );
 }
@@ -622,6 +494,13 @@ export default function PropertyDetail({
   garagesSaving,
   onAddGarage,
   onViewGarage,
+  onAssignGarageTenant,
+  tenantMieten,
+  onboardingsByApartment,
+  onAssignTenant,
+  isAssignDialogOpen,
+  onCloseAssignDialog,
+  assignDialogContent,
   controllingEnabled = false,
   recurringExpenses,
   cashflowEntries,
@@ -636,7 +515,7 @@ export default function PropertyDetail({
   onLoadMonthlyOverview,
 }: Props) {
   const { t, i18n } = useTranslation("costs");
-  const { t: tCommon } = useTranslation("common");
+  const { t: tGarages } = useTranslation("garages");
   const { t: tApts } = useTranslation("apartments");
   const { t: tTenants } = useTranslation("tenants");
   const { t: tProps } = useTranslation("properties");
@@ -696,7 +575,7 @@ export default function PropertyDetail({
             )}
           </TabsTrigger>
           <TabsTrigger value="garages" className="flex-1">
-            {"Garagen"}
+            {tGarages("title")}
             {propertyGarages.length > 0 && (
               <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-xs tabular-nums">
                 {propertyGarages.length}
@@ -741,6 +620,13 @@ export default function PropertyDetail({
           <ApartmentsTab
             apartments={propertyApartments}
             tenants={tenants}
+            garages={garages}
+            tenantMieten={tenantMieten}
+            onboardingsByApartment={onboardingsByApartment}
+            onAssignTenant={onAssignTenant}
+            isAssignDialogOpen={isAssignDialogOpen}
+            onCloseAssignDialog={onCloseAssignDialog}
+            assignDialogContent={assignDialogContent}
             t={t}
             tApts={tApts}
             propertyId={String(property.id)}
@@ -757,10 +643,10 @@ export default function PropertyDetail({
             tenants={propertyTenants}
             allTenants={tenants}
             propertyApartments={propertyApartments}
-            apartments={apartments}
+            garages={garages}
+            tenantMieten={tenantMieten}
             t={t}
             tTenants={tTenants}
-            tCommon={tCommon}
             onViewTenant={onViewTenant}
             onAddTenant={onAddTenant}
             tenantsSaving={tenantsSaving}
@@ -772,6 +658,9 @@ export default function PropertyDetail({
         <TabsContent value="garages" className="mt-4">
           <GaragesTab
             garages={propertyGarages}
+            apartments={apartments}
+            tGarages={tGarages}
+            onAssignGarageTenant={onAssignGarageTenant}
             propertyId={String(property.id)}
             tenants={tenants}
             properties={[{ id: property.id, name: property.name }]}

@@ -17,6 +17,32 @@
 (def garage-view     (r/adapt-react-class garage-view-js))
 (def add-garage      (r/adapt-react-class add-garage-js))
 
+(defn assign-dialog-content
+  "The assign-tenant form for the apartment picked with ::events/open-assign-dialog,
+   shared by the apartments list and the property screen. nil while none is picked."
+  [on-after-assign]
+  (when-let [assign-apt-id @(re-frame/subscribe [::subs/assign-apt-id])]
+    (let [apartments   @(re-frame/subscribe [::subs/apartments])
+          saving?      @(re-frame/subscribe [::subs/saving?])
+          assign-error @(re-frame/subscribe [::subs/assign-error])
+          assign-apt   (first (filter #(= (:db/id %) assign-apt-id) apartments))]
+      (r/as-element
+       [assign-tenant
+        {:apartmentCode (:apartment/code assign-apt)
+         :isLoading     saving?
+         :assignError   (when assign-error (name assign-error))
+         :onClose       #(re-frame/dispatch [::events/close-assign-dialog])
+         :onSubmit      (fn [data]
+                          (let [d (js->clj data :keywordize-keys true)]
+                            (re-frame/dispatch [::events/assign-tenant
+                                                assign-apt-id
+                                                {:first-name (:firstName d)
+                                                 :last-name  (:lastName d)
+                                                 :email      (:email d)
+                                                 :phone      (:phone d)
+                                                 :start-date (:startDate d)}
+                                                on-after-assign])))}]))))
+
 (defn component [_]
   (re-frame/dispatch [::events/load-apartments])
   (re-frame/dispatch [::events/load-garages])
@@ -63,7 +89,6 @@
           new-garage-tenant-id @(re-frame/subscribe [::subs/new-garage-tenant-id])
           selected-apt         (when selected-id (first (filter #(= (:db/id %) selected-id) apartments)))
           selected-garage      (when selected-garage-id (first (filter #(= (:db/id %) selected-garage-id) garages)))
-          assign-apt           (when assign-apt-id (first (filter #(= (:db/id %) assign-apt-id) apartments)))
           is-read-only?        is-read-only?]
       (cond
         ;; Branch on the resolved entity, not the bare id — a selected-id can
@@ -183,6 +208,8 @@
         [apartments-list
          {:apartments                     (clj->js apartments)
           :tenants                        (clj->js (or tenants []))
+          :properties                     (clj->js (or properties []))
+          :tenantMieten                   (or tenant-mieten #js [])
           :isReadOnly                     is-read-only?
           :onboardingsByApartment         (clj->js onboardings-by-apt)
           :isLoading                      loading?
@@ -193,25 +220,12 @@
           :onAssignTenant                 (fn [id] (re-frame/dispatch [::events/open-assign-dialog id]))
           :onCloseAssignDialog            #(re-frame/dispatch [::events/close-assign-dialog])
           :isAssignDialogOpen             (boolean assign-apt-id)
-          :assignDialogContent            (when assign-apt-id
-                                            (r/as-element
-                                             [assign-tenant
-                                              {:apartmentCode (:apartment/code assign-apt)
-                                               :isLoading     saving?
-                                               :assignError   (when assign-error (name assign-error))
-                                               :onClose       #(re-frame/dispatch [::events/close-assign-dialog])
-                                               :onSubmit      (fn [data]
-                                                                (let [d (js->clj data :keywordize-keys true)]
-                                                                  (re-frame/dispatch [::events/assign-tenant
-                                                                                      assign-apt-id
-                                                                                      {:first-name (:firstName d)
-                                                                                       :last-name  (:lastName d)
-                                                                                       :email      (:email d)
-                                                                                       :phone      (:phone d)
-                                                                                       :start-date (:startDate d)}
-                                                                                      on-after-assign])))}]))
+          :assignDialogContent            (assign-dialog-content on-after-assign)
           :garages                        (clj->js garages)
+          :garagesSaving                  garages-saving?
           :onSelectGarage                 (fn [id] (re-frame/dispatch [::events/select-garage id]))
+          :onAssignGarageTenant           (fn [garage-id tenant-id]
+                                            (re-frame/dispatch [::events/assign-tenant-to-garage garage-id tenant-id]))
           :isAddGarageDialogOpen          garage-add-open?
           :onChangeAddGarageDialogOpen    #(re-frame/dispatch [::events/open-add-garage-dialog])
           :onCloseAddGarageDialog         #(re-frame/dispatch [::events/close-add-garage-dialog])

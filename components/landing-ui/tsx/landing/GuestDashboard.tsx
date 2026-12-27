@@ -535,11 +535,12 @@ export default function GuestDashboard({ guestUser, onGuestUserChange, onSignUp 
         <TabsContent value="apartments">
           <ApartmentsList
             apartments={allAptsForComp}
+            tenants={allTenantsForComp}
+            properties={guestUser.properties.map(propToComp)}
             isAddApartmentDialogOpen={showAddApartment}
             onChangeAddApartmentDialogOpen={() => setShowAddApartment(true)}
             onCloseAddApartmentDialog={closeAddApartment}
             onSelectApartment={(id) => setSelectedAptId(String(id))}
-            onManageApartment={(id) => setSelectedAptId(String(id))}
             onAssignTenant={(id) => setSelectedAptId(String(id))}
           >
             <AddApartment
@@ -558,6 +559,8 @@ export default function GuestDashboard({ guestUser, onGuestUserChange, onSignUp 
         <TabsContent value="tenants">
           <TenantsList
             tenants={allTenantsForComp}
+            apartments={allAptsForComp}
+            properties={guestUser.properties.map(propToComp)}
             isAddTenantDialogOpen={showAddTenant}
             onOpenAddTenantDialog={() => setShowAddTenant(true)}
             onManageTenant={(id) => setSelectedTenantId(String(id))}

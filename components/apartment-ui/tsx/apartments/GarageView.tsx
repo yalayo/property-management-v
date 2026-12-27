@@ -1,21 +1,19 @@
 import React, { useState } from "react";
 import {
   ArrowLeft, Warehouse, Trash2, Pencil, Check, X,
-  UserPlus, UserMinus, ChevronsUpDown,
+  UserPlus, UserMinus,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
-import { Badge } from "../ui/badge";
 import { Switch } from "../ui/switch";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Card, CardContent } from "../ui/card";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
+import { OccupancyBadge } from "../common/EntityCard";
+import AssignGarageTenant from "./AssignGarageTenant";
 import { formatDate } from "../../lib/date";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { cn } from "../../lib/utils";
 
 type Garage = {
   id: string | number;
@@ -85,8 +83,6 @@ export default function GarageView({
   const [editSettings, setEditSettings] = useState<{ code: string; flaeche: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
-  const [tenantPickerOpen, setTenantPickerOpen] = useState(false);
-  const [selectedTenantId, setSelectedTenantId] = useState<string>("");
 
   if (!garage) return null;
 
@@ -100,16 +96,6 @@ export default function GarageView({
   const property = garage["property-id"] != null
     ? properties.find((p) => String(p.id) === String(garage["property-id"]))
     : null;
-
-  const unassignedTenants = tenants.filter((t) => String(t.id) !== String(garage["tenant-id"]));
-
-  const handleAssignTenant = () => {
-    if (!selectedTenantId) return;
-    onAssignTenant?.(garageId, selectedTenantId);
-    setAssignOpen(false);
-    setSelectedTenantId("");
-    setTenantPickerOpen(false);
-  };
 
   const saveRent = () => {
     if (editRent == null) return;
@@ -145,9 +131,7 @@ export default function GarageView({
       <div className="flex items-center gap-2 flex-wrap">
         <Warehouse className="h-5 w-5 text-muted-foreground shrink-0" />
         <span className="font-bold text-xl">{garage.code}</span>
-        <Badge variant={isOccupied ? "default" : "secondary"}>
-          {isOccupied ? tCommon("occupied", { defaultValue: "Belegt" }) : tCommon("available", { defaultValue: "Frei" })}
-        </Badge>
+        <OccupancyBadge occupied={isOccupied} />
         {flaeche != null && (
           <span className="text-sm text-muted-foreground">{flaeche.toLocaleString("de-DE")} m²</span>
         )}
@@ -402,55 +386,14 @@ export default function GarageView({
         </TabsContent>
       </Tabs>
 
-      {/* Assign tenant dialog */}
-      <Dialog
+      <AssignGarageTenant
         open={assignOpen}
-        onOpenChange={(open) => { setAssignOpen(open); if (!open) { setSelectedTenantId(""); setTenantPickerOpen(false); } }}
-      >
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{"Mieter zuweisen"}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 mt-2">
-            <Popover open={tenantPickerOpen} onOpenChange={setTenantPickerOpen}>
-              <PopoverTrigger asChild>
-                <Button variant="outline" role="combobox" className="w-full justify-between font-normal">
-                  <span className={cn(!selectedTenantId && "text-muted-foreground")}>
-                    {selectedTenantId
-                      ? tenantDisplayName(tenants.find((t) => String(t.id) === selectedTenantId)!)
-                      : "Mieter auswählen"}
-                  </span>
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-                <Command>
-                  <CommandInput placeholder={"Mieter suchen …"} />
-                  <CommandList>
-                    <CommandEmpty>{"Kein Mieter gefunden."}</CommandEmpty>
-                    <CommandGroup>
-                      {unassignedTenants.map((t) => (
-                        <CommandItem
-                          key={t.id}
-                          value={tenantDisplayName(t)}
-                          onSelect={() => { setSelectedTenantId(String(t.id)); setTenantPickerOpen(false); }}
-                        >
-                          <Check className={cn("mr-2 h-4 w-4", selectedTenantId === String(t.id) ? "opacity-100" : "opacity-0")} />
-                          {tenantDisplayName(t)}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-            <div className="flex gap-3 justify-end">
-              <Button variant="outline" onClick={() => setAssignOpen(false)}>{tCommon("cancel")}</Button>
-              <Button onClick={handleAssignTenant} disabled={!selectedTenantId || isSaving}>{"Zuweisen"}</Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+        garageCode={garage.code}
+        tenants={tenants}
+        isSaving={isSaving}
+        onClose={() => setAssignOpen(false)}
+        onAssign={(tenantId) => onAssignTenant?.(garageId, tenantId)}
+      />
 
       {/* Delete confirm dialog */}
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>

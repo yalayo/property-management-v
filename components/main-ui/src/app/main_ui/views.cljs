@@ -85,7 +85,9 @@
         tenants-loading?     @(re-frame/subscribe [::tenant-subs/loading?])
         tenants-saving?      @(re-frame/subscribe [::tenant-subs/saving?])
         persons-changes      @(re-frame/subscribe [::tenant-subs/persons-changes])
-        available-apartments (filter #(not (:apartment/occupied %)) all-apartments)
+        on-after-assign      (fn []
+                               (tenant-ui/load-tenants)
+                               (re-frame/dispatch [::rent-events/load-all-tenant-mieten]))
         costs                @(re-frame/subscribe [::cost-subs/costs])
         costs-loading?       @(re-frame/subscribe [::cost-subs/loading?])
         costs-saving?        @(re-frame/subscribe [::cost-subs/saving?])
@@ -316,9 +318,7 @@
                                                :tenants            tenants
                                                :expense-types      expense-types
                                                :all-costs          all-costs
-                                               :on-after-assign    (fn []
-                                                     (tenant-ui/load-tenants)
-                                                     (re-frame/dispatch [::rent-events/load-all-tenant-mieten]))
+                                               :on-after-assign    on-after-assign
                                                :on-update-tenant   (fn [id data]
                                                                      (let [d (js->clj data :keywordize-keys true)]
                                                                        (re-frame/dispatch
@@ -549,8 +549,11 @@
                                                 :source-file (:sourceFile d)
                                                 :recorded-at (:recordedAt d)}
                                          (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d)))]))))
-           :tenantsView        (r/as-element [tenant-ui/component {:apartments    available-apartments
-                                                                               :is-read-only? (not can-create?)}])
+           :tenantsView        (r/as-element [tenant-ui/component {:apartments     all-apartments
+                                                                       :properties     properties
+                                                                       :garages        all-garages
+                                                                       :tenant-mieten  tenant-mieten
+                                                                       :is-read-only?  (not can-create?)}])
            :wegView            (r/as-element [weg-ui/component {:properties    properties
                                                                  :apartments    all-apartments
                                                                  :is-read-only? (not can-create?)}])
@@ -864,6 +867,15 @@
                                       (fn [id]
                                         (re-frame/dispatch
                                          [::tenant-events/delete-residents-count-change id])))
+           :tenantMieten            (clj->js tenant-mieten)
+           :onboardingsByApartment  (clj->js @(re-frame/subscribe [::apartment-subs/onboardings-by-apartment]))
+           :onAssignApartmentTenant (fn [apt-id]
+                                      (re-frame/dispatch [::apartment-events/open-assign-dialog apt-id]))
+           :isAssignDialogOpen      (some? @(re-frame/subscribe [::apartment-subs/assign-apt-id]))
+           :onCloseAssignDialog     #(re-frame/dispatch [::apartment-events/close-assign-dialog])
+           :assignDialogContent     (apartment-ui/assign-dialog-content on-after-assign)
+           :onAssignGarageTenant    (fn [garage-id tenant-id]
+                                      (re-frame/dispatch [::apartment-events/assign-tenant-to-garage garage-id tenant-id]))
            :selectedApartmentId     selected-apt-id
            :selectedGarageId        selected-garage-id
            :selectedTenantId        selected-tenant-id

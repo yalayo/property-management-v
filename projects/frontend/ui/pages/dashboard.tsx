@@ -759,6 +759,13 @@ export default function Dashboard(props) {
                 garagesSaving={props.aptsSaving}
                 onAddGarage={props.onAddGarage}
                 onViewGarage={(garageId) => { setReturnToProperty(selectedProperty); props.onSelectGarageInline?.(garageId); }}
+                onAssignGarageTenant={props.onAssignGarageTenant}
+                tenantMieten={props.tenantMieten}
+                onboardingsByApartment={props.onboardingsByApartment}
+                onAssignTenant={props.onAssignApartmentTenant}
+                isAssignDialogOpen={props.isAssignDialogOpen}
+                onCloseAssignDialog={props.onCloseAssignDialog}
+                assignDialogContent={props.assignDialogContent}
                 controllingEnabled={controllingEnabled}
                 recurringExpenses={props.propertyRecurringExpenses}
                 cashflowEntries={props.propertyCashflowEntries}

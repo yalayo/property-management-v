@@ -7,5 +7,8 @@
 (defn component [props]
   [views/component props])
 
+(defn assign-dialog-content [on-after-assign]
+  (views/assign-dialog-content on-after-assign))
+
 (defn load-apartments []
   (re-frame/dispatch [::events/load-apartments]))

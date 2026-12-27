@@ -3,6 +3,7 @@
             [re-frame.core :as re-frame]
             [app.tenant-ui.subs :as subs]
             [app.tenant-ui.events :as events]
+            ["/lib/occupancy" :refer [occupancyOf]]
             ["/components/tenants/TenantsList$default"  :as tenants-list-js]
             ["/components/tenants/AddTenant$default"    :as add-tenant-js]
             ["/components/tenants/ManageTenant$default" :as manage-tenant-js]))
@@ -11,10 +12,14 @@
 (def add-tenant    (r/adapt-react-class add-tenant-js))
 (def manage-tenant (r/adapt-react-class manage-tenant-js))
 
+(defn- vacant-apartments [apartments tenants]
+  (let [js-tenants (clj->js (or tenants []))]
+    (remove #(.-current (occupancyOf (clj->js %) js-tenants)) apartments)))
+
 (defn component [_]
   (re-frame/dispatch [::events/load-tenants])
   (re-frame/dispatch [::events/load-residents-count-changes])
-  (fn [{:keys [apartments is-read-only?]}]
+  (fn [{:keys [apartments properties garages tenant-mieten is-read-only?]}]
     (let [tenants          @(re-frame/subscribe [::subs/tenants])
           loading?         @(re-frame/subscribe [::subs/loading?])
           saving?          @(re-frame/subscribe [::subs/saving?])
@@ -65,6 +70,10 @@
                                              :deposit           (:deposit d)}])))}]
         [tenants-list
          {:tenants               (clj->js tenants)
+          :apartments            (clj->js (or apartments []))
+          :properties            (clj->js (or properties []))
+          :garages               (clj->js (or garages []))
+          :tenantMieten          (clj->js (or tenant-mieten []))
           :isReadOnly            is-read-only?
           :isLoading             loading?
           :isAddTenantDialogOpen  add-dialog-open?
@@ -74,7 +83,7 @@
          (when add-dialog-open?
            (r/as-element
             [add-tenant
-             {:apartments (clj->js (or apartments []))
+             {:apartments (clj->js (vacant-apartments apartments tenants))
               :tenants    (clj->js tenants)
               :isLoading  saving?
               :onClose    #(re-frame/dispatch [::events/close-add-dialog])
