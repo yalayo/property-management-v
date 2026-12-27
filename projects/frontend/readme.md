@@ -86,3 +86,5 @@ running and didn't error.
   fugato); see the repo root `CLAUDE.md`/`TESTING.md`. There is currently no
   automated test runner for this frontend project itself — verify UI changes
   by running the dev server and exercising the affected screens directly.
+
+test-1:QaVerify-2026!
