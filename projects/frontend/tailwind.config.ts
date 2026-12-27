@@ -2,14 +2,24 @@ import type { Config } from "tailwindcss";
 
 export default {
   darkMode: ["class"],
-  // The second and third globs are *-ui Polylith components that own their
-  // own TSX source outside this project (see scripts/babel-all.js) — without
-  // them, Tailwind silently purges any class used only in a moved file.
+  // Every glob after the first two is a *-ui Polylith component that owns
+  // its own TSX source outside this project (see scripts/babel-all.cjs) —
+  // without it, Tailwind silently purges any class used only in a moved file.
   content: [
     "./resources/public/index.html",
     "./ui/**/*.{js,jsx,ts,tsx}",
     "../../components/apartment-ui/tsx/**/*.{js,jsx,ts,tsx}",
     "../../components/cost-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/tenant-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/weg-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/tax-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/payment-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/rent-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/survey-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/landing-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/property-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/accounting-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/main-ui/tsx/**/*.{js,jsx,ts,tsx}",
   ],
   theme: {
     extend: {

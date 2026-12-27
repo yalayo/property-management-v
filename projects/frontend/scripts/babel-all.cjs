@@ -21,6 +21,16 @@ const JOBS = [
   { input: "ui", outDir: "./resources/js" },
   { input: "../../components/apartment-ui/tsx", outDir: "./resources/js/components" },
   { input: "../../components/cost-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/tenant-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/weg-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/tax-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/payment-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/rent-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/survey-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/landing-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/property-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/accounting-ui/tsx", outDir: "./resources/js/components" },
+  { input: "../../components/main-ui/tsx", outDir: "./resources/js/components" },
 ];
 
 if (watch) {
