@@ -55,7 +55,7 @@ jobs:
         run: |
             cd ./projects/frontend/
             npm install
-            npx babel ui --out-dir ./resources/js --extensions ".ts,.tsx,.jsx" --ignore "node_modules"
+            npm run build:tsx
             npx tailwindcss -i ./ui/index.css -o ./resources/public/css/index.css
             npm run release
             cp -R ./resources/public/ out/

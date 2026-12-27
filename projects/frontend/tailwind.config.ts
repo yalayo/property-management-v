@@ -2,7 +2,15 @@ import type { Config } from "tailwindcss";
 
 export default {
   darkMode: ["class"],
-  content: ["./resources/public/index.html", "./ui/**/*.{js,jsx,ts,tsx}"],
+  // The second and third globs are *-ui Polylith components that own their
+  // own TSX source outside this project (see scripts/babel-all.js) — without
+  // them, Tailwind silently purges any class used only in a moved file.
+  content: [
+    "./resources/public/index.html",
+    "./ui/**/*.{js,jsx,ts,tsx}",
+    "../../components/apartment-ui/tsx/**/*.{js,jsx,ts,tsx}",
+    "../../components/cost-ui/tsx/**/*.{js,jsx,ts,tsx}",
+  ],
   theme: {
     extend: {
       borderRadius: {
