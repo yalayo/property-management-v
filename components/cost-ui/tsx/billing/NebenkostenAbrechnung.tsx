@@ -1076,28 +1076,6 @@ export default function NebenkostenAbrechnung({
                         </Button>
                       </div>
 
-                      <div className="px-4 pb-2">
-                        <NebenkostenErklaerung
-                          year={year}
-                          property={selectedProperty}
-                          apartment={selectedApt}
-                          tenant={info.tenant}
-                          apartments={apartments}
-                          tenants={tenants}
-                          propertyCosts={propertyCosts}
-                          aptCosts={aptCosts}
-                          allAptCosts={allAptCosts}
-                          rentPayments={rentPayments}
-                          prior={pendingPriorForTenant}
-                          settled={totalSettled}
-                          lineKeys={activeCostLines}
-                          lineName={lineName}
-                          lineMethod={lineMethod}
-                          views={nkExplanationViews}
-                          onOpened={onExplanationOpened}
-                        />
-                      </div>
-
                       {/* Outstanding balances from previous years — folded into the Nachzahlung/Gutschrift above */}
                       {pendingPriorForTenant.length > 0 && (
                         <div className="px-4 pb-1 space-y-1">
@@ -1297,6 +1275,28 @@ export default function NebenkostenAbrechnung({
                         );
                       })()}
 
+                      <div className="mx-4 border-t py-3">
+                        <NebenkostenErklaerung
+                          year={year}
+                          property={selectedProperty}
+                          apartment={selectedApt}
+                          tenant={info.tenant}
+                          apartments={apartments}
+                          tenants={tenants}
+                          propertyCosts={propertyCosts}
+                          aptCosts={aptCosts}
+                          allAptCosts={allAptCosts}
+                          expenseTypes={expenseTypes}
+                          rentPayments={rentPayments}
+                          prior={pendingPriorForTenant}
+                          settled={totalSettled}
+                          lineKeys={activeCostLines}
+                          lineName={lineName}
+                          lineMethod={lineMethod}
+                          views={nkExplanationViews}
+                          onOpened={onExplanationOpened}
+                        />
+                      </div>
                     </div>
                   );
                 })}

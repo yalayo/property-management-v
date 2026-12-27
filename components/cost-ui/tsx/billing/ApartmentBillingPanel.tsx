@@ -815,26 +815,6 @@ export default function ApartmentBillingPanel({
                     </Button>
                   </div>
 
-                  <NebenkostenErklaerung
-                    year={year}
-                    property={property}
-                    apartment={apartment}
-                    tenant={selectedInfo.tenant}
-                    apartments={apartments}
-                    tenants={tenants}
-                    propertyCosts={propertyCosts}
-                    aptCosts={aptCosts}
-                    allAptCosts={allAptCosts}
-                    rentPayments={rentPayments}
-                    prior={pendingPriorByTenant.get(tenantId) ?? []}
-                    settled={totalSettled}
-                    lineKeys={activeCostLines}
-                    lineName={lineName}
-                    lineMethod={lineMethod}
-                    views={nkExplanationViews}
-                    onOpened={onExplanationOpened}
-                  />
-
                   {tenantSettlements.map((s: any) => (
                     <div key={s.id} className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1">
                       <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
@@ -897,6 +877,29 @@ export default function ApartmentBillingPanel({
                       </Button>
                     </div>
                   )}
+
+                  <div className="border-t pt-3">
+                    <NebenkostenErklaerung
+                      year={year}
+                      property={property}
+                      apartment={apartment}
+                      tenant={selectedInfo.tenant}
+                      apartments={apartments}
+                      tenants={tenants}
+                      propertyCosts={propertyCosts}
+                      aptCosts={aptCosts}
+                      allAptCosts={allAptCosts}
+                      expenseTypes={expenseTypes}
+                      rentPayments={rentPayments}
+                      prior={pendingPriorByTenant.get(tenantId) ?? []}
+                      settled={totalSettled}
+                      lineKeys={activeCostLines}
+                      lineName={lineName}
+                      lineMethod={lineMethod}
+                      views={nkExplanationViews}
+                      onOpened={onExplanationOpened}
+                    />
+                  </div>
                 </div>
               );
             })()}

@@ -6,7 +6,7 @@ const PDF_LIB_CDN = `https://cdn.jsdelivr.net/npm/pdf-lib@${PDF_LIB_VERSION}/dis
 
 let pdfLibPromise: Promise<any> | null = null;
 
-function loadPdfLib(): Promise<any> {
+export function loadPdfLib(): Promise<any> {
   if (pdfLibPromise) return pdfLibPromise;
   const w = window as any;
   if (w.PDFLib) return Promise.resolve(w.PDFLib);
@@ -14,7 +14,7 @@ function loadPdfLib(): Promise<any> {
     const script = document.createElement("script");
     script.src = PDF_LIB_CDN;
     script.onload = () => resolve((window as any).PDFLib);
-    script.onerror = () => reject(new Error("Failed to load pdf-lib"));
+    script.onerror = () => { pdfLibPromise = null; reject(new Error("Failed to load pdf-lib")); };
     document.head.appendChild(script);
   });
   return pdfLibPromise;

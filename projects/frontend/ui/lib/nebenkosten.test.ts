@@ -2,6 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { computeTenantYearNet, resolveTenantLine } from "./nebenkostenCalc.js";
 import { buildNkExplanation } from "./nebenkostenExplain.js";
+import { stepTexts, summaryTexts, toPdfText, withLineNames } from "./nebenkostenExplainText.js";
 
 const YEAR = 2025;
 const METHODS: Record<string, string> = {
@@ -205,5 +206,40 @@ describe("buildNkExplanation", () => {
       .map(e => e.line === "tax" && e["apartment-id"] === "a2" ? { ...e, verteiler: 100, anteil: 90 } : e);
     const types = explain(half, costs, odd).checks.map(c => c.type).sort();
     assert.deepEqual(types, ["different-verteiler", "missing-entries", "over-allocated"]);
+  });
+});
+
+describe("explanation texts", () => {
+  const texts = { t: (key: string, opts?: any) => `${key} ${JSON.stringify(opts ?? {})}`, has: () => false, locale: "de-DE" };
+
+  test("a part-year tenant sees the day step only where days were applied", () => {
+    const { model } = explain(half, [cost("tax", 1000), cost("water", 1000)], [
+      entry("a1", "t1", "tax", 200, 50, "Wohnfläche"), entry("a1", "t1", "water", 2000, 368, "Anzahl Personen"),
+    ]);
+    const keys = model.lines.map(l => stepTexts(l, model, texts).map(s => s.split(" ")[0]));
+    assert.deepEqual(keys, [
+      ["steps.area", "steps.amountKeyed", "steps.days"],
+      ["steps.persons", "steps.amountKeyed", "steps.daysIncluded"],
+    ]);
+  });
+
+  test("payments already made on an additional payment are mentioned", () => {
+    const { model } = explain(me, [cost("tax", 1000)], [entry("a1", "t1", "tax", 200, 50, "Wohnfläche")]);
+    assert.equal(summaryTexts(model, texts).after.length, 0);
+    assert.match(summaryTexts({ ...model, settled: 100 }, texts).after[0], /summary\.settled.*150,00/);
+  });
+
+  test("cost names follow the language of the PDF", () => {
+    const { model } = explain(me, [cost("tax", 1000), cost("custom", 10)], []);
+    const types = [{ key: "tax", "name-de": "Grundsteuer", "name-en": "Property tax" }, { key: "custom", "name-de": "Gartenpflege" }];
+    const names = (lang: "de" | "en") => withLineNames(model, types, lang).lines.map(l => l.name);
+    assert.deepEqual(names("de"), ["Grundsteuer", "Gartenpflege"]);
+    assert.deepEqual(names("en"), ["Property tax", "Gartenpflege"]);
+  });
+
+  test("PDF text keeps German and falls back for letters the font lacks", () => {
+    assert.equal(toPdfText("Größe: 78 m² × 2 ÷ 3 · € 5 „ja“ – A\u00a0B"), "Größe: 78 m² × 2 ÷ 3 · € 5 „ja“ – A\u00a0B");
+    assert.equal(toPdfText("Łukasz Dvořák, Ayşe Yılmaz"), "Lukasz Dvorák, Ayse Yilmaz");
+    assert.equal(toPdfText("− 5\nzwei 😀"), "– 5 zwei ?");
   });
 });

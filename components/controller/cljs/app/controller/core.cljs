@@ -2136,8 +2136,16 @@
   (with-org user
     (fn [org-id]
       (js-await [eids  ((:find-by-attr storage) :nk-explanation-view/organization-id org-id)
-                 views (pull-many+ storage eids '[*])]
-                {:nk-explanation-views views}))))
+                 views (pull-many+ storage eids '[*])
+                 ;; Looked up on read, so a renamed account shows its current name.
+                 accounts (js/Promise.all
+                           (into-array (map #(fetch-account storage %)
+                                            (distinct (keep :nk-explanation-view/account-email views)))))]
+                (let [name-by-email (into {} (map (juxt :account/email :account/name)) accounts)]
+                  {:nk-explanation-views
+                   (mapv #(assoc % :nk-explanation-view/account-name
+                                 (name-by-email (:nk-explanation-view/account-email %)))
+                         views)})))))
 
 (defn- handle-record-nk-explanation-view! [storage data user]
   (with-org user

@@ -899,7 +899,17 @@ const resources = {
       refund: "Guthaben",
       explain: {
         button: "Explain",
-        lastViewed: "Last explained on {{date}} by {{email}}",
+        lastViewed: "Last explained on {{date}}",
+        lastViewedBy: "Last explained on {{date}} by {{name}}",
+        pdf: {
+          save: "Save as PDF (German)",
+          saveEnglish: "PDF in English",
+          fileName: "Service_charge_explanation",
+          saving: "Creating PDF…",
+          failed: "The PDF could not be created. Please check your internet connection and try again.",
+          created: "Created on {{date}}",
+          page: "Page {{page}} of {{pages}}",
+        },
         checks: {
           title_one: "{{count}} point to check, only visible to you",
           title_other: "{{count}} points to check, only visible to you",
@@ -925,6 +935,7 @@ const resources = {
           prepaid: "What you already paid in advance each month is subtracted from your part.",
           fullYear: "You lived here for the whole year {{year}}.",
           partYear: "You lived here for {{days}} of {{yearDays}} days in {{year}}. You only pay for that time.",
+          numbers: "Numbers are written as on your statement: 1.234,56 means one thousand two hundred thirty-four and 56 cents.",
         },
         lines: {
           title: "Your costs one by one",
@@ -2743,7 +2754,17 @@ const resources = {
       refund: "Guthaben",
       explain: {
         button: "Erklären",
-        lastViewed: "Zuletzt erklärt am {{date}} von {{email}}",
+        lastViewed: "Zuletzt erklärt am {{date}}",
+        lastViewedBy: "Zuletzt erklärt am {{date}} von {{name}}",
+        pdf: {
+          save: "Als PDF speichern",
+          saveEnglish: "PDF auf Englisch",
+          fileName: "Nebenkosten_Erklärung",
+          saving: "PDF wird erstellt…",
+          failed: "Das PDF konnte nicht erstellt werden. Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
+          created: "Erstellt am {{date}}",
+          page: "Seite {{page}} von {{pages}}",
+        },
         checks: {
           title_one: "{{count}} Hinweis zum Prüfen, nur für Sie sichtbar",
           title_other: "{{count}} Hinweise zum Prüfen, nur für Sie sichtbar",
@@ -2769,6 +2790,7 @@ const resources = {
           prepaid: "Was Sie jeden Monat schon im Voraus bezahlt haben, wird von Ihrem Teil abgezogen.",
           fullYear: "Sie haben das ganze Jahr {{year}} hier gewohnt.",
           partYear: "Sie haben im Jahr {{year}} an {{days}} von {{yearDays}} Tagen hier gewohnt. Sie zahlen nur für diese Zeit.",
+          numbers: "",
         },
         lines: {
           title: "Ihre Kosten im Einzelnen",

@@ -12,7 +12,8 @@
 (def ^:private other-user {:email "other@test.local" :user-id "acc-2" :org-id "org-2"})
 
 (def ^:private seed-tx
-  [{:db/id "apt-1" :db/type "apartment" :apartment/organization-id "org-1" :apartment/code "1"}
+  [{:db/id "acc-1" :db/type "account" :account/email "org@test.local" :account/name "Olivia Org"}
+   {:db/id "apt-1" :db/type "apartment" :apartment/organization-id "org-1" :apartment/code "1"}
    {:db/id "ten-1" :db/type "tenant" :tenant/organization-id "org-1" :tenant/apartment-id "apt-1"}
    {:db/id "ten-2" :db/type "tenant" :tenant/organization-id "org-2"}])
 
@@ -46,6 +47,7 @@
                       (is (= "ten-1" (:nk-explanation-view/tenant-id v)))
                       (is (= 2025 (:nk-explanation-view/year v)))
                       (is (= "org@test.local" (:nk-explanation-view/account-email v)))
+                      (is (= "Olivia Org" (:nk-explanation-view/account-name v)))
                       (is (number? (:nk-explanation-view/viewed-at v)))))))
        done))))
 
