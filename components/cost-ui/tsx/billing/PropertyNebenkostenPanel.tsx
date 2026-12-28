@@ -11,7 +11,8 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { COST_KEYS, costFor, keyForMethod } from "../../lib/costKey";
-import type { CostAllocation } from "../../lib/aptCostSync";
+import type { AptCostUpdate, CostAllocation } from "../../lib/aptCostSync";
+import PersonDaysSummary from "./PersonDaysSummary";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string; "distribution-method"?: string };
 
@@ -38,6 +39,8 @@ type Props = {
   onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; schluessel?: string; sourceFile?: string }) => void;
   onUpdateCost?: (data: { id: string; value: number; schluessel?: string }) => void;
   onDeleteCost?: (id: string) => void;
+  /** Saves recalculated shares of the apartments. */
+  onUpdateShares?: (updates: AptCostUpdate[]) => void;
 };
 
 export default function PropertyNebenkostenPanel({
@@ -58,6 +61,7 @@ export default function PropertyNebenkostenPanel({
   onAddCost,
   onUpdateCost,
   onDeleteCost,
+  onUpdateShares,
 }: Props) {
   const { t, i18n } = useTranslation("costs");
   const { t: tCommon } = useTranslation("common");
@@ -191,6 +195,8 @@ export default function PropertyNebenkostenPanel({
 
   if (costLines.length === 0) return null;
 
+  const outdated = costAllocation?.outdatedPersons(String(property.id), year);
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -258,6 +264,18 @@ export default function PropertyNebenkostenPanel({
             {t("yearBanner.returnTo", { year: defaultYear })}
           </button>
         </div>
+      )}
+
+      {costAllocation && (
+        <PersonDaysSummary
+          year={year}
+          personDays={costAllocation.personDays(String(property.id), year)}
+          outdatedCodes={outdated?.codes}
+          onRecalculate={onUpdateShares && !isReadOnly ? () => {
+            onUpdateShares(outdated!.updates);
+            toast({ title: tCommon("saved") });
+          } : undefined}
+        />
       )}
 
       {missingMandatoryLines.length > 0 && (

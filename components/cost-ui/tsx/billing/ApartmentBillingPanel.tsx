@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { lineMethodFor } from "../../lib/costKey";
+import { tenantPersonDays } from "../../lib/personDays";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
@@ -49,6 +50,7 @@ type Props = {
   onUnmarkNkOutstanding?: (id: string) => void;
   apartments?: any[];
   allAptCosts?: any[];
+  personsChanges?: any[];
   nkExplanationViews?: any[];
   onExplanationOpened?: (data: any) => void;
 };
@@ -75,6 +77,7 @@ export default function ApartmentBillingPanel({
   onUnmarkNkOutstanding,
   apartments = [],
   allAptCosts,
+  personsChanges = [],
   nkExplanationViews,
   onExplanationOpened,
 }: Props) {
@@ -357,7 +360,7 @@ export default function ApartmentBillingPanel({
       const personLine = costLines.find(c => c.schluessel === "Anzahl Personen");
       const personDays = personLine?.anteil != null
         ? Number(personLine.anteil)
-        : Number(tenant["residents-count"] ?? 1) * days;
+        : tenantPersonDays(tenant, year, personsChanges) || days;
 
       const priorYearOutstanding = (pendingPriorByTenant.get(tenantId) ?? [])
         .map(p => ({ year: p.year, amount: p.pending }));

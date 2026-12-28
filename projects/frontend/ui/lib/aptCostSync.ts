@@ -19,9 +19,9 @@
 // few minutes; they only need to survive until the store reloads.
 
 import { costFor, keyForMethod, lineMethodFor, methodForKey } from "./costKey";
+import { apartmentPersonDays, propertyPersonDays, tenantPersonDays, type PropertyPersonDays } from "./personDays";
 
 type Tenant = any;
-type PersonsChange = any;
 
 const EPS = 0.005;
 
@@ -90,60 +90,6 @@ function tenantDaysInYear(tenant: Tenant, year: number): number {
   return Math.round((effEnd.getTime() - effStart.getTime()) / (1000 * 60 * 60 * 24)) + 1;
 }
 
-function dateStrDays(a: string, b: string): number {
-  return Math.round((new Date(b + "T00:00:00").getTime() - new Date(a + "T00:00:00").getTime()) / 86400000) + 1;
-}
-
-// Local-calendar formatter — NOT toISOString(), which renders in UTC and silently
-// shifts a local midnight back by one day in any timezone ahead of UTC (e.g. Europe).
-function toLocalDateStr(d: Date): string {
-  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function previousDateStr(dateStr: string): string {
-  const d = new Date(dateStr + "T00:00:00");
-  d.setDate(d.getDate() - 1);
-  return toLocalDateStr(d);
-}
-
-function tenantPersonDaysWithChanges(tenant: Tenant, year: number, changes: PersonsChange[]): number {
-  const yearStart = new Date(year, 0, 1);
-  const yearEnd   = new Date(year, 11, 31);
-  const rawStart  = tenant["start-date"] ? new Date(tenant["start-date"] + "T00:00:00") : yearStart;
-  const rawEnd    = tenant["end-date"]   ? new Date(tenant["end-date"]   + "T00:00:00") : yearEnd;
-  const effStart  = rawStart > yearStart ? rawStart : yearStart;
-  const effEnd    = rawEnd   < yearEnd   ? rawEnd   : yearEnd;
-  if (effStart > effEnd) return 0;
-
-  const effStartStr = toLocalDateStr(effStart);
-  const effEndStr   = toLocalDateStr(effEnd);
-  const baseCount   = tenant["residents-count"] != null && !isNaN(Number(tenant["residents-count"]))
-    ? Number(tenant["residents-count"]) : 0;
-
-  const relevant = changes
-    .filter((c: any) =>
-      String(c["tenant-id"]) === String(tenant.id) &&
-      Number(c.year) === year &&
-      c["from-date"] > effStartStr &&
-      c["from-date"] <= effEndStr
-    )
-    .sort((a: any, b: any) => a["from-date"].localeCompare(b["from-date"]));
-
-  if (relevant.length === 0) return baseCount * dateStrDays(effStartStr, effEndStr);
-
-  let total = 0;
-  let cursor = effStartStr;
-  let curCount = baseCount;
-  for (const ch of relevant) {
-    total += curCount * dateStrDays(cursor, previousDateStr(ch["from-date"]));
-    cursor   = ch["from-date"];
-    curCount = Number(ch.count);
-  }
-  total += curCount * dateStrDays(cursor, effEndStr);
-  return total;
-}
-
 export type AptCostSyncInput = {
   properties: any[];
   apartments: any[];
@@ -184,18 +130,13 @@ function splitDeriver({ properties, apartments, tenants, personsChanges }: AptCo
   const aptsOfProperty = (propertyId: string) =>
     apartments.filter((a: any) => String(a["property-id"] ?? a.property_id) === propertyId);
 
-  const aptPersonDays = (aptId: string, year: number): number =>
-    tenants
-      .filter((tn: any) => String(tn["apartment-id"]) === aptId && tenantActiveInYear(tn, year))
-      .reduce((sum: number, tn: any) => sum + tenantPersonDaysWithChanges(tn, year, personsChanges), 0);
-
   // Memoized property-level aggregates per (propertyId, year)
   const propPersonDaysCache = new Map<string, number>();
-  const propertyPersonDays = (propertyId: string, year: number): number => {
+  const personDaysOfProperty = (propertyId: string, year: number): number => {
     const k = `${propertyId}:${year}`;
     let v = propPersonDaysCache.get(k);
     if (v === undefined) {
-      v = aptsOfProperty(propertyId).reduce((sum: number, a: any) => sum + aptPersonDays(String(a.id), year), 0);
+      v = propertyPersonDays({ apartments, tenants, personsChanges }, propertyId, year).total;
       propPersonDaysCache.set(k, v);
     }
     return v;
@@ -218,13 +159,13 @@ function splitDeriver({ properties, apartments, tenants, personsChanges }: AptCo
             .reduce((sum: number, a: any) => sum + parseFloat(String(a.wohnflaeche)), 0);
       anteil = apt.wohnflaeche != null ? parseFloat(String(apt.wohnflaeche)) : NaN;
     } else if (schl === "Anzahl Personen") {
-      verteiler = propertyPersonDays(propertyId, year);
+      verteiler = personDaysOfProperty(propertyId, year);
       if (entry["tenant-id"] != null) {
         const tenant = tenants.find((tn: any) => String(tn.id) === String(entry["tenant-id"]));
         if (!tenant) return null;
-        anteil = tenantPersonDaysWithChanges(tenant, year, personsChanges);
+        anteil = tenantPersonDays(tenant, year, personsChanges);
       } else {
-        anteil = aptPersonDays(String(apt.id), year);
+        anteil = apartmentPersonDays(apt.id, tenants, year, personsChanges);
         vacant = allowVacant && !tenants.some((tn: any) =>
           String(tn["apartment-id"]) === String(apt.id) && tenantActiveInYear(tn, year));
       }
@@ -252,9 +193,15 @@ function entryValue(total: number, { verteiler, anteil }: Split, method: string,
 }
 
 export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdate[] {
+  const currentYear = new Date().getFullYear();
+  // Closed years stay frozen unless the edit explicitly targeted this year
+  return staleEntries(input, (entry, _apt, year) => year >= currentYear || isYearMarked(year, entry.schluessel));
+}
+
+/** The stored entries that no longer match the live data, with their new values. */
+function staleEntries(input: AptCostSyncInput, wanted: (entry: any, apt: any, year: number) => boolean): AptCostUpdate[] {
   const { apartments, tenants, allAptCosts, allCosts, expenseTypes } = input;
   const updates: AptCostUpdate[] = [];
-  const currentYear = new Date().getFullYear();
 
   const aptById = new Map(apartments.map((a: any) => [String(a.id), a]));
   const typeMethod = new Map(expenseTypes.map((e: any) => [e.key, e["distribution-method"]]));
@@ -270,8 +217,7 @@ export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdat
     const year = Number(entry.year);
     if (!year) continue;
 
-    // Closed years stay frozen unless the edit explicitly targeted this year
-    if (year < currentYear && !isYearMarked(year, schl)) continue;
+    if (!wanted(entry, apt, year)) continue;
 
     const derived = split(entry, apt, schl, year);
     if (!derived) continue;
@@ -303,6 +249,27 @@ export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdat
   }
 
   return updates;
+}
+
+/**
+ * A closed year's saved shares by persons that divide the cost differently than
+ * the persons recorded today would. They are never corrected silently; the
+ * landlord is shown them and decides.
+ */
+export function outdatedPersonShares(input: AptCostSyncInput, propertyId: string, year: number): { updates: AptCostUpdate[]; codes: string[] } {
+  if (year >= new Date().getFullYear()) return { updates: [], codes: [] };
+  const codes = new Set<string>();
+  const updates = staleEntries(input, (entry, apt, entryYear) =>
+    entryYear === year && entry.schluessel === "Anzahl Personen" && !entry.skip && !apt.special && Number(entry.verteiler) > 0
+      && String(apt["property-id"] ?? apt.property_id) === String(propertyId),
+  ).filter(u => {
+    const entry = input.allAptCosts.find((e: any) => String(e.id) === u.id);
+    // 1 of 4 persons is the same share as 365 of 1460 person-days.
+    if (Math.abs(Number(entry.anteil) / Number(entry.verteiler) - u.anteil / u.verteiler) < 1e-5) return false;
+    codes.add(String(input.apartments.find((a: any) => String(a.id) === String(entry["apartment-id"]))?.code ?? "—"));
+    return true;
+  });
+  return { updates, codes: [...codes].sort((a, b) => a.localeCompare(b, "de", { numeric: true })) };
 }
 
 // ── Changing a property cost ────────────────────────────────────────────────
@@ -408,7 +375,10 @@ export function costAllocation(input: AptCostSyncInput) {
     return { allocations, removedAllocations: removed };
   };
 
-  return { currentKey, plan, commandFields };
+  const personDays = (propertyId: string, year: number): PropertyPersonDays => propertyPersonDays(input, propertyId, year);
+  const outdatedPersons = (propertyId: string, year: number) => outdatedPersonShares(input, propertyId, year);
+
+  return { currentKey, plan, commandFields, personDays, outdatedPersons };
 }
 
 export type CostAllocation = ReturnType<typeof costAllocation>;

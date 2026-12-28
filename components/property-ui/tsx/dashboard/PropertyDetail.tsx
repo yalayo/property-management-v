@@ -18,7 +18,7 @@ import PropertyAbrechnungenPanel from "../billing/PropertyAbrechnungenPanel";
 import PropertyControllingPanel from "./PropertyControllingPanel";
 import { readNavState, writeNavState } from "../../lib/navPersistence";
 import { formatDate } from "../../lib/date";
-import type { CostAllocation } from "../../lib/aptCostSync";
+import type { AptCostUpdate, CostAllocation } from "../../lib/aptCostSync";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
 
@@ -42,6 +42,8 @@ type Props = {
   isReadOnly?: boolean;
   onLoadCosts?: (propertyId: string) => void;
   costAllocation?: CostAllocation;
+  onUpdateShares?: (updates: AptCostUpdate[]) => void;
+  personsChanges?: any[];
   onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; schluessel?: string; sourceFile?: string }) => void;
   onUpdateCost?: (data: { id: string; value: number; schluessel?: string }) => void;
   onDeleteCost?: (id: string) => void;
@@ -464,6 +466,8 @@ export default function PropertyDetail({
   isReadOnly = false,
   onLoadCosts,
   costAllocation,
+  onUpdateShares,
+  personsChanges,
   onAddCost,
   onUpdateCost,
   onDeleteCost,
@@ -682,6 +686,7 @@ export default function PropertyDetail({
             isReadOnly={isReadOnly}
             onLoadCosts={onLoadCosts}
             costAllocation={costAllocation}
+            onUpdateShares={onUpdateShares}
             onAddCost={onAddCost}
             onUpdateCost={onUpdateCost}
             onDeleteCost={onDeleteCost}
@@ -713,6 +718,7 @@ export default function PropertyDetail({
             onDeleteNebenkostenSettlement={onDeleteNebenkostenSettlement}
             onMarkNkOutstanding={onMarkNkOutstanding}
             onUnmarkNkOutstanding={onUnmarkNkOutstanding}
+            personsChanges={personsChanges}
             nkExplanationViews={nkExplanationViews}
             onExplanationOpened={onExplanationOpened}
           />

@@ -8,6 +8,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { markCostSyncYear, markCostSyncYearsForDateChange } from "../../lib/aptCostSync";
+import { yearOfChange } from "../../lib/personDays";
 import { formatDate } from "../../lib/date";
 
 type HouseholdMember = {
@@ -305,16 +306,16 @@ export default function ManageTenant({
               {personsChanges.length > 0 && (
                 <div className="mt-2 space-y-1">
                   {[...personsChanges]
-                    .sort((a, b) => (`${a.year}-${a["from-date"]}`).localeCompare(`${b.year}-${b["from-date"]}`))
+                    .sort((a, b) => a["from-date"].localeCompare(b["from-date"]))
                     .map(ch => (
                       <div key={ch.id} className="flex items-center justify-between text-sm text-muted-foreground">
-                        <span>ab {formatDate(ch["from-date"])} ({ch.year}): <span className="font-medium text-foreground">{ch.count} Personen</span></span>
+                        <span>ab {formatDate(ch["from-date"])}: <span className="font-medium text-foreground">{ch.count} Personen</span></span>
                         {!isReadOnly && (
                           <button
                             type="button"
                             className="ml-2 hover:text-destructive transition-colors"
                             onClick={() => {
-                              markCostSyncYear(Number(ch.year), "Anzahl Personen");
+                              markCostSyncYear(yearOfChange(ch), "Anzahl Personen");
                               onDeletePersonsChange?.(ch.id);
                             }}
                             disabled={isSaving}

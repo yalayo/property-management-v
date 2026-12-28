@@ -13,6 +13,7 @@ import { Checkbox } from "../ui/checkbox";
 import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { lineMethodFor } from "../../lib/costKey";
+import { propertyPersonDays } from "../../lib/personDays";
 import AddPropertyDialog from "./AddPropertyDialog";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -71,6 +72,7 @@ type Props = {
   tenants?: any[];
   allCosts?: any[];
   allAptCosts?: any[];
+  personsChanges?: any[];
   allRentPayments?: any[];
   garages?: any[];
   garagePayments?: any[];
@@ -96,7 +98,7 @@ type Props = {
   onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number }) => void;
   onUpdateCost?: (data: { id: string; value: number }) => void;
   onAddAptCost?: (data: { apartmentId: string; line: string; name: string; year: number; value: number; verteiler?: number; anteil?: number; schluessel?: string }) => void;
-  onUpdateAptCost?: (data: { id: string; verteiler: number }) => void;
+  onUpdateAptCost?: (data: { id: string; verteiler: number; anteil?: number }) => void;
   onUpdateTenant?: (tenantId: string, data: Record<string, any>) => void;
 };
 
@@ -654,7 +656,7 @@ type AllocationLine = {
   manual: boolean;
 };
 
-function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, properties, apartments, tenants, expenseTypes, onClose, onSave }: {
+function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, properties, apartments, tenants, personsChanges, expenseTypes, onClose, onSave }: {
   task: Task;
   targetYear: number;
   allCosts: any[];
@@ -662,6 +664,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
   properties: any[];
   apartments: any[];
   tenants: any[];
+  personsChanges: any[];
   expenseTypes: any[];
   onClose: () => void;
   onSave: (items: Array<{ line: string; name: string; value: number; verteiler?: number; anteil?: number; schluessel?: string }>) => void;
@@ -685,24 +688,8 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
     ? parseFloat(String(property["living-area-m2"]))
     : propApts.filter(a => a.wohnflaeche != null).reduce((s, a) => s + parseFloat(String(a.wohnflaeche)), 0) || null;
 
-  const yearStart = new Date(targetYear, 0, 1);
-  const yearEnd   = new Date(targetYear, 11, 31);
-
-  const aptTenants = tenants.filter(t => {
-    if (String(t["apartment-id"]) !== task.aptId) return false;
-    const s = t["start-date"] ? new Date(t["start-date"] + "T00:00:00") : null;
-    const e = t["end-date"]   ? new Date(t["end-date"]   + "T00:00:00") : null;
-    return (!s || s <= yearEnd) && (!e || e >= yearStart);
-  });
-  const aptResidents = aptTenants.reduce((sum, t) => sum + (t["residents-count"] != null ? parseFloat(String(t["residents-count"])) : 0), 0) || null;
-
-  const propAptIds = new Set(propApts.map(a => String(a.id)));
-  const propResidents = tenants.filter(t => {
-    if (!propAptIds.has(String(t["apartment-id"]))) return false;
-    const s = t["start-date"] ? new Date(t["start-date"] + "T00:00:00") : null;
-    const e = t["end-date"]   ? new Date(t["end-date"]   + "T00:00:00") : null;
-    return (!s || s <= yearEnd) && (!e || e >= yearStart);
-  }).reduce((sum, t) => sum + (t["residents-count"] != null ? parseFloat(String(t["residents-count"])) : 0), 0) || null;
+  const personDays    = propertyPersonDays({ apartments, tenants, personsChanges }, task.propertyId, targetYear);
+  const aptPersonDays = personDays.apartments.find(a => a.id === task.aptId)?.personDays || null;
 
   const lines: AllocationLine[] = useMemo(() => propertyCosts.map(c => {
     const et     = expenseTypes.find(e => e.key === c.line);
@@ -724,9 +711,9 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
       case "person":
         return {
           line: c.line, name, label, total,
-          verteiler: propResidents, schluessel: "Anzahl Personen",
-          defaultAnteil: aptResidents,
-          missingReq: !aptResidents ? "Anzahl Personen" : !propResidents ? "Gesamt-Personenzahl" : null,
+          verteiler: personDays.total || null, schluessel: "Anzahl Personen",
+          defaultAnteil: aptPersonDays,
+          missingReq: !aptPersonDays ? "Anzahl Personen" : null,
           manual: false,
         };
       case "units":
@@ -743,7 +730,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
           defaultAnteil: null, missingReq: null, manual: true,
         };
     }
-  }), [propertyCosts, aptWohnflaeche, propWohnflaeche, aptResidents, propResidents, propApts.length, i18n.language]);
+  }), [propertyCosts, aptWohnflaeche, propWohnflaeche, aptPersonDays, personDays.total, propApts.length, i18n.language]);
 
   const [anteilInputs, setAnteilInputs] = useState<Record<string, string>>(() =>
     Object.fromEntries(lines.map(l => [l.line, l.defaultAnteil != null ? String(l.defaultAnteil) : ""]))
@@ -1551,6 +1538,7 @@ export default function PendingTasksWidget({
   tenants = [],
   allCosts = [],
   allAptCosts = [],
+  personsChanges = [],
   allRentPayments = [],
   garages = [],
   garagePayments = [],
@@ -1747,6 +1735,8 @@ export default function PendingTasksWidget({
           .filter(a => String(a["property-id"]) === activeTask.propertyId && String(a.id) !== activeTask.aptId)
           .map(a => String(a.id))
       );
+      const personDays = new Map(
+        propertyPersonDays({ apartments, tenants, personsChanges }, activeTask.propertyId, targetYear).apartments.map(a => [a.id, a.personDays]));
       for (const item of items) {
         if (item.verteiler == null || !item.schluessel || item.schluessel === "Manuell") continue;
         const toUpdate = (allAptCosts ?? []).filter(c =>
@@ -1756,7 +1746,10 @@ export default function PendingTasksWidget({
           c["tenant-id"] == null
         );
         for (const entry of toUpdate) {
-          onUpdateAptCost({ id: String(entry.id), verteiler: item.verteiler });
+          // Person-days only divide correctly if the other apartments count in person-days too.
+          const anteil = item.schluessel === "Anzahl Personen" ? personDays.get(String(entry["apartment-id"])) : undefined;
+          if (anteil != null && entry.schluessel !== item.schluessel) continue;
+          onUpdateAptCost({ id: String(entry.id), verteiler: item.verteiler, ...(anteil != null ? { anteil } : {}) });
         }
       }
     }
@@ -1916,6 +1909,7 @@ export default function PendingTasksWidget({
             properties={properties}
             apartments={apartments}
             tenants={tenants}
+            personsChanges={personsChanges}
             expenseTypes={expenseTypes}
             onClose={() => setActiveTask(null)}
             onSave={handleAptAllocationSave}

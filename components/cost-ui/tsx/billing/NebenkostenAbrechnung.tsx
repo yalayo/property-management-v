@@ -10,6 +10,7 @@ import NebenkostenErklaerung from "./NebenkostenErklaerung";
 import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { lineMethodFor } from "../../lib/costKey";
+import { tenantPersonDays } from "../../lib/personDays";
 import {
   isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped, resolveTenantLine,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
@@ -81,6 +82,7 @@ type Props = {
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
   allAptCosts?: any[];
+  personsChanges?: any[];
   nkExplanationViews?: any[];
   onExplanationOpened?: (data: any) => void;
   navContext?: { propertyId?: string; aptId?: string; nonce?: number } | null;
@@ -121,6 +123,7 @@ export default function NebenkostenAbrechnung({
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
   allAptCosts,
+  personsChanges = [],
   nkExplanationViews,
   onExplanationOpened,
   navContext,
@@ -333,10 +336,6 @@ export default function NebenkostenAbrechnung({
 
       const missingMonths = months.filter(m => !paidMonths.has(m));
 
-      const rc = tenant["residents-count"];
-      const residents = (rc != null && !isNaN(Number(rc))) ? Number(rc) : 0;
-      const tenantPersonDays = residents * days;
-
       // Per-line cost breakdown respecting distribution method
       const costBreakdown = activeCostLines.map(key => {
         const line = tenantLine(tenant, key);
@@ -498,7 +497,7 @@ export default function NebenkostenAbrechnung({
       const personLine = costLines.find(c => c.schluessel === "Anzahl Personen");
       const personDays = personLine?.anteil != null
         ? Number(personLine.anteil)
-        : Number(tenant["residents-count"] ?? 1) * days;
+        : tenantPersonDays(tenant, year, personsChanges) || days;
 
       const priorYearOutstanding = (pendingPriorByTenant.get(tenantIdForPdf) ?? [])
         .map(p => ({ year: p.year, amount: p.pending }));

@@ -3,7 +3,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature, Gavel, MessageSquare } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
-import { computeAptCostSyncUpdates, costAllocation as costAllocationFor } from "../lib/aptCostSync";
+import { computeAptCostSyncUpdates, costAllocation as costAllocationFor, type AptCostUpdate } from "../lib/aptCostSync";
 import { useTranslation } from "react-i18next";
 import i18n from "../lib/i18n";
 import { Button } from "../components/ui/button";
@@ -469,6 +469,9 @@ export default function Dashboard(props) {
   }), [props.properties, props.apartments, props.tenants, props.personsChanges,
        props.allAptCosts, props.allCosts, props.expenseTypes]);
 
+  const updateShares = (updates: AptCostUpdate[]) =>
+    updates.forEach(u => props.onUpdateAptCost?.({ id: u.id, value: u.value, verteiler: u.verteiler, anteil: u.anteil }));
+
   const addCost = (data: any) => props.onAddCost?.({ ...data, ...costAllocation.commandFields(data) });
   const updateCost = (data: any) => {
     const cost = (props.allCosts ?? []).find((c: any) => c.id === data.id);
@@ -773,6 +776,7 @@ export default function Dashboard(props) {
                 tenants={props.tenants}
                 allCosts={props.allCosts}
                 allAptCosts={props.allAptCosts}
+                personsChanges={props.personsChanges}
                 allRentPayments={props.allRentPayments}
                 garages={props.garages}
                 garagePayments={props.garagePayments}
@@ -850,6 +854,7 @@ export default function Dashboard(props) {
                 costsLoading={props.costsLoading}
                 costsSaving={props.costsSaving}
                 costAllocation={costAllocation}
+                onUpdateShares={updateShares}
                 isReadOnly={props.isReadOnly}
                 initialYear={propertyNebenkostenView.year}
                 lockYear
@@ -879,6 +884,8 @@ export default function Dashboard(props) {
                 costsLoading={props.costsLoading}
                 costsSaving={props.costsSaving}
                 costAllocation={costAllocation}
+                onUpdateShares={updateShares}
+                personsChanges={props.personsChanges}
                 isReadOnly={props.isReadOnly}
                 onLoadCosts={props.onLoadCosts}
                 onAddCost={addCost}
@@ -1005,6 +1012,7 @@ export default function Dashboard(props) {
               onMarkNkOutstanding={props.onMarkNkOutstanding}
               onUnmarkNkOutstanding={props.onUnmarkNkOutstanding}
               allAptCosts={props.allAptCosts}
+              personsChanges={props.personsChanges}
               nkExplanationViews={props.nkExplanationViews}
               onExplanationOpened={props.onExplanationOpened}
               navContext={navContext}

@@ -58,6 +58,7 @@ type Props = {
   onDeleteNebenkostenSettlement?: (id: string) => void;
   onMarkNkOutstanding?: (data: any) => void;
   onUnmarkNkOutstanding?: (id: string) => void;
+  personsChanges?: any[];
   nkExplanationViews?: any[];
   onExplanationOpened?: (data: any) => void;
 };
@@ -80,6 +81,7 @@ export default function PropertyAbrechnungenPanel({
   onDeleteNebenkostenSettlement,
   onMarkNkOutstanding,
   onUnmarkNkOutstanding,
+  personsChanges,
   nkExplanationViews,
   onExplanationOpened,
 }: Props) {
@@ -259,6 +261,7 @@ export default function PropertyAbrechnungenPanel({
           onUnmarkNkOutstanding={onUnmarkNkOutstanding}
           apartments={apartments}
           allAptCosts={aptCosts}
+          personsChanges={personsChanges}
           nkExplanationViews={nkExplanationViews}
           onExplanationOpened={onExplanationOpened}
         />
