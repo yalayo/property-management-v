@@ -958,13 +958,19 @@
                                               :name        (:name d)
                                               :year        (:year d)
                                               :value       (:value d)}
-                                       (:sourceFile d) (assoc :source-file (:sourceFile d)))])))
+                                       (:sourceFile d)         (assoc :source-file (:sourceFile d))
+                                       (:schluessel d)         (assoc :schluessel (:schluessel d))
+                                       (:allocations d)        (assoc :allocations (:allocations d))
+                                       (:removedAllocations d) (assoc :removed-allocations (:removedAllocations d)))])))
            :onUpdateCost       (fn [data]
                                  (let [d (js->clj data :keywordize-keys true)]
                                    (re-frame/dispatch
                                     [::cost-events/update-cost
-                                     {:id    (:id d)
-                                      :value (:value d)}])))
+                                     (cond-> {:id    (:id d)
+                                              :value (:value d)}
+                                       (:schluessel d)         (assoc :schluessel (:schluessel d))
+                                       (:allocations d)        (assoc :allocations (:allocations d))
+                                       (:removedAllocations d) (assoc :removed-allocations (:removedAllocations d)))])))
            :onDeleteCost       (fn [id]
                                  (re-frame/dispatch [::cost-events/delete-cost id]))
            :mandatoryExpenseKeys (clj->js (mapv :mandatory-expense-config/expense-type-key mandatory-expense-configs))

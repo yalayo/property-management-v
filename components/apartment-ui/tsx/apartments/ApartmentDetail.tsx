@@ -11,6 +11,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { costFor } from "../../lib/costKey";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
@@ -299,25 +300,33 @@ export default function ApartmentDetail({
     return null;
   };
 
-  const handleSelectCostLine = (key: string) => {
-    const line = costLines.find(l => l.key === key);
-    if (!line) return;
-    const inherited      = inheritedCostFor(line.key);
-    const schluessel     = String(inherited?.schluessel ?? "Wohnfläche");
+  /** What a not yet saved line starts with: this year's data, else last year's entry. */
+  const prefillCost = (line: CostLine): CostEditFields => {
+    const lastEntry      = inheritedCostFor(line.key);
+    const costKey        = costFor(propertyCosts, line.key, year)?.schluessel;
+    const schluessel     = String(costKey ?? lastEntry?.schluessel ?? "Wohnfläche");
+    // Numbers that were split by another key say nothing about this one.
+    const inherited      = (lastEntry?.schluessel ?? "Wohnfläche") === schluessel ? lastEntry : null;
     const auto           = autoFillForSchluessel(schluessel);
     const defaultVert    = auto.verteiler ?? (inherited?.verteiler != null ? String(inherited.verteiler) : "100");
     const defaultAnteil  = auto.anteil    ?? (inherited?.anteil    != null ? String(inherited.anteil)    : "");
     // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
     // euro amount was computed against last year's total and goes stale as soon as
     // this year's property cost differs, even though Verteiler/Anteil are unchanged.
-    const defaultValue   = calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
-    openCostEdit(line.key, {
+    const defaultValue   = calculateShare(line.key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : "");
+    return {
       value:      defaultValue,
       verteiler:  defaultVert,
       schluessel,
       anteil:     defaultAnteil,
       fixedValue: false,
-    });
+    };
+  };
+
+  const handleSelectCostLine = (key: string) => {
+    const line = costLines.find(l => l.key === key);
+    if (!line) return;
+    openCostEdit(line.key, prefillCost(line));
     setAddLineOpen(false);
   };
 
@@ -326,7 +335,15 @@ export default function ApartmentDetail({
   const copyPrevYearCosts = () => {
     prevCostLinesToCopy.forEach(line => {
       const prev = inheritedCostFor(line.key);
-      if (prev) {
+      const costKey = costFor(propertyCosts, line.key, year)?.schluessel;
+      if (prev && costKey && costKey !== (prev.schluessel ?? "Wohnfläche")) {
+        const { value, verteiler, anteil, schluessel } = prefillCost(line);
+        if (!(parseFloat(value) > 0)) return;
+        onAddAptCost?.({
+          apartmentId: apartment.id, line: line.key, name: expenseTypeName(line, i18n.language), year,
+          value: parseFloat(value), verteiler: parseFloat(verteiler), anteil: parseFloat(anteil), schluessel,
+        });
+      } else if (prev) {
         onAddAptCost?.({
           apartmentId: apartment.id,
           line: line.key,

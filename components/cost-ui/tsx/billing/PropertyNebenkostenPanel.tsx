@@ -8,9 +8,12 @@ import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { COST_KEYS, costFor, keyForMethod } from "../../lib/costKey";
+import type { CostAllocation } from "../../lib/aptCostSync";
 
-type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
+type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string; "distribution-method"?: string };
 
 function formatEur(v: number) {
   return v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -30,8 +33,10 @@ type Props = {
   onLoadCosts?: (propertyId: string) => void;
   onLoadMandatoryKeys?: (propertyId: string) => void;
   onSetMandatoryKeys?: (propertyId: string, keys: string[]) => void;
-  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; sourceFile?: string }) => void;
-  onUpdateCost?: (data: { id: string; value: number }) => void;
+  /** Tells which key a cost uses and what another one changes for the apartments. */
+  costAllocation?: CostAllocation;
+  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; schluessel?: string; sourceFile?: string }) => void;
+  onUpdateCost?: (data: { id: string; value: number; schluessel?: string }) => void;
   onDeleteCost?: (id: string) => void;
 };
 
@@ -49,6 +54,7 @@ export default function PropertyNebenkostenPanel({
   onLoadCosts,
   onLoadMandatoryKeys,
   onSetMandatoryKeys,
+  costAllocation,
   onAddCost,
   onUpdateCost,
   onDeleteCost,
@@ -61,6 +67,7 @@ export default function PropertyNebenkostenPanel({
   const defaultYear = currentYear - 1;
   const [year, setYear] = useState(initialYear ?? defaultYear);
   const [inputState, setInputState] = useState<Record<string, string | null>>({});
+  const [keyState, setKeyState] = useState<Record<string, string>>({});
   const [evidenceState, setEvidenceState] = useState<Record<string, string>>({});
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const [addLineOpen, setAddLineOpen] = useState(false);
@@ -71,7 +78,7 @@ export default function PropertyNebenkostenPanel({
     if (property?.id && onLoadMandatoryKeys) onLoadMandatoryKeys(property.id);
   }, [property?.id]);
 
-  React.useEffect(() => { setInputState({}); setSavingKeys(new Set()); }, [year]);
+  React.useEffect(() => { setInputState({}); setKeyState({}); setSavingKeys(new Set()); }, [year]);
 
   React.useEffect(() => {
     if (savingKeys.size === 0) return;
@@ -92,12 +99,27 @@ export default function PropertyNebenkostenPanel({
       .filter((c: any) => c.line === key && Number(c.year) < year)
       .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
 
+  // null: the apartments currently use different keys.
+  const currentKeyOf = (line: CostLine): string | null =>
+    costAllocation
+      ? costAllocation.currentKey(String(property.id), line.key, year)
+      : costFor(costs, line.key, year)?.schluessel ?? keyForMethod(line["distribution-method"]);
+
   const openEdit = (key: string, initial: string) =>
     setInputState(prev => ({ ...prev, [key]: initial }));
 
   const closeEdit = (key: string) => {
     setInputState(prev => { const n = { ...prev }; delete n[key]; return n; });
+    setKeyState(prev => { const n = { ...prev }; delete n[key]; return n; });
     setEvidenceState(prev => { const n = { ...prev }; delete n[key]; return n; });
+  };
+
+  /** What choosing another key does to the apartments' shares; null while the key is unchanged. */
+  const keyChangeOf = (line: CostLine) => {
+    const schluessel = keyState[line.key];
+    if (!schluessel || schluessel === currentKeyOf(line)) return null;
+    const plan = costAllocation?.plan({ propertyId: String(property.id), line: line.key, year, value: 0, schluessel }) ?? null;
+    return { schluessel, plan, blocked: (plan?.missing.length ?? 0) > 0 };
   };
 
   const commit = (line: CostLine) => {
@@ -105,17 +127,22 @@ export default function PropertyNebenkostenPanel({
     if (raw == null) return;
     const value = parseFloat(raw.replace(",", "."));
     if (isNaN(value) || value <= 0) return;
+    const keyChange = keyChangeOf(line);
+    if (keyChange?.blocked) return;
     const existing = entryFor(line.key);
     if (existing) {
-      onUpdateCost?.({ id: existing.id, value });
+      onUpdateCost?.({ id: existing.id, value, ...(keyChange ? { schluessel: keyChange.schluessel } : {}) });
       closeEdit(line.key);
     } else {
       const sourceFile = evidenceState[line.key]?.trim();
+      const schluessel = keyChange?.schluessel ?? currentKeyOf(line);
       onAddCost?.({
         propertyId: property.id, line: line.key, name: expenseTypeName(line, i18n.language), year, value,
+        ...(schluessel ? { schluessel } : {}),
         ...(sourceFile ? { sourceFile } : {}),
       });
       setSavingKeys(prev => new Set([...prev, line.key]));
+      setKeyState(prev => { const n = { ...prev }; delete n[line.key]; return n; });
       setEvidenceState(prev => { const n = { ...prev }; delete n[line.key]; return n; });
     }
     toast({ title: tCommon("saved") });
@@ -154,7 +181,11 @@ export default function PropertyNebenkostenPanel({
   const copyFromPrevYear = () => {
     prevYearLinesToCopy.forEach(line => {
       const prev = prevEntryFor(line.key);
-      if (prev) onAddCost?.({ propertyId: property.id, line: line.key, name: expenseTypeName(line, i18n.language), year, value: Number(prev.value) });
+      const schluessel = currentKeyOf(line);
+      if (prev) onAddCost?.({
+        propertyId: property.id, line: line.key, name: expenseTypeName(line, i18n.language), year, value: Number(prev.value),
+        ...(schluessel ? { schluessel } : {}),
+      });
     });
   };
 
@@ -299,11 +330,27 @@ export default function PropertyNebenkostenPanel({
                       );
                     }
 
+                    const currentKey = currentKeyOf(line);
+                    const keyChange  = isEditing ? keyChangeOf(line) : null;
+                    const keyOptions = currentKey && !COST_KEYS.includes(currentKey) ? [...COST_KEYS, currentKey] : COST_KEYS;
+
                     return (
-                      <div key={line.id} className="flex items-center gap-3 px-4 py-3 text-sm border-b last:border-b-0">
-                        <span className="flex-1 font-medium">{expenseTypeName(line, i18n.language)}</span>
+                      <div key={line.id} className="px-4 py-3 text-sm border-b last:border-b-0">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="flex-1 min-w-[8rem] font-medium">{expenseTypeName(line, i18n.language)}</span>
                         {isEditing ? (
                           <>
+                            <Select
+                              value={keyState[line.key] ?? currentKey ?? ""}
+                              onValueChange={k => setKeyState(prev => ({ ...prev, [line.key]: k }))}
+                            >
+                              <SelectTrigger className="w-44 h-7 text-sm" aria-label={t("costKey.label")} title={t("costKey.label")}>
+                                <SelectValue placeholder={t("costKey.mixed")} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {keyOptions.map(k => <SelectItem key={k} value={k}>{t(`costKey.names.${k}`)}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
                             <Input
                               autoFocus type="text" inputMode="decimal"
                               value={inputState[line.key]!}
@@ -321,7 +368,7 @@ export default function PropertyNebenkostenPanel({
                                 className="w-32 h-7 text-xs"
                               />
                             )}
-                            <Button size="sm" className="h-7 px-3" disabled={costsSaving || isReadOnly} onClick={() => commit(line)}>{t("save")}</Button>
+                            <Button size="sm" className="h-7 px-3" disabled={costsSaving || isReadOnly || keyChange?.blocked} onClick={() => commit(line)}>{t("save")}</Button>
                             <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => closeEdit(line.key)}>{t("cancel")}</Button>
                           </>
                         ) : entry ? (
@@ -329,6 +376,9 @@ export default function PropertyNebenkostenPanel({
                             {entry["source-file"] && (
                               <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" title={entry["source-file"]} />
                             )}
+                            <span className="text-xs text-muted-foreground" title={t("costKey.label")}>
+                              {currentKey ? t(`costKey.names.${currentKey}`) : t("costKey.mixed")}
+                            </span>
                             <span className="tabular-nums text-right w-28">€{formatEur(Number(entry.value))}</span>
                             <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground"
                               disabled={costsSaving || isReadOnly} onClick={() => openEdit(line.key, String(entry.value))}>
@@ -340,6 +390,24 @@ export default function PropertyNebenkostenPanel({
                             </Button>
                           </>
                         ) : null}
+                      </div>
+                      {keyChange && (() => {
+                        const { schluessel, plan, blocked } = keyChange;
+                        const consumed = schluessel === "Verbraucht";
+                        const notes = blocked
+                          ? [t(`costKey.missing.${schluessel}`, { codes: plan!.missing.join(", ") })]
+                          : [
+                              consumed && t(plan?.removed.length ? "costKey.consumedReplaces" : "costKey.consumed", { year }),
+                              !consumed && plan && plan.recalculated > 0 && t("costKey.recalculated", { count: plan.recalculated, year }),
+                              plan?.replacesReadings && t("costKey.replacesReadings"),
+                              plan && plan.fixed > 0 && t("costKey.fixed", { count: plan.fixed }),
+                            ].filter(Boolean);
+                        return notes.length > 0 && (
+                          <p role="status" className={`mt-2 text-xs ${blocked ? "text-destructive" : "text-muted-foreground"}`}>
+                            {notes.join(" ")}
+                          </p>
+                        );
+                      })()}
                       </div>
                     );
                   })}

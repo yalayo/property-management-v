@@ -7,6 +7,7 @@ import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { lineMethodFor } from "../../lib/costKey";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
@@ -140,6 +141,8 @@ export default function ApartmentBillingPanel({
 
   const lineName   = (key: string) => expenseTypeMap[key]       ?? key;
   const lineMethod = (key: string) => expenseTypeMethodMap[key] ?? "living-area";
+  /** The method that applies this year: a key chosen on the cost comes before the expense type's. */
+  const yearMethod = (key: string) => lineMethodFor(propertyCosts, key, year, expenseTypeMethodMap[key]);
 
   const isSpecialApt = !!apartment?.special;
   const specialKeyVal = apartment?.["special-key"];
@@ -593,7 +596,7 @@ export default function ApartmentBillingPanel({
             activeCostLines.map(key => {
               const propTotal = effectiveCostVal(propertyCosts, key, year);
               const aptEntry  = costEntryForYear(aptCosts, key, year);
-              const method    = lineMethod(key);
+              const method    = yearMethod(key);
               const tenantShare = selectedInfo?.costBreakdown.find(b => b.key === key)?.share ?? null;
               return (
                 <div key={key} className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] text-sm px-4 py-2 border-b last:border-b-0 gap-2 items-center">

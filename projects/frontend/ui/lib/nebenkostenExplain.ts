@@ -247,8 +247,9 @@ function explainLine(key: string, input: ExplanationInput, checks: ExplanationCh
   const split = basis === "area" || basis === "persons" || basis === "units" || basis === "mea" || basis === "other"
     || (basis === "consumption" && line.method !== "consumed");
   const percent = basis === "special" ? line.specialKey : split ? line.anteil / line.verteiler * 100 : null;
-  const expected = line.method === "person" ? "persons" : "area";
-  if (split && basis !== expected && ["area", "persons", "consumption"].includes(basis)) {
+  const expected = ({ person: "persons", units: "units", mea: "mea" } as Record<string, Basis>)[line.method] ?? "area";
+  if (split && basis !== expected
+      && (["area", "persons", "consumption"].includes(basis) || expected === "units" || expected === "mea")) {
     checks.push({ type: "schluessel-mismatch", line: name, schluessel: schluessel ?? "" });
   }
 

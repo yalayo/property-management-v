@@ -18,6 +18,8 @@
 // 2023, or a Wohnfläche edit made while viewing 2023). Marks expire after a
 // few minutes; they only need to survive until the store reloads.
 
+import { costFor, keyForMethod, lineMethodFor, methodForKey } from "./costKey";
+
 type Tenant = any;
 type PersonsChange = any;
 
@@ -175,14 +177,10 @@ function propertyCostTotal(propertyCosts: any[], lineKey: string, year: number):
   return future ? Number(future.value) : null;
 }
 
-export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdate[] {
-  const { properties, apartments, tenants, personsChanges, allAptCosts, allCosts, expenseTypes } = input;
-  const updates: AptCostUpdate[] = [];
-  const currentYear = new Date().getFullYear();
+type Split = { verteiler: number; anteil: number };
 
-  const aptById = new Map(apartments.map((a: any) => [String(a.id), a]));
-  const methodByLine = new Map(expenseTypes.map((e: any) => [e.key, e["distribution-method"] ?? "living-area"]));
-
+/** What a stored entry's Verteiler/Anteil should be, derived from the live data. */
+function splitDeriver({ properties, apartments, tenants, personsChanges }: AptCostSyncInput) {
   const aptsOfProperty = (propertyId: string) =>
     apartments.filter((a: any) => String(a["property-id"] ?? a.property_id) === propertyId);
 
@@ -203,6 +201,65 @@ export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdat
     return v;
   };
 
+  /** null when the key has nothing to derive from, or the data for it is missing.
+   *  With `allowVacant`, an apartment nobody lived in that year has a share of 0 persons. */
+  return (entry: any, apt: any, schl: string, year: number, allowVacant = false): Split | null => {
+    let vacant = false;
+    const propertyId = String(apt["property-id"] ?? apt.property_id);
+    const property = properties.find((p: any) => String(p.id) === propertyId);
+    let verteiler: number;
+    let anteil: number;
+
+    if (schl === "Wohnfläche") {
+      verteiler = property?.["living-area-m2"] != null && String(property["living-area-m2"]) !== ""
+        ? Number(property["living-area-m2"])
+        : aptsOfProperty(propertyId)
+            .filter((a: any) => a.wohnflaeche != null)
+            .reduce((sum: number, a: any) => sum + parseFloat(String(a.wohnflaeche)), 0);
+      anteil = apt.wohnflaeche != null ? parseFloat(String(apt.wohnflaeche)) : NaN;
+    } else if (schl === "Anzahl Personen") {
+      verteiler = propertyPersonDays(propertyId, year);
+      if (entry["tenant-id"] != null) {
+        const tenant = tenants.find((tn: any) => String(tn.id) === String(entry["tenant-id"]));
+        if (!tenant) return null;
+        anteil = tenantPersonDaysWithChanges(tenant, year, personsChanges);
+      } else {
+        anteil = aptPersonDays(String(apt.id), year);
+        vacant = allowVacant && !tenants.some((tn: any) =>
+          String(tn["apartment-id"]) === String(apt.id) && tenantActiveInYear(tn, year));
+      }
+    } else if (schl === "Wohneinheiten") {
+      verteiler = aptsOfProperty(propertyId).length;
+      anteil    = entry.schluessel === schl ? Number(entry.anteil ?? 1) : 1; // Anteil bleibt (i.d.R. 1)
+    } else {
+      return null;
+    }
+
+    // Never overwrite stored data with empty/zero derived values
+    if (!isFinite(verteiler) || verteiler <= 0 || !isFinite(anteil) || (anteil <= 0 && !vacant)) return null;
+    return { verteiler, anteil };
+  };
+}
+
+/** An entry's euro amount (same formula as ApartmentView.calculateShare). */
+function entryValue(total: number, { verteiler, anteil }: Split, method: string, entry: any, tenants: any[], year: number): number {
+  let share = (total / verteiler) * anteil;
+  if (method !== "person" && method !== "consumed" && entry["tenant-id"] != null) {
+    const tenant = tenants.find((tn: any) => String(tn.id) === String(entry["tenant-id"]));
+    if (tenant) share = (share * tenantDaysInYear(tenant, year)) / (isLeapYear(year) ? 366 : 365);
+  }
+  return Math.round(share * 100) / 100;
+}
+
+export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdate[] {
+  const { apartments, tenants, allAptCosts, allCosts, expenseTypes } = input;
+  const updates: AptCostUpdate[] = [];
+  const currentYear = new Date().getFullYear();
+
+  const aptById = new Map(apartments.map((a: any) => [String(a.id), a]));
+  const typeMethod = new Map(expenseTypes.map((e: any) => [e.key, e["distribution-method"]]));
+  const split = splitDeriver(input);
+
   for (const entry of allAptCosts) {
     const schl = entry.schluessel;
     if (schl !== "Wohnfläche" && schl !== "Anzahl Personen" && schl !== "Wohneinheiten") continue;
@@ -210,58 +267,22 @@ export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdat
     const apt = aptById.get(String(entry["apartment-id"]));
     if (!apt) continue;
     const propertyId = String(apt["property-id"] ?? apt.property_id);
-    const property = properties.find((p: any) => String(p.id) === propertyId);
     const year = Number(entry.year);
     if (!year) continue;
 
     // Closed years stay frozen unless the edit explicitly targeted this year
     if (year < currentYear && !isYearMarked(year, schl)) continue;
 
-    // ── Expected Verteiler / Anteil per Schlüssel ─────────────────────────
-    let newVerteiler: number;
-    let newAnteil: number;
+    const derived = split(entry, apt, schl, year);
+    if (!derived) continue;
+    const { verteiler: newVerteiler, anteil: newAnteil } = derived;
 
-    if (schl === "Wohnfläche") {
-      const propArea = property?.["living-area-m2"] != null && String(property["living-area-m2"]) !== ""
-        ? Number(property["living-area-m2"])
-        : aptsOfProperty(propertyId)
-            .filter((a: any) => a.wohnflaeche != null)
-            .reduce((sum: number, a: any) => sum + parseFloat(String(a.wohnflaeche)), 0);
-      newVerteiler = propArea;
-      newAnteil    = apt.wohnflaeche != null ? parseFloat(String(apt.wohnflaeche)) : NaN;
-    } else if (schl === "Anzahl Personen") {
-      newVerteiler = propertyPersonDays(propertyId, year);
-      if (entry["tenant-id"] != null) {
-        const tenant = tenants.find((tn: any) => String(tn.id) === String(entry["tenant-id"]));
-        if (!tenant) continue;
-        newAnteil = tenantPersonDaysWithChanges(tenant, year, personsChanges);
-      } else {
-        newAnteil = aptPersonDays(String(apt.id), year);
-      }
-    } else { // Wohneinheiten
-      newVerteiler = aptsOfProperty(propertyId).length;
-      newAnteil    = Number(entry.anteil ?? 1); // Anteil bleibt (i.d.R. 1)
-    }
-
-    // Never overwrite stored data with empty/zero derived values
-    if (!isFinite(newVerteiler) || newVerteiler <= 0 || !isFinite(newAnteil) || newAnteil <= 0) continue;
-
-    // ── Expected value (same formula as ApartmentView.calculateShare) ─────
     const propertyCosts = allCosts.filter((c: any) => String(c["property-id"]) === propertyId);
     const propTotal = propertyCostTotal(propertyCosts, entry.line, year);
-    let newValue = Number(entry.value ?? 0);
-    if (propTotal != null) {
-      let share = (propTotal / newVerteiler) * newAnteil;
-      const method = methodByLine.get(entry.line) ?? "living-area";
-      if (method !== "person" && method !== "consumed" && entry["tenant-id"] != null) {
-        const tenant = tenants.find((tn: any) => String(tn.id) === String(entry["tenant-id"]));
-        if (tenant) {
-          const yearDays = isLeapYear(year) ? 366 : 365;
-          share = (share * tenantDaysInYear(tenant, year)) / yearDays;
-        }
-      }
-      newValue = Math.round(share * 100) / 100;
-    }
+    const method = lineMethodFor(propertyCosts, entry.line, year, typeMethod.get(entry.line));
+    const newValue = propTotal != null
+      ? entryValue(propTotal, derived, method, entry, tenants, year)
+      : Number(entry.value ?? 0);
 
     const oldVerteiler = Number(entry.verteiler ?? 0);
     const oldAnteil    = Number(entry.anteil ?? 0);
@@ -283,3 +304,111 @@ export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdat
 
   return updates;
 }
+
+// ── Changing a property cost ────────────────────────────────────────────────
+
+export type CostChange = { propertyId: string; line: string; year: number; value: number; schluessel?: string | null };
+
+export type CostChangePlan = {
+  allocations: { id: string; value: number; verteiler?: number; anteil?: number; schluessel?: string }[];
+  /** Entries that no longer say anything, because consumption has to be entered by hand. */
+  removed: string[];
+  recalculated: number;       // apartments switched to the new key
+  fixed: number;              // apartments whose hand-entered amount stays
+  replacesReadings: boolean;  // consumption entered by hand is replaced
+  missing: string[];          // apartments lacking the data the new key needs
+};
+
+const has = (v: any) => v != null && Number(v) > 0;
+
+/**
+ * What a new amount or key for a property cost means for the apartments' stored
+ * entries of that year, closed years included: the landlord is changing exactly
+ * that year.
+ */
+export function costAllocation(input: AptCostSyncInput) {
+  const { apartments, tenants, allAptCosts, allCosts, expenseTypes } = input;
+  const split = splitDeriver(input);
+
+  const context = (propertyId: string, line: string, year: number) => {
+    const apts = new Map(apartments
+      .filter((a: any) => String(a["property-id"] ?? a.property_id) === String(propertyId))
+      .map((a: any) => [String(a.id), a]));
+    const costs = allCosts.filter((c: any) => String(c["property-id"]) === String(propertyId));
+    const ofLine = allAptCosts.filter((c: any) => c.line === line && apts.has(String(c["apartment-id"])));
+    return {
+      apts,
+      ofLine,
+      explicit: costFor(costs, line, year)?.schluessel as string | undefined,
+      method: lineMethodFor(costs, line, year, expenseTypes.find((e: any) => e.key === line)?.["distribution-method"]),
+      entries: ofLine.filter((c: any) => Number(c.year) === year),
+    };
+  };
+
+  /** The key in use for a cost; null when the apartments use different ones. Without one
+   *  on the cost, it is the one picked in the apartments, in this or else the last year. */
+  const currentKey = (propertyId: string, line: string, year: number): string | null => {
+    const { explicit, method, ofLine } = context(propertyId, line, year);
+    if (explicit) return explicit;
+    const keyed  = ofLine.filter((e: any) => !e.skip && Number(e.year) <= year && methodForKey(e.schluessel));
+    const latest = Math.max(...keyed.map((e: any) => Number(e.year)));
+    const used   = new Set<string>(keyed.filter((e: any) => Number(e.year) === latest).map((e: any) => e.schluessel));
+    return used.size === 0 ? keyForMethod(method) : used.size === 1 ? [...used][0] : null;
+  };
+
+  const plan = (change: CostChange): CostChangePlan => {
+    const { propertyId, line, year, value } = change;
+    const { apts, method, entries } = context(propertyId, line, year);
+    const newKey = change.schluessel && change.schluessel !== currentKey(propertyId, line, year) ? change.schluessel : null;
+
+    const result: CostChangePlan = {
+      allocations: [], removed: [], recalculated: 0, fixed: 0, replacesReadings: false, missing: [],
+    };
+    const recalculated = new Set<string>(), fixed = new Set<string>(), missing = new Set<string>();
+
+    for (const entry of entries) {
+      const id     = String(entry.id);
+      const aptId  = String(entry["apartment-id"]);
+      const apt    = apts.get(aptId);
+      const stored = has(entry.verteiler) && entry.anteil != null
+        ? { verteiler: Number(entry.verteiler), anteil: Number(entry.anteil) } : null;
+
+      if (!newKey || entry.schluessel === newKey) {
+        const newMethod = methodForKey(newKey) ?? method;
+        if (stored) result.allocations.push({ id, value: entryValue(value, stored, newMethod, entry, tenants, year), ...stored });
+        continue;
+      }
+      if (!stored && method !== "consumed") { fixed.add(aptId); continue; }
+      if (newKey === "Verbraucht") {
+        if (!stored) continue; // already an amount entered for the consumption
+        if (entry.skip) result.allocations.push({ id, value: Number(entry.value ?? 0), schluessel: newKey });
+        else { result.removed.push(id); recalculated.add(aptId); }
+        continue;
+      }
+
+      const special = apt.special ? { verteiler: 100, anteil: Number(apt["special-key"] ?? 0) } : null;
+      const derived = special && has(special.anteil) ? special : split(entry, apt, newKey, year, true);
+      if (!derived) {
+        if (!entry.skip) missing.add(String(apt.code ?? "—"));
+        continue;
+      }
+      if (method === "consumed" && !entry.skip) result.replacesReadings = true;
+      recalculated.add(aptId);
+      result.allocations.push({
+        id, schluessel: newKey, ...derived,
+        value: entryValue(value, derived, methodForKey(newKey)!, entry, tenants, year),
+      });
+    }
+    return { ...result, recalculated: recalculated.size, fixed: fixed.size, missing: [...missing] };
+  };
+
+  /** The plan as extra fields for the create/update command of a cost. */
+  const commandFields = (change: CostChange) => {
+    const { allocations, removed } = plan(change);
+    return { allocations, removedAllocations: removed };
+  };
+
+  return { currentKey, plan, commandFields };
+}
+
+export type CostAllocation = ReturnType<typeof costAllocation>;

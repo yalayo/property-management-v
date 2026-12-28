@@ -1570,59 +1570,116 @@
                    costs (pull-many+ storage (vec eids) '[*])]
                   {:costs costs})))))
 
+(def ^:private cost-keys
+  "How a property cost can be split between the apartments. Stored on the cost
+  as :cost/schluessel; without it the expense type's method applies."
+  #{"Wohnfläche" "Anzahl Personen" "Wohneinheiten" "MEA" "Verbraucht"})
+
+(defn- allocation-changes!
+  "What a changed property cost means for the apartments' stored shares of that
+  line and year: {:txns [...] :removed [eid ...]}. The client computes the
+  shares (`allocations`, `removed-allocations`); a stored share it did not
+  mention is recomputed here from its own Verteiler/Anteil. Only entries of
+  this property are ever touched, whatever ids the client sends."
+  [storage org-id {:keys [property-id line year value]} {:keys [allocations removed-allocations]}]
+  (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+             ac-eids  ((:q storage) {:where [['?e :apartment-cost/line            line]
+                                             ['?e :apartment-cost/year            year]
+                                             ['?e :apartment-cost/organization-id org-id]]})
+             entries  (pull-many+ storage (vec ac-eids) '[*])]
+            (let [apt-ids  (into #{} (map str) apt-eids)
+                  entries  (filter #(contains? apt-ids (str (:apartment-cost/apartment-id %))) entries)
+                  removed? (into #{} (map str) removed-allocations)
+                  by-id    (into {} (map (juxt (comp str :id) identity)) allocations)]
+              {:removed (into [] (comp (map :db/id) (filter #(removed? (str %)))) entries)
+               :txns
+               (into []
+                     (keep (fn [{:apartment-cost/keys [verteiler anteil] :as entry}]
+                             (let [eid (:db/id entry)
+                                   a   (by-id (str eid))]
+                               (cond
+                                 (removed? (str eid)) nil
+                                 a (cond-> {:db/id eid}
+                                     (number? (:value a))              (assoc :apartment-cost/value (:value a))
+                                     (number? (:verteiler a))          (assoc :apartment-cost/verteiler (:verteiler a))
+                                     (number? (:anteil a))             (assoc :apartment-cost/anteil (:anteil a))
+                                     (contains? cost-keys (:schluessel a)) (assoc :apartment-cost/schluessel (:schluessel a)))
+                                 (and (some? verteiler) (some? anteil) (pos? verteiler))
+                                 {:db/id                eid
+                                  :apartment-cost/value (/ (* (double value) (double anteil)) (double verteiler))}))))
+                     entries)})))
+
+(defn- excise-all! [storage eids]
+  (js/Promise.all (into-array (map (fn [eid] ((:excise! storage) eid nil)) eids))))
+
+(defn- earlier-cost-key!
+  "The key of the latest earlier cost for the same property and line, so that a
+  new year keeps being split the same way."
+  [storage org-id property-id line year]
+  (js-await [eids  ((:q storage) {:where [['?e :cost/property-id     property-id]
+                                          ['?e :cost/line            line]
+                                          ['?e :cost/organization-id org-id]]})
+             costs (pull-many+ storage (vec eids) '[*])]
+            (->> costs
+                 (filter #(< (:cost/year %) year))
+                 (sort-by :cost/year)
+                 last
+                 :cost/schluessel)))
+
 (defn- handle-create-cost! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [property-id line name year value source-file recorded-at bank-account-id]} data]
-        (js-await [{:keys [tx-id entity-ids]}
-                   ((:transact! storage)
-                    [(cond-> {:db/type              "cost"
-                               :cost/organization-id  org-id
-                               :cost/property-id      property-id
-                               :cost/line             line
-                               :cost/name             name
-                               :cost/year             year
-                               :cost/value            value}
-                       (some? source-file)     (assoc :cost/source-file source-file)
-                       (some? recorded-at)     (assoc :cost/recorded-at recorded-at)
-                       (some? bank-account-id) (assoc :cost/bank-account-id bank-account-id))] nil)]
-                  {:tx-id tx-id :cost-id (first entity-ids)})))))
+      (let [{:keys [property-id line name year value source-file recorded-at bank-account-id schluessel]} data]
+        (if (and (some? schluessel) (not (contains? cost-keys schluessel)))
+          {:error :invalid-schluessel}
+          (js-await [cost-key (or schluessel (earlier-cost-key! storage org-id property-id line year))
+                     {:keys [txns removed]} (allocation-changes! storage org-id data data)
+                     {:keys [tx-id entity-ids]}
+                     ((:transact! storage)
+                      [(cond-> {:db/type              "cost"
+                                :cost/organization-id  org-id
+                                :cost/property-id      property-id
+                                :cost/line             line
+                                :cost/name             name
+                                :cost/year             year
+                                :cost/value            value}
+                         (some? cost-key)        (assoc :cost/schluessel cost-key)
+                         (some? source-file)     (assoc :cost/source-file source-file)
+                         (some? recorded-at)     (assoc :cost/recorded-at recorded-at)
+                         (some? bank-account-id) (assoc :cost/bank-account-id bank-account-id))]
+                      nil)
+                     _ (when (seq txns) ((:transact! storage) txns nil))
+                     _ (excise-all! storage removed)]
+                    {:tx-id tx-id :cost-id (first entity-ids)}))))))
 
 (defn- handle-update-cost! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [eid       (:id data)
-            new-value (:value data)]
+      (let [{eid :id :keys [value schluessel]} data]
         (js-await [entity ((:pull storage) eid '*)]
-                  (if (not= (:cost/organization-id entity) org-id)
+                  (cond
+                    (not= (:cost/organization-id entity) org-id)
                     {:error :not-found}
-                    (let [line (:cost/line entity)
-                          year (:cost/year entity)]
-                      (js-await [{:keys [tx-id]}
-                                 ((:transact! storage)
-                                  [{:db/id      eid
-                                    :cost/value new-value}] nil)
-                                 apt-eids
-                                 ((:q storage)
-                                  {:where [['?e :apartment-cost/line            line]
-                                           ['?e :apartment-cost/year            year]
-                                           ['?e :apartment-cost/organization-id org-id]]})
-                                 apt-costs
-                                 (pull-many+ storage (vec apt-eids) '[*])]
-                                (let [txns (into []
-                                                 (keep (fn [ac]
-                                                         (let [v (:apartment-cost/verteiler ac)
-                                                               a (:apartment-cost/anteil    ac)]
-                                                           (when (and (some? v) (some? a) (pos? v))
-                                                             {:db/id                (:db/id ac)
-                                                              :apartment-cost/value (/ (* (double new-value) (double a))
-                                                                                       (double v))})))
-                                                       apt-costs))]
-                                  (if (seq txns)
-                                    (js-await [_ ((:transact! storage) txns nil)]
-                                              {:tx-id tx-id})
-                                    {:tx-id tx-id}))))))))))
 
+                    (and (some? schluessel) (not (contains? cost-keys schluessel)))
+                    {:error :invalid-schluessel}
+
+                    :else
+                    (js-await [{:keys [txns removed]}
+                               (allocation-changes! storage org-id
+                                                    {:property-id (:cost/property-id entity)
+                                                     :line        (:cost/line entity)
+                                                     :year        (:cost/year entity)
+                                                     :value       value}
+                                                    data)
+                               {:keys [tx-id]}
+                               ((:transact! storage)
+                                (into [(cond-> {:db/id eid :cost/value value}
+                                         (some? schluessel) (assoc :cost/schluessel schluessel))]
+                                      txns)
+                                nil)
+                               _ (excise-all! storage removed)]
+                              {:tx-id tx-id})))))))
 
 (defn- handle-delete-cost! [storage data user]
   (with-org user

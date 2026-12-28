@@ -12,6 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Checkbox } from "../ui/checkbox";
 import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { lineMethodFor } from "../../lib/costKey";
 import AddPropertyDialog from "./AddPropertyDialog";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -671,8 +672,9 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
       .filter(c => String(c["apartment-id"]) === task.aptId && Number(c.year) === targetYear)
       .map(c => String(c.line))
   );
-  const propertyCosts = allCosts
-    .filter(c => String(c["property-id"]) === task.propertyId && Number(c.year) === targetYear)
+  const costsOfProperty = allCosts.filter(c => String(c["property-id"]) === task.propertyId);
+  const propertyCosts = costsOfProperty
+    .filter(c => Number(c.year) === targetYear)
     .filter(c => !savedAptLines.has(String(c.line)));
   const property  = properties.find(p => String(p.id) === task.propertyId);
   const apt       = apartments.find(a => String(a.id) === task.aptId);
@@ -704,7 +706,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
 
   const lines: AllocationLine[] = useMemo(() => propertyCosts.map(c => {
     const et     = expenseTypes.find(e => e.key === c.line);
-    const method = et?.["distribution-method"] ?? "living-area";
+    const method = lineMethodFor(costsOfProperty, c.line, targetYear, et?.["distribution-method"]);
     const total  = typeof c.value === "number" ? c.value : parseFloat(String(c.value));
     // `name` is saved with the cost, so it stays German; `label` is only shown.
     const name   = et ? etName(et) : (c.name || c.line);
@@ -727,7 +729,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
           missingReq: !aptResidents ? "Anzahl Personen" : !propResidents ? "Gesamt-Personenzahl" : null,
           manual: false,
         };
-      case "Wohneinheiten":
+      case "units":
         return {
           line: c.line, name, label, total,
           verteiler: propApts.length, schluessel: "Wohneinheiten",

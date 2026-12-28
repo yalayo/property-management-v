@@ -7,6 +7,8 @@
 // those surfaces (which has happened before: a "special" apartment's share
 // was computed one way here and another way there).
 
+import { costFor, lineMethodFor } from "./costKey";
+
 export function isLeapYear(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 }
@@ -39,12 +41,8 @@ export function tenantActiveMonthsFor(tenant: any, year: number): number[] {
 
 /** A property cost line's value for `year`, inherited from the latest earlier year if unset. */
 export function effectiveCostVal(costs: any[], lineKey: string, year: number): number | null {
-  const exact = costs.find((c: any) => c.line === lineKey && Number(c.year) === year);
-  if (exact) return Number(exact.value);
-  const inherited = [...costs]
-    .filter((c: any) => c.line === lineKey && Number(c.year) < year)
-    .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0];
-  return inherited ? Number(inherited.value) : null;
+  const cost = costFor(costs, lineKey, year);
+  return cost ? Number(cost.value) : null;
 }
 
 /**
@@ -124,13 +122,15 @@ export type TenantLine = {
  * One cost line for one tenant/year: which stored entry applies and the
  * resulting share. Every surface that shows or explains a tenant's amount goes
  * through here. `aptCosts` must be this apartment's entries only; `tenants` may
- * be the full list.
+ * be the full list. `method` is the expense type's; a key chosen on the cost
+ * itself takes precedence.
  */
 export function resolveTenantLine(opts: {
   key: string; tenant: any; apartment: any; tenants: any[]; year: number;
   propertyCosts: any[]; aptCosts: any[]; method: string;
 }): TenantLine {
-  const { key, tenant, apartment, tenants, year, propertyCosts, aptCosts, method } = opts;
+  const { key, tenant, apartment, tenants, year, propertyCosts, aptCosts } = opts;
+  const method      = lineMethodFor(propertyCosts, key, year, opts.method);
   const forLine     = aptCosts.filter((c: any) => c.line === key && Number(c.year) === year);
   const tenantEntry = forLine.find((c: any) => String(c["tenant-id"]) === String(tenant.id)) ?? null;
   const baseEntry   = forLine.find((c: any) => c["tenant-id"] == null) ?? null;

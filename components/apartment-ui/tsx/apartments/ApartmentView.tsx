@@ -26,6 +26,7 @@ import { downloadPdf } from "../billing/pdfGenerator";
 import { generateContractPdf } from "../contracts/contractPdfGenerator";
 import { buildContractTokens, substitutePlaceholders } from "../../lib/contractTokens";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { costFor, keyForMethod, lineMethodFor, withCostMethods } from "../../lib/costKey";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
@@ -327,7 +328,7 @@ export default function ApartmentView({
   apartments = [],
   properties = [],
   tenants = [],
-  expenseTypes = [],
+  expenseTypes: allExpenseTypes = [],
   aptCosts = [],
   aptCostsLoading,
   aptCostsSaving,
@@ -405,6 +406,11 @@ export default function ApartmentView({
   const currentYear = new Date().getFullYear();
   const defaultYear = currentYear - 1;
   const [year, setYearState] = useState(persistedYear ?? defaultYear);
+
+  // Every type with the method its cost uses in this property and year.
+  const expenseTypes: CostLine[] = useMemo(
+    () => withCostMethods(allExpenseTypes, allCosts.filter((c: any) => String(c["property-id"]) === String(apartment?.["property-id"])), year),
+    [allExpenseTypes, allCosts, apartment?.["property-id"], year]);
   const setYear = (y: number | ((prev: number) => number)) => {
     setYearState(prev => {
       const next = typeof y === "function" ? y(prev) : y;
@@ -534,29 +540,7 @@ export default function ApartmentView({
       if (savedThisYear.has(lineKey)) return;
       const expType = expenseTypes.find((l: any) => l.key === lineKey);
       if (!expType) return;
-      const inherited  = [...aptCosts]
-        .filter((c: any) => c.line === lineKey && Number(c.year) < year)
-        .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
-      const schluessel = cleanSchluessel(inherited?.schluessel, expType["distribution-method"]) ?? schluesselForMethod(expType["distribution-method"]);
-      const auto       = defaultsForSchluessel(schluessel);
-      let verteiler    = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
-      let anteil       = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
-      const inheritedValue = inherited ? String(inherited.value) : "";
-      const override = specialOverrideFor(expType["distribution-method"]);
-      const specialConsumed = isSpecialConsumedLine(expType["distribution-method"]);
-      if (override) { verteiler = override.verteiler; anteil = override.anteil; }
-      // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
-      // euro amount was computed against *last* year's total and goes stale as soon as
-      // this year's property cost differs, even though Verteiler/Anteil are unchanged.
-      // Special-apartment Verbrauch lines are entered manually — never computed.
-      const calcValue      = specialConsumed ? "" : calculateShare(lineKey, verteiler, anteil);
-      toOpen[lineKey] = {
-        value:      calcValue || inheritedValue,
-        verteiler,
-        schluessel,
-        anteil,
-        fixedValue: specialConsumed,
-      };
+      toOpen[lineKey] = prefillCost(expType);
     });
 
     // Mark as populated regardless (all lines either saved or now in toOpen)
@@ -669,17 +653,11 @@ export default function ApartmentView({
     return future ? Number(future.value) : null;
   };
 
-  const schluesselForMethod = (method?: string): string => {
-    if (method === "person") return "Anzahl Personen";
-    if (method === "consumed") return "Verbraucht";
-    return "Wohnfläche";
-  };
-
   // Self-heals a stored Schlüssel of "Besondere Verteilung" — a leftover from an
   // earlier version of this feature that no longer overrides Schlüssel — back to
   // the line's real distribution-method label.
   const cleanSchluessel = (schl: string | null | undefined, method?: string): string | undefined =>
-    schl === "Besondere Verteilung" ? schluesselForMethod(method) : (schl ?? undefined);
+    schl === "Besondere Verteilung" ? keyForMethod(method) : (schl ?? undefined);
 
   const defaultsForSchluessel = (schl: string): { verteiler: string; anteil: string } => {
     if (schl === "Wohnfläche")      return { verteiler: property?.["living-area-m2"] != null ? String(property["living-area-m2"]) : propertyWohnflaecheStr, anteil: apartment["wohnflaeche"] != null ? String(apartment["wohnflaeche"]) : "" };
@@ -753,6 +731,43 @@ export default function ApartmentView({
   const inheritedCostFor= (lineId: string) =>
     [...aptCosts].filter((c: any) => c.line === lineId && Number(c.year) < year)
       .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
+
+  /** The key chosen on the property's cost, if any, and whether last year's entry was split by the same one. */
+  const costKeyFor = (line: CostLine, inherited: any) => {
+    const explicit = costFor(propertyCosts, line.key, year)?.schluessel ?? null;
+    if (!explicit || !inherited) return { explicit, sameKey: true };
+    const typeMethod   = allExpenseTypes.find(l => l.key === line.key)?.["distribution-method"];
+    const inheritedKey = cleanSchluessel(inherited.schluessel, typeMethod)
+      ?? keyForMethod(lineMethodFor(propertyCosts, line.key, Number(inherited.year), typeMethod));
+    return { explicit, sameKey: inheritedKey === explicit };
+  };
+
+  /** What a not yet saved line starts with: this year's data, else last year's entry. */
+  const prefillCost = (line: CostLine): CostEditFields => {
+    const lastEntry  = inheritedCostFor(line.key);
+    const { explicit, sameKey } = costKeyFor(line, lastEntry);
+    // Numbers that were split by another key say nothing about this one.
+    const inherited  = sameKey ? lastEntry : null;
+    const schluessel = explicit ?? cleanSchluessel(inherited?.schluessel, line["distribution-method"]) ?? keyForMethod(line["distribution-method"]);
+    const auto       = defaultsForSchluessel(schluessel);
+    let verteiler    = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
+    let anteil       = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
+    const override = specialOverrideFor(line["distribution-method"]);
+    const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
+    if (override) { verteiler = override.verteiler; anteil = override.anteil; }
+    // Recompute from this year's Gesamtkosten/Verteiler/Anteil first — the inherited
+    // euro amount was computed against *last* year's total and goes stale as soon as
+    // this year's property cost differs, even though Verteiler/Anteil are unchanged.
+    // Special-apartment Verbrauch lines are entered manually — never computed.
+    const calcValue = specialConsumed ? "" : calculateShare(line.key, verteiler, anteil);
+    return {
+      value: calcValue || (inherited ? String(inherited.value) : ""),
+      verteiler,
+      schluessel,
+      anteil,
+      fixedValue: specialConsumed,
+    };
+  };
 
   const openCostEdit  = (lineId: string, fields: CostEditFields) =>
     setCostInput(prev => ({ ...prev, [lineId]: fields }));
@@ -833,34 +848,24 @@ export default function ApartmentView({
   const handleSelectCostLine = (key: string) => {
     const line = costLines.find(l => l.key === key);
     if (!line) return;
-    const inherited     = inheritedCostFor(line.key);
-    const schluessel    = cleanSchluessel(inherited?.schluessel, line["distribution-method"]) ?? schluesselForMethod(line["distribution-method"]);
-    const auto          = defaultsForSchluessel(schluessel);
-    let defaultVert     = auto.verteiler || (inherited?.verteiler != null ? String(inherited.verteiler) : "");
-    let defaultAnteil   = auto.anteil    || (inherited?.anteil    != null ? String(inherited.anteil)    : "");
-    const override = specialOverrideFor(line["distribution-method"]);
-    const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
-    if (override) { defaultVert = override.verteiler; defaultAnteil = override.anteil; }
-    // Same staleness issue as the auto-populate effect above: prefer a fresh
-    // calculation against this year's Gesamtkosten over last year's saved euro amount.
-    // Special-apartment Verbrauch lines are entered manually — never computed.
-    const defaultValue  = specialConsumed
-      ? (inherited ? String(inherited.value) : "")
-      : (calculateShare(key, defaultVert, defaultAnteil) || (inherited ? String(inherited.value) : ""));
-    openCostEdit(line.key, {
-      value:      defaultValue,
-      verteiler:  defaultVert,
-      schluessel,
-      anteil:     defaultAnteil,
-      fixedValue: specialConsumed,
-    });
+    openCostEdit(line.key, prefillCost(line));
     setAddLineOpen(false);
   };
 
   const copyPrevYearCosts = () => {
     prevCostLinesToCopy.forEach(line => {
       const prev = inheritedCostFor(line.key);
-      if (prev) {
+      if (prev && !costKeyFor(line, prev).sameKey) {
+        const { value, verteiler, anteil, schluessel } = prefillCost(line);
+        // Consumption has no amount to start from; it has to be entered.
+        if (!(parseFloat(value) > 0)) return;
+        onAddAptCost?.({
+          apartmentId: String(apartment.id), line: line.key,
+          name: expenseTypeName(line, i18n.language), year,
+          value: parseFloat(value), verteiler: parseFloat(verteiler), anteil: parseFloat(anteil), schluessel,
+          ...(selectedTenantId ? { tenantId: selectedTenantId } : {}),
+        });
+      } else if (prev) {
         const override = specialOverrideFor(line["distribution-method"]);
         const specialConsumed = isSpecialConsumedLine(line["distribution-method"]);
         const verteiler  = override ? Number(override.verteiler) : (prev.verteiler != null ? Number(prev.verteiler) : undefined);
@@ -2643,7 +2648,7 @@ export default function ApartmentView({
           tenants={tenants}
           aptCosts={aptCosts}
           propertyCosts={propertyCosts}
-          expenseTypes={expenseTypes}
+          expenseTypes={allExpenseTypes}
           rentPayments={rentPayments}
           isLoading={aptCostsLoading || rentLoading}
           propertySaving={propertySaving}

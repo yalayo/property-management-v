@@ -1,4 +1,5 @@
 import { calcLineShare, effectiveCostVal, isLineSkipped } from "./nebenkostenCalc";
+import { lineMethodFor } from "./costKey";
 import { entityId, refId } from "./occupancy";
 
 /**
@@ -57,7 +58,7 @@ function apartmentAnnualShare(apartment: any, aptCosts: any[], costs: any[], met
   return sum(lines.filter((line) => !isLineSkipped(aptCosts, line, year)), (line) => {
     const entry = aptCosts.find((c) => c.line === line && Number(c.year) === year && c["tenant-id"] == null);
     return calcLineShare({
-      method: methods.get(line) ?? "living-area",
+      method: lineMethodFor(costs, line, year, methods.get(line)),
       propTotal: effectiveCostVal(costs, line, year) ?? 0,
       verteiler: num(entry?.verteiler),
       anteil: num(entry?.anteil),

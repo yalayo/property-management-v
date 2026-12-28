@@ -18,6 +18,7 @@ import PropertyAbrechnungenPanel from "../billing/PropertyAbrechnungenPanel";
 import PropertyControllingPanel from "./PropertyControllingPanel";
 import { readNavState, writeNavState } from "../../lib/navPersistence";
 import { formatDate } from "../../lib/date";
+import type { CostAllocation } from "../../lib/aptCostSync";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
 
@@ -40,8 +41,9 @@ type Props = {
   costsSaving?: boolean;
   isReadOnly?: boolean;
   onLoadCosts?: (propertyId: string) => void;
-  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; sourceFile?: string }) => void;
-  onUpdateCost?: (data: { id: string; value: number }) => void;
+  costAllocation?: CostAllocation;
+  onAddCost?: (data: { propertyId: string; line: string; name: string; year: number; value: number; schluessel?: string; sourceFile?: string }) => void;
+  onUpdateCost?: (data: { id: string; value: number; schluessel?: string }) => void;
   onDeleteCost?: (id: string) => void;
   mandatoryExpenseKeys?: string[];
   mandatorySaving?: boolean;
@@ -461,6 +463,7 @@ export default function PropertyDetail({
   costsSaving,
   isReadOnly = false,
   onLoadCosts,
+  costAllocation,
   onAddCost,
   onUpdateCost,
   onDeleteCost,
@@ -678,6 +681,7 @@ export default function PropertyDetail({
             costsSaving={costsSaving}
             isReadOnly={isReadOnly}
             onLoadCosts={onLoadCosts}
+            costAllocation={costAllocation}
             onAddCost={onAddCost}
             onUpdateCost={onUpdateCost}
             onDeleteCost={onDeleteCost}

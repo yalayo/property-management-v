@@ -9,6 +9,7 @@ import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
 import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { lineMethodFor } from "../../lib/costKey";
 import {
   isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped, resolveTenantLine,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
@@ -168,6 +169,8 @@ export default function NebenkostenAbrechnung({
 
   const lineName = (key: string) => expenseTypeMap[key] ?? key;
   const lineMethod = (key: string) => expenseTypeMethodMap[key] ?? "living-area";
+  /** The method that applies this year: a key chosen on the cost comes before the expense type's. */
+  const yearMethod = (key: string) => lineMethodFor(propertyCosts, key, year, expenseTypeMethodMap[key]);
 
   const propertyCosts = useMemo(() => {
     if (!selectedPropertyId) return [];
@@ -813,7 +816,7 @@ export default function NebenkostenAbrechnung({
   const computeAptShare = (key: string): number | null => {
     const aptEntry  = costEntryFor(aptCosts, key, year);
     if (!aptEntry) return null;
-    const method    = lineMethod(key);
+    const method    = yearMethod(key);
     const propTotal = effectiveCostValue(propertyCosts, key, year) ?? 0;
     const v = Number(aptEntry.verteiler ?? 0);
     const a = Number(aptEntry.anteil   ?? 0);
@@ -963,7 +966,7 @@ export default function NebenkostenAbrechnung({
                   const propTotal  = effectiveCostValue(propertyCosts, key, year);
                   const aptEntry   = costEntryFor(aptCosts, key, year);
                   const aptShare   = computeAptShare(key);
-                  const method     = lineMethod(key);
+                  const method     = yearMethod(key);
                   const isSpecialApt = !!selectedApt?.special;
                   const verteiler  = displayVerteilerFor(isSpecialApt, method, aptEntry?.verteiler) ?? "—";
                   const anteil     = displayAnteilFor(isSpecialApt, method, aptEntry?.anteil, selectedApt?.["special-key"]) ?? "—";

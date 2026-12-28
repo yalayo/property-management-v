@@ -3,7 +3,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature, Gavel, MessageSquare } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
-import { computeAptCostSyncUpdates } from "../lib/aptCostSync";
+import { computeAptCostSyncUpdates, costAllocation as costAllocationFor } from "../lib/aptCostSync";
 import { useTranslation } from "react-i18next";
 import i18n from "../lib/i18n";
 import { Button } from "../components/ui/button";
@@ -456,6 +456,30 @@ export default function Dashboard(props) {
   }, [props.properties, props.apartments, props.tenants, props.personsChanges,
       props.allAptCosts, props.allCosts, props.expenseTypes, props.isReadOnly]);
 
+  // A property cost is saved together with what its amount and key mean for the
+  // apartments' stored shares, so the two can never disagree.
+  const costAllocation = React.useMemo(() => costAllocationFor({
+    properties:     props.properties ?? [],
+    apartments:     props.apartments ?? [],
+    tenants:        props.tenants ?? [],
+    personsChanges: props.personsChanges ?? [],
+    allAptCosts:    props.allAptCosts ?? [],
+    allCosts:       props.allCosts ?? [],
+    expenseTypes:   props.expenseTypes ?? [],
+  }), [props.properties, props.apartments, props.tenants, props.personsChanges,
+       props.allAptCosts, props.allCosts, props.expenseTypes]);
+
+  const addCost = (data: any) => props.onAddCost?.({ ...data, ...costAllocation.commandFields(data) });
+  const updateCost = (data: any) => {
+    const cost = (props.allCosts ?? []).find((c: any) => c.id === data.id);
+    props.onUpdateCost?.(cost ? {
+      ...data,
+      ...costAllocation.commandFields({
+        propertyId: cost["property-id"], line: cost.line, year: Number(cost.year), value: data.value, schluessel: data.schluessel,
+      }),
+    } : data);
+  };
+
   const NAV_LABELS: Record<string, string> = {
     overview:   t("overview"),
     properties: t("properties"),
@@ -781,8 +805,8 @@ export default function Dashboard(props) {
                 onDeleteRentPayment={props.onDeleteRentPayment}
                 onAddGaragePayments={props.onAddGaragePayments}
                 onUpdateApartment={props.onUpdateApartment}
-                onAddCost={props.onAddCost}
-                onUpdateCost={props.onUpdateCost}
+                onAddCost={addCost}
+                onUpdateCost={updateCost}
                 onAddAptCost={props.onAddAptCost}
                 onUpdateAptCost={props.onUpdateAptCost}
                 onUpdateTenant={props.onUpdateTenant}
@@ -825,12 +849,13 @@ export default function Dashboard(props) {
                 costs={props.costs}
                 costsLoading={props.costsLoading}
                 costsSaving={props.costsSaving}
+                costAllocation={costAllocation}
                 isReadOnly={props.isReadOnly}
                 initialYear={propertyNebenkostenView.year}
                 lockYear
                 onLoadCosts={props.onLoadCosts}
-                onAddCost={props.onAddCost}
-                onUpdateCost={props.onUpdateCost}
+                onAddCost={addCost}
+                onUpdateCost={updateCost}
                 onDeleteCost={props.onDeleteCost}
                 mandatoryKeys={props.mandatoryExpenseKeys}
                 mandatorySaving={props.mandatorySaving}
@@ -853,10 +878,11 @@ export default function Dashboard(props) {
                 costs={props.costs}
                 costsLoading={props.costsLoading}
                 costsSaving={props.costsSaving}
+                costAllocation={costAllocation}
                 isReadOnly={props.isReadOnly}
                 onLoadCosts={props.onLoadCosts}
-                onAddCost={props.onAddCost}
-                onUpdateCost={props.onUpdateCost}
+                onAddCost={addCost}
+                onUpdateCost={updateCost}
                 onDeleteCost={props.onDeleteCost}
                 mandatoryExpenseKeys={props.mandatoryExpenseKeys}
                 mandatorySaving={props.mandatorySaving}

@@ -13,6 +13,7 @@ import AddTenant from "../tenants/AddTenant";
 import ManageTenant from "../tenants/ManageTenant";
 import ExpenseTypes from "../settings/ExpenseTypes";
 import NebenkostenAbrechnung from "../billing/NebenkostenAbrechnung";
+import { costAllocation as costAllocationFor } from "../../lib/aptCostSync";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -66,6 +67,7 @@ export interface GuestCost {
   name: string;
   year: number;
   value: number;
+  schluessel?: string;
 }
 
 export interface GuestAptCost {
@@ -224,15 +226,40 @@ export default function GuestDashboard({ guestUser, onGuestUserChange, onSignUp 
   };
 
   // ── Property cost handlers ────────────────────────────────────────────────
-  const handleAddCost = (data: { propertyId: string; line: string; name: string; year: number; value: number }) => {
-    const newCost: GuestCost = { id: crypto.randomUUID(), "property-id": data.propertyId, line: data.line, name: data.name, year: data.year, value: data.value };
-    onGuestUserChange({ ...guestUser, costs: [...(guestUser.costs ?? []), newCost] });
+  const costAllocation = costAllocationFor({
+    properties:     guestUser.properties.map(propToComp),
+    apartments:     guestUser.apartments.map(a => aptToComp(a, guestUser.tenants)),
+    tenants:        guestUser.tenants.map(tenantToComp),
+    personsChanges: [],
+    allAptCosts:    guestUser.aptCosts ?? [],
+    allCosts:       guestUser.costs ?? [],
+    expenseTypes:   guestUser.expenseTypes ?? [],
+  });
+
+  /** The apartments' entries after a property cost got another amount or key. */
+  const aptCostsAfter = (change: { propertyId: string; line: string; year: number; value: number; schluessel?: string }) => {
+    const { allocations, removed } = costAllocation.plan(change);
+    return (guestUser.aptCosts ?? [])
+      .filter(c => !removed.includes(c.id))
+      .map(c => ({ ...c, ...allocations.find(a => a.id === c.id) }));
   };
 
-  const handleUpdateCost = (data: { id: string; value: number }) => {
+  const handleAddCost = (data: { propertyId: string; line: string; name: string; year: number; value: number; schluessel?: string }) => {
+    const newCost: GuestCost = {
+      id: crypto.randomUUID(), "property-id": data.propertyId, line: data.line, name: data.name, year: data.year, value: data.value,
+      schluessel: data.schluessel,
+    };
+    onGuestUserChange({ ...guestUser, costs: [...(guestUser.costs ?? []), newCost], aptCosts: aptCostsAfter(data) });
+  };
+
+  const handleUpdateCost = (data: { id: string; value: number; schluessel?: string }) => {
+    const cost = (guestUser.costs ?? []).find(c => c.id === data.id);
+    if (!cost) return;
+    const updated: GuestCost = { ...cost, value: data.value, schluessel: data.schluessel ?? cost.schluessel };
     onGuestUserChange({
       ...guestUser,
-      costs: (guestUser.costs ?? []).map(c => c.id === data.id ? { ...c, value: data.value } : c),
+      costs: (guestUser.costs ?? []).map(c => c.id === data.id ? updated : c),
+      aptCosts: aptCostsAfter({ propertyId: cost["property-id"], line: cost.line, year: cost.year, value: data.value, schluessel: data.schluessel }),
     });
   };
 
@@ -425,6 +452,7 @@ export default function GuestDashboard({ guestUser, onGuestUserChange, onSignUp 
         costsLoading={false}
         costsSaving={false}
         onLoadCosts={() => {}}
+        costAllocation={costAllocation}
         onAddCost={handleAddCost}
         onUpdateCost={handleUpdateCost}
         onDeleteCost={handleDeleteCost}
