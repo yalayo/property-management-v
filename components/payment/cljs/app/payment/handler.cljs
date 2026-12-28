@@ -22,11 +22,39 @@
                                 "Content-Type"   "application/x-www-form-urlencoded"}
                       :body    (->form-body params)})))
 
-(defn create-payment-intent [{:keys [request env]}]
+(def ^:private intent-id-re #"^(pi|seti)_[A-Za-z0-9]+$")
+
+(defn verify-intent+
+  "Asks Stripe whether `intent-id` really is a completed payment for `tier`
+  (for a subscription tier: a confirmed payment method). An intent created by
+  a signed-in user only counts for that user's organization."
+  [env intent-id tier org-id]
+  (let [amount    (get tier-amounts tier :invalid)
+        [_ kind]  (when (string? intent-id) (re-matches intent-id-re intent-id))
+        endpoint  (case kind "pi" "payment_intents" "seti" "setup_intents" nil)
+        rejected  {:error :payment-not-verified}]
+    (if (or (= :invalid amount) (nil? kind) (not= (nil? amount) (= "seti" kind)))
+      (js/Promise.resolve rejected)
+      (js-await [resp   (js/fetch (str "https://api.stripe.com/v1/" endpoint "/" intent-id)
+                                  #js {:headers #js {"Authorization" (str "Bearer " (aget env "STRIPE_SECRET_KEY"))}})
+                 result (.json resp)]
+        (let [{:keys [status metadata currency amount_received]} (js->clj result :keywordize-keys true)]
+          (if (and (.-ok resp)
+                   (= "succeeded" status)
+                   (= tier (:tier metadata))
+                   (or (nil? (:org_id metadata)) (= org-id (:org_id metadata)))
+                   (or (nil? amount)
+                       (and (= "eur" currency) (>= amount_received amount))))
+            {:ok true}
+            rejected))))))
+
+(defn create-payment-intent [{:keys [request env user]}]
   (js-await [data (cf/request->edn request)]
     (let [tier-id    (name (:tier-id data))
           stripe-key (aget env "STRIPE_SECRET_KEY")
-          amount     (get tier-amounts tier-id :invalid)]
+          amount     (get tier-amounts tier-id :invalid)
+          metadata   (cond-> {"metadata[tier]" tier-id}
+                       (:org-id user) (assoc "metadata[org_id]" (:org-id user)))]
       (cond
         (= amount :invalid)
         (cf/response-error "Invalid tier")
@@ -34,8 +62,9 @@
         (nil? amount)
         ;; Subscription tier — create a SetupIntent to collect payment method
         (js-await [resp (stripe-post stripe-key "setup_intents"
-                                     {"usage"                      "off_session"
-                                      "payment_method_types[]"     "card"})]
+                                     (merge metadata
+                                            {"usage"                  "off_session"
+                                             "payment_method_types[]" "card"}))]
           (js-await [result (.json resp)]
             (let [d (js->clj result :keywordize-keys true)]
               (if (:error d)
@@ -46,10 +75,10 @@
         :else
         ;; One-time payment — create a PaymentIntent
         (js-await [resp (stripe-post stripe-key "payment_intents"
-                                     {"amount"           amount
-                                      "currency"         "eur"
-                                      "metadata[tier]"   tier-id
-                                      "automatic_payment_methods[enabled]" "true"})]
+                                     (merge metadata
+                                            {"amount"   amount
+                                             "currency" "eur"
+                                             "automatic_payment_methods[enabled]" "true"}))]
           (js-await [result (.json resp)]
             (let [d (js->clj result :keywordize-keys true)]
               (if (:error d)

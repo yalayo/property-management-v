@@ -263,7 +263,8 @@ function extractMetaFromParts(parts: string[]): PdfMeta | null {
 async function extractPdf(file: File): Promise<{ transactions: Transaction[]; meta: PdfMeta | null }> {
   const pdfjsLib = await loadPdfJs();
   const buffer   = await file.arrayBuffer();
-  const pdf      = await pdfjsLib.getDocument({ data: buffer }).promise;
+  // Without isEvalSupported: false, a crafted PDF could run code in this page (CVE-2024-4367).
+  const pdf      = await pdfjsLib.getDocument({ data: buffer, isEvalSupported: false }).promise;
   const parts: string[] = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const page    = await pdf.getPage(i);

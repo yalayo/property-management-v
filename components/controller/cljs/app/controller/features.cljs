@@ -1,6 +1,7 @@
 (ns app.controller.features
   "Pure feature-flag logic — no storage, no promises. Kept side-effect free so
-  it can be unit- and property-tested (test.check/fugato) directly.")
+  it can be unit- and property-tested (test.check/fugato) directly."
+  (:require [clojure.string :as str]))
 
 (def canonical-features
   "The feature catalog extracted from the app's existing capabilities. Seeded into
@@ -145,6 +146,7 @@
    :create-tax-expense             "section-finances"
    :delete-tax-expense             "section-finances"
    ;; section-mtd (UK Making Tax Digital — see feature->markets below)
+   :set-hmrc-nino                  "section-mtd"
    :create-uk-rental-income        "section-mtd"
    :update-uk-rental-income        "section-mtd"
    :delete-uk-rental-income        "section-mtd"
@@ -195,6 +197,74 @@
    :delete-org-user                "team-management"
    :pause-trial                    "trial-system"
    :resume-trial                   "trial-system"})
+
+(def ^:private day-to-day #{"overview" "properties" "apartments" "tenants" "abrechnung" "bank"})
+(def ^:private buildings  #{"overview" "properties" "apartments"})
+(def ^:private people     #{"overview" "properties" "apartments" "tenants"})
+
+(def command->sections
+  "The dashboard sections a command can be used from. A team member restricted
+  to certain sections (:membership/sections) needs at least one of them.
+  Broader than command->feature, because several screens edit the same data
+  (e.g. costs from the property, the billing and the bank statement screen).
+  Reads the whole dashboard relies on are not listed and stay open."
+  (merge
+   (zipmap [:create-cost :update-cost :delete-cost
+            :create-apartment-cost :update-apartment-cost :delete-apartment-cost
+            :create-rent-payment :update-rent-payment :delete-rent-payment
+            :create-garage-payment :delete-garage-payment
+            :create-residents-count-change :delete-residents-count-change
+            :upsert-tenant-miete :delete-tenant-miete
+            :create-nebenkosten-settlement :delete-nebenkosten-settlement
+            :upsert-nk-outstanding :delete-nk-outstanding
+            :set-mandatory-expense-configs
+            :update-property :update-apartment :update-tenant
+            :create-property-recurring-expense :update-property-recurring-expense
+            :delete-property-recurring-expense
+            :create-property-cashflow-entry :delete-property-cashflow-entry]
+           (repeat day-to-day))
+   (zipmap [:create-property :delete-property] (repeat #{"overview" "properties"}))
+   (zipmap [:create-apartment :delete-apartment :create-garage :update-garage :delete-garage]
+           (repeat buildings))
+   (zipmap [:create-tenant :delete-tenant :assign-tenant-to-apartment :assign-tenant-to-garage
+            :unassign-tenant-from-garage :start-onboarding :assign-contract-template-to-tenant]
+           (repeat people))
+   (zipmap [:create-contract-template :update-contract-template :delete-contract-template
+            :create-contract-template-paragraph :update-contract-template-paragraph
+            :delete-contract-template-paragraph]
+           (repeat #{"tenants"}))
+   (zipmap [:create-bank-account :update-bank-account :delete-bank-account] (repeat #{"bank"}))
+   {:create-expense-type (conj day-to-day "expenses")
+    :sync-push           #{"properties"}}
+   (zipmap [:update-expense-type :delete-expense-type] (repeat #{"expenses"}))
+   (zipmap [:upsert-property-tax-config :create-property-loan :update-property-loan
+            :delete-property-loan :create-property-maintenance :update-property-maintenance
+            :delete-property-maintenance]
+           (repeat #{"tax"}))
+   (zipmap [:create-tax-income :delete-tax-income :create-tax-expense :delete-tax-expense]
+           (repeat #{"finances" "tax"}))
+   (zipmap [:get-all-journal-entries :create-journal-entry :storno-journal-entry
+            :get-accounting-onboarding :complete-accounting-onboarding]
+           (repeat #{"accounting"}))
+   (zipmap [:create-uk-rental-income :update-uk-rental-income :delete-uk-rental-income
+            :create-uk-rental-expense :update-uk-rental-expense :delete-uk-rental-expense
+            :get-hmrc-connection :set-hmrc-nino :get-uk-obligations :get-uk-mtd-submissions]
+           (repeat #{"mtd"}))
+   {:get-org-mailbox #{"inbox"}}
+   (zipmap (keep (fn [[command feature]] (when (= "section-weg" feature) command)) command->feature)
+           (repeat #{"weg"}))))
+
+(defn sections-allowed?
+  "True when `user` may use something offered in any of `sections`. Org admins
+  and members without a section list are unrestricted; an empty list means no
+  section at all."
+  [sections user]
+  (or (empty? sections)
+      (:superadmin user)
+      (some? (:impersonated-by user))
+      (= "admin" (:role user))
+      (nil? (:sections user))
+      (boolean (some sections (map str/trim (str/split (:sections user) #","))))))
 
 (defn resolve-public
   "Effective feature keys for UNAUTHENTICATED visitors (no org → no overrides):

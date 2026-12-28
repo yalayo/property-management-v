@@ -1,7 +1,9 @@
 (ns app.core-ui.events
-  (:require [re-frame.core :as re-frame]
+  (:require [clojure.string :as str]
+            [re-frame.core :as re-frame]
             [day8.re-frame.http-fx]
             [ajax.edn :as ajax-edn]
+            [ajax.protocols :as ajax-protocols]
             [app.core-ui.db :as db]
             [app.core-ui.session-store :as session-store]
             [app.core-ui.interceptors :refer [->local-store]]
@@ -157,8 +159,8 @@
 (defn- api-request
   "Effects for an authenticated request. `write?` marks one that may change
   the user's data, so that the kept lists are checked afterwards."
-  [db {:keys [method path params timeout write? on-success on-failure]
-       :or   {method :post}}]
+  [db {:keys [method path params timeout write? on-success on-failure response-format]
+       :or   {method :post response-format (ajax-edn/edn-response-format)}}]
   (let [answered (fn [handler]
                    [::answered {:generation (session-store/current-generation)
                                 :write?     write?
@@ -166,7 +168,7 @@
     (cond-> {:http-xhrio (cond-> {:method          method
                                   :uri             (str (api-url) path)
                                   :headers         {"Authorization" (str "Bearer " (get-in db [:user :token] ""))}
-                                  :response-format (ajax-edn/edn-response-format)
+                                  :response-format response-format
                                   :timeout         timeout
                                   :on-success      (answered on-success)
                                   :on-failure      (answered [::api-failure on-failure])}
@@ -454,9 +456,32 @@
     (api-request db {:method :get :path (str "/api/admin/leads/" lead-id "/inbox/" email-id) :timeout 10000
                      :on-success on-success :on-failure on-failure})))
 
-(re-frame/reg-sub ::attachment-download-url
-  (fn [db [_ r2-key]]
-    (str (api-url) "/api/admin/leads/attachments/" r2-key "?token=" (get-in db [:user :token] ""))))
+(re-frame/reg-event-fx ::load-attachment
+  (fn [{:keys [db]} [_ r2-key on-success on-failure]]
+    (api-request db {:method          :get
+                     :path            (str "/api/admin/leads/attachments/"
+                                           (str/join "/" (map js/encodeURIComponent (str/split r2-key #"/"))))
+                     :timeout         60000
+                     :response-format {:read         ajax-protocols/-body
+                                       :type         :blob
+                                       :description  "file"
+                                       :content-type "*/*"}
+                     :on-success      on-success
+                     :on-failure      on-failure})))
+
+(defn- save-file! [blob filename]
+  (let [url (.createObjectURL js/URL blob)
+        a   (.createElement js/document "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) filename)
+    (.click a)
+    (js/setTimeout #(.revokeObjectURL js/URL url) 1000)))
+
+(defn download-attachment+
+  "Saves a lead e-mail's attachment on the user's computer. Fetched here
+  instead of linked to, so that the login token never becomes part of a URL."
+  [r2-key filename]
+  (.then (request+ ::load-attachment r2-key) #(save-file! % filename)))
 
 (re-frame/reg-event-fx ::on-success
   [->local-store]

@@ -19,7 +19,7 @@ import {
 const ALL_SECTIONS = [
   "overview", "properties", "apartments", "tenants",
   "bank", "abrechnung", "expenses", "documents", "inbox", "analytics", "tax",
-  "finances", "accounting",
+  "finances", "accounting", "weg", "mtd",
 ] as const;
 
 type Section = typeof ALL_SECTIONS[number];
@@ -30,11 +30,12 @@ type OrgUser = {
   email: string;
   name?: string;
   role: string;
-  sections?: string;
+  sections?: string | null;
 };
 
 type Props = {
   users?: OrgUser[];
+  orgFeatures?: string[] | null;
   isLoading?: boolean;
   isSaving?: boolean;
   trialPaused?: boolean;
@@ -45,22 +46,25 @@ type Props = {
   onDeleteUser?: (accountId: string | number, membershipId: string | number) => void;
 };
 
-function parseSections(raw?: string): Set<string> {
-  if (!raw) return new Set();
+// A member without a stored list may open everything; an empty list means nothing.
+function parseSections(raw?: string | null): Set<string> {
+  if (raw == null) return new Set(ALL_SECTIONS);
   return new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
 }
 
 function SectionCheckboxes({
+  sections,
   selected,
   onChange,
 }: {
+  sections: readonly Section[];
   selected: Set<string>;
   onChange: (s: Set<string>) => void;
 }) {
   const { t } = useTranslation("team");
   return (
     <div className="grid grid-cols-2 gap-2 mt-1">
-      {ALL_SECTIONS.map(sec => (
+      {sections.map(sec => (
         <label key={sec} className="flex items-center gap-2 cursor-pointer select-none">
           <Checkbox
             checked={selected.has(sec)}
@@ -79,6 +83,7 @@ function SectionCheckboxes({
 
 export default function OrgUserManager({
   users = [],
+  orgFeatures,
   isLoading = false,
   isSaving = false,
   trialPaused = false,
@@ -89,6 +94,9 @@ export default function OrgUserManager({
   onDeleteUser,
 }: Props) {
   const { t } = useTranslation("team");
+  const available = Array.isArray(orgFeatures)
+    ? ALL_SECTIONS.filter(sec => orgFeatures.includes(`section-${sec}`))
+    : ALL_SECTIONS;
 
   const [addOpen, setAddOpen]         = useState(false);
   const [editUser, setEditUser]       = useState<OrgUser | null>(null);
@@ -98,7 +106,7 @@ export default function OrgUserManager({
   const [addEmail, setAddEmail]       = useState("");
   const [addName, setAddName]         = useState("");
   const [addPassword, setAddPassword] = useState("");
-  const [addSections, setAddSections] = useState<Set<string>>(new Set(ALL_SECTIONS));
+  const [addSections, setAddSections] = useState<Set<string>>(new Set(available));
   const [addError, setAddError]       = useState("");
 
   // Edit sections state
@@ -124,7 +132,7 @@ export default function OrgUserManager({
   const handleOpenAdd = () => {
     if (trialPaused) return;
     setAddEmail(""); setAddName(""); setAddPassword("");
-    setAddSections(new Set(ALL_SECTIONS)); setAddError("");
+    setAddSections(new Set(available)); setAddError("");
     setAddOpen(true);
   };
 
@@ -202,7 +210,7 @@ export default function OrgUserManager({
                         <Badge variant={isAdmin ? "default" : "secondary"} className="text-[10px] px-2 py-0.5">
                           {t(`roles.${u.role}`)}
                         </Badge>
-                        {isAdmin ? (
+                        {isAdmin || u.sections == null ? (
                           <Badge variant="outline" className="text-[10px] px-2 py-0.5">{t("fullAccess")}</Badge>
                         ) : sections.size === 0 ? (
                           <Badge variant="outline" className="text-[10px] px-2 py-0.5 text-muted-foreground">{t("noSections")}</Badge>
@@ -257,7 +265,7 @@ export default function OrgUserManager({
             </div>
             <div className="space-y-1.5">
               <Label>{t("fields.sections")}</Label>
-              <SectionCheckboxes selected={addSections} onChange={setAddSections} />
+              <SectionCheckboxes sections={available} selected={addSections} onChange={setAddSections} />
             </div>
             {addError && <p className="text-sm text-destructive">{addError}</p>}
           </div>
@@ -281,7 +289,7 @@ export default function OrgUserManager({
             </DialogDescription>
           </DialogHeader>
           <div className="py-2">
-            <SectionCheckboxes selected={editSections} onChange={setEditSections} />
+            <SectionCheckboxes sections={available} selected={editSections} onChange={setEditSections} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditUser(null)}>{t("cancel")}</Button>

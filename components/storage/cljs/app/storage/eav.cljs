@@ -47,6 +47,7 @@
 ;; ---------------------------------------------------------------------------
 
 (defn transact!+ [^js db prefix tx-data tx-meta]
+  (core/check-tx-data! tx-data)
   (-> (begin-tx+ db prefix tx-meta)
       (.then
        (fn [tx-id]

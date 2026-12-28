@@ -2,9 +2,10 @@
   (:require [integrant.core :as ig]
             [reitit.core :as r]
             [app.worker.async :refer [js-await]]
-            [app.worker.auth :as auth]
             [app.worker.cf :as cf]
+            [app.worker.ratelimit :as ratelimit]
             [app.worker.routes :as routes]
+            [app.worker.session :as session]
             [app.payment.interface :as payment]))
 
 (def allowed-origins
@@ -22,9 +23,7 @@
      "Access-Control-Allow-Methods" "GET, POST, PUT, PATCH, DELETE, OPTIONS"
      "Access-Control-Allow-Headers" "Content-Type, Authorization"
      "Access-Control-Max-Age" "86400"}
-    ;; origin not allowed
-    {"Access-Control-Allow-Origin" "null"
-     "Vary" "Origin"}))
+    {"Vary" "Origin"}))
 
 (defn ensure-js-response [resp]
   (if (instance? js/Response resp)
@@ -55,16 +54,25 @@
       (when (= scheme "Bearer")
         token))))
 
-(defn authenticate [request env]
-  (js-await
-   [token (extract-bearer-token request)]
-   (when token
-     (auth/verify-jwt token (aget env "JWT_SECRET")))))
+(defn- over-limit?+ [route-data method-k request env]
+  (if (get-in route-data [method-k :rate-limit?])
+    (js-await [allowed? (ratelimit/allowed?+ env ratelimit/ip-limiter
+                                             (str (:template route-data) ":" (ratelimit/client-ip request)))]
+              (not allowed?))
+    (js/Promise.resolve false)))
+
+(defn- error-response
+  "What went wrong is logged; the client only learns that something did."
+  [err]
+  (js/console.error "Handler error:" err)
+  (if (= "schema-missing" (aget err "code"))
+    (cf/response-edn {:error :unavailable} {:status 503})
+    (cf/response-edn {:error :internal-error} {:status 500})))
 
 (def base-routes
   ["/api"])
 
-(defn handle-route [route request env ctx]
+(defn handle-route [storage route request env ctx]
   (let [origin (.get (.-headers request) "Origin")
         method (.-method request)]
     (if (= method "OPTIONS") ;; Preflight
@@ -73,26 +81,29 @@
             route-data      (:data route)
             handler         (get-in route-data [method-k :handler])]
         (if (some? handler)
-          (js-await
-           [raw-user (authenticate request env)]
-           (let [user          (when raw-user (js->clj raw-user :keywordize-keys true))
-                 auth-required? (get-in route-data [method-k :auth-required?] false)]
-             (if (and auth-required? (nil? user))
-               (add-cors-response (cf/response-edn {:error :unauthenticated} {:status 401}) origin)
-               (-> (js/Promise.resolve (handler {:route route :request request :env env :execution-ctx ctx :user user}))
-                 (.then (fn [resp]
-                          ;; A WebSocket-upgrade Response (status 101) carries
-                          ;; a special .webSocket pair that add-cors-response's
-                          ;; Response reconstruction would silently drop —
-                          ;; return it untouched instead (see
-                          ;; app.worker.handler/process-stream).
-                          (if (and (instance? js/Response resp) (= 101 (.-status resp)))
-                            resp
-                            (add-cors-response resp origin))))
-                 (.catch (fn [err]
-                           (js/console.error "Handler error:" err)
-                           (let [status (if (= "schema-missing" (aget err "code")) 503 500)]
-                             (add-cors-response (cf/response-error {:error (.-message err)} {:status status}) origin))))))))
+          (-> (js-await
+               [over-limit? (over-limit?+ (assoc route-data :template (:template route)) method-k request env)
+                user        (when-not over-limit?
+                              (session/user+ storage env (extract-bearer-token request)))]
+               (cond
+                 over-limit?
+                 (ratelimit/too-many-requests)
+
+                 (and (get-in route-data [method-k :auth-required?]) (nil? user))
+                 (cf/response-edn {:error :unauthenticated} {:status 401})
+
+                 :else
+                 (handler {:route route :request request :env env :execution-ctx ctx :user user})))
+              (.catch error-response)
+              (.then (fn [resp]
+                       ;; A WebSocket-upgrade Response (status 101) carries
+                       ;; a special .webSocket pair that add-cors-response's
+                       ;; Response reconstruction would silently drop —
+                       ;; return it untouched instead (see
+                       ;; app.worker.handler/process-stream).
+                       (if (and (instance? js/Response resp) (= 101 (.-status resp)))
+                         resp
+                         (add-cors-response resp origin)))))
           (add-cors-response (cf/response-error {:error "Not found"} {:status 404}) origin))))))
 
 
@@ -100,7 +111,7 @@
   (let [routes (into base-routes (concat (routes/create-routes core storage controller)
                                          (payment/get-routes)))
         router (r/router routes {:conflicts nil})
-        handler #js {:fetch (cf/with-handler router handle-route)}]
+        handler #js {:fetch (cf/with-handler router (partial handle-route storage))}]
     handler))
 
 (defmethod integrant.core/init-key ::handler

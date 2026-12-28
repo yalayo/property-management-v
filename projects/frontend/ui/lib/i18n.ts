@@ -116,6 +116,11 @@ const resources = {
           emailInvalid: "Please enter a valid email",
           passwordMin: "Password must be at least 6 characters",
         },
+        errors: {
+          "invalid-credentials": "Email or password is incorrect.",
+          "rate-limited": "Too many attempts. Please wait a minute and try again.",
+          other: "Login failed. Please try again.",
+        },
       },
       register: {
         title: "Create Account",
@@ -143,7 +148,14 @@ const resources = {
         },
         validation: {
           emailInvalid: "Please enter a valid email",
-          passwordMin: "Password must be at least 6 characters",
+          passwordMin: "Password must be at least 8 characters",
+        },
+        errors: {
+          "user-already-exists": "This email address can't be used. If you already have an account, please log in.",
+          "invalid-email": "Please enter a valid email",
+          "password-too-short": "Password must be at least 8 characters",
+          "rate-limited": "Too many attempts. Please wait a minute and try again.",
+          other: "Registration failed. Please try again.",
         },
       },
     },
@@ -360,6 +372,8 @@ const resources = {
         tax:         "Property Tax",
         finances:    "Income & Expenses",
         accounting:  "Accounting",
+        weg:         "WEG Management",
+        mtd:         "Making Tax Digital",
       },
     },
     auditLog: {
@@ -1992,6 +2006,11 @@ const resources = {
           emailInvalid: "Bitte geben Sie eine gültige E-Mail-Adresse ein",
           passwordMin: "Das Passwort muss mindestens 6 Zeichen lang sein",
         },
+        errors: {
+          "invalid-credentials": "E-Mail oder Passwort ist falsch.",
+          "rate-limited": "Zu viele Versuche. Bitte warten Sie eine Minute und versuchen Sie es erneut.",
+          other: "Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.",
+        },
       },
       register: {
         title: "Konto erstellen",
@@ -2019,7 +2038,14 @@ const resources = {
         },
         validation: {
           emailInvalid: "Bitte geben Sie eine gültige E-Mail-Adresse ein",
-          passwordMin: "Das Passwort muss mindestens 6 Zeichen lang sein",
+          passwordMin: "Das Passwort muss mindestens 8 Zeichen lang sein",
+        },
+        errors: {
+          "user-already-exists": "Diese E-Mail-Adresse kann nicht verwendet werden. Falls Sie bereits ein Konto haben, melden Sie sich bitte an.",
+          "invalid-email": "Bitte geben Sie eine gültige E-Mail-Adresse ein",
+          "password-too-short": "Das Passwort muss mindestens 8 Zeichen lang sein",
+          "rate-limited": "Zu viele Versuche. Bitte warten Sie eine Minute und versuchen Sie es erneut.",
+          other: "Registrierung fehlgeschlagen. Bitte versuchen Sie es erneut.",
         },
       },
     },
@@ -2236,6 +2262,8 @@ const resources = {
         tax:         "Steuer (Anlage V)",
         finances:    "Einnahmen & Ausgaben",
         accounting:  "Buchhaltung",
+        weg:         "WEG-Verwaltung",
+        mtd:         "Making Tax Digital",
       },
     },
     auditLog: {

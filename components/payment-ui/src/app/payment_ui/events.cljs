@@ -23,6 +23,9 @@
     :http-xhrio {:method          :post
                  :uri             (str (config/get-api-url) "/api/create-payment-intent")
                  :params          {:tier-id tier-id}
+                 :headers         (if-let [token (get-in db [:user :token])]
+                                    {"Authorization" (str "Bearer " token)}
+                                    {})
                  :format          (ajax-edn/edn-request-format)
                  :response-format (ajax-edn/edn-response-format)
                  :timeout         10000

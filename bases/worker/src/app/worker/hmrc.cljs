@@ -29,7 +29,8 @@
   `wrangler secret put` (or .dev.vars locally) once an application is
   registered on the Developer Hub."
   (:require ["jsonwebtoken" :as jwt]
-            [app.worker.async :refer [js-await]]))
+            [app.worker.async :refer [js-await]]
+            [app.worker.auth :as auth]))
 
 ;; ── Environment resolution (sandbox vs production) ──────────────────────────
 
@@ -57,14 +58,25 @@
 ;; ── OAuth2 state (CSRF-protects the redirect dance; carries org-id across
 ;;    HMRC's redirect since the callback request has no Authorization header) ──
 
-(defn- sign-state [org-id secret]
-  (jwt/sign #js {:org-id org-id} secret #js {:expiresIn "10m"}))
+;; Signed with the same key as login tokens, so each kind is told apart by a
+;; claim only it has: `purpose` here, `user-id` in app.worker.session.
+(def ^:private state-purpose "hmrc-connect")
 
-(defn- verify-state [state secret]
-  (try
-    (let [decoded (jwt/verify state secret)]
-      (aget decoded "org-id"))
-    (catch :default _ nil)))
+(defn sign-state [org-id secret]
+  (jwt/sign #js {:org-id org-id :purpose state-purpose} secret #js {:expiresIn "10m"}))
+
+(defn verify-state [state secret]
+  (when-let [decoded (auth/verify-jwt state secret)]
+    (when (= state-purpose (aget decoded "purpose"))
+      (aget decoded "org-id"))))
+
+(defn- segment
+  "A value from a request as one part of a URL, unable to change its path."
+  [v]
+  (let [encoded (js/encodeURIComponent (str v))]
+    (if (contains? #{"" "." ".."} encoded)
+      (throw (js/Error. "Invalid HMRC request value"))
+      encoded)))
 
 (defn authorize-url [env environment org-id]
   (let [state (sign-state org-id (aget env "JWT_SECRET"))
@@ -170,7 +182,7 @@
   put` once deployed) for testing other scenarios. Never sent in production."
   [env environment access-token nino]
   (js-await [result (api-get+ env environment access-token
-                               (str "/individuals/business/details/" nino "/list")
+                               (str "/individuals/business/details/" (segment nino) "/list")
                                "2.0"
                                (when (= environment "sandbox")
                                  (or (aget env "HMRC_BUSINESS_DETAILS_TEST_SCENARIO") "PROPERTY")))]
@@ -182,18 +194,18 @@
 
 (defn list-obligations+ [env environment access-token business-id from-date to-date]
   (api-get+ env environment access-token
-            (str "/individuals/business/" business-id "/income-and-expenditure/obligations"
-                 "?from=" from-date "&to=" to-date)
+            (str "/individuals/business/" (segment business-id) "/income-and-expenditure/obligations"
+                 "?from=" (segment from-date) "&to=" (segment to-date))
             "1.0"))
 
 (defn submit-quarterly-update+ [env environment access-token business-id tax-year period-payload client-data]
   (api-post+ env environment access-token
-             (str "/individuals/business/property/" business-id "/period/" tax-year)
+             (str "/individuals/business/property/" (segment business-id) "/period/" (segment tax-year))
              "1.0" period-payload client-data))
 
 (defn submit-final-declaration+ [env environment access-token business-id tax-year client-data]
   (api-post+ env environment access-token
-             (str "/individuals/business/" business-id "/" tax-year "/declaration")
+             (str "/individuals/business/" (segment business-id) "/" (segment tax-year) "/declaration")
              "1.0" {} client-data))
 
 ;; ── Storage-touching orchestration (mirrors controller/core.cljs's

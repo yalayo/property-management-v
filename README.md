@@ -21,6 +21,8 @@ of this change; ask if you'd like it cleaned up separately.)
 - `projects/cloudflare/.dev.vars` must exist locally with at least `JWT_SECRET` set — it's
   gitignored on purpose; ask a teammate for a dev value or generate your own, it only needs to
   be consistent for your own local tokens.
+- The account whose e-mail equals `SUPER_ADMIN_EMAIL` is the super admin. Nobody can sign up with
+  that address, so register the account first and set the variable afterwards.
 
 ### One-time setup
 

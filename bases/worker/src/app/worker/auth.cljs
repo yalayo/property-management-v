@@ -11,6 +11,6 @@
 
 (defn verify-jwt [token secret]
   (try
-    (jwt/verify token secret)
+    (jwt/verify token secret #js {:algorithms #js ["HS256"]})
     (catch :default _
       nil)))

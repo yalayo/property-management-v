@@ -113,5 +113,3 @@ Lists are loaded once, kept in `localStorage` and calculated on in the browser
   fugato); see the repo root `CLAUDE.md`/`TESTING.md`. This does not
   cover the UI — verify UI changes by running the dev server and exercising
   the affected screens directly.
-
-test-1:QaVerify-2026!

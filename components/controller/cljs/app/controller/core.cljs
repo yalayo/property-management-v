@@ -2,27 +2,18 @@
   (:require ["jsonwebtoken" :as jwt]
             [app.worker.async :refer [js-await]]
             [app.controller.features :as features]
+            [app.controller.passwords :as passwords]
             [app.controller.revalidation :as revalidation]
             [app.process-graph.interface :as process-graph]
             [app.fire-engine.interface :as fire-engine]
             [app.billing-graph.interface :as billing-graph]
             [app.weg-graph.interface :as weg-graph]
+            [app.payment.interface :as payment]
             [clojure.string :as str]))
 
 ;; ---------------------------------------------------------------------------
 ;; Shared helpers
 ;; ---------------------------------------------------------------------------
-
-(defn- hash-password [password salt]
-  (let [input   (str salt ":" password)
-        encoder (js/TextEncoder.)
-        data    (.encode encoder input)]
-    (-> (js/Promise.resolve (.digest js/crypto.subtle "SHA-256" data))
-        (.then (fn [^js hash-buffer]
-                 (let [hash-array (js/Uint8Array. hash-buffer)]
-                   (->> hash-array
-                        (map (fn [b] (.padStart (.toString b 16) 2 "0")))
-                        (apply str))))))))
 
 (defn- with-org
   "Guards a handler that needs an authenticated org-id.
@@ -59,7 +50,7 @@
                       (catch :default _ {}))
     :else       {}))
 
-(defn- with-audit-meta
+(defn with-audit-meta
   "Wraps storage's :transact!/:excise! so every write — across every entity
   in the app — carries who performed it, merged with any tx-meta the handler
   itself supplies. tx-meta is passed through as a plain Clojure map; the
@@ -93,6 +84,34 @@
             (when-let [eid (first eids)]
               ((:pull storage) eid '*))))
 
+(defn- normalize-email [email]
+  (some-> email str str/trim str/lower-case not-empty))
+
+(defn- fetch-account-by-login
+  "Accounts created before e-mail addresses were normalized may still be
+  stored with capital letters, so the address is also tried as typed."
+  [storage email]
+  (js-await [account (when email (fetch-account storage email))]
+            (or account
+                (when-let [normalized (normalize-email email)]
+                  (when (not= normalized email)
+                    (fetch-account storage normalized))))))
+
+(defn- new-login-error
+  "Why no account may be created for this e-mail and password, or nil. The
+  super admin is recognized by e-mail address, and addresses are not verified,
+  so that one can never be claimed by signing up."
+  [email password env]
+  (cond
+    (not (re-matches #"[^\s@]+@[^\s@]+\.[^\s@]+" (or email "")))
+    {:error :invalid-email}
+
+    (< (count password) passwords/min-length)
+    {:error :password-too-short}
+
+    (= email (normalize-email (when env (aget env "SUPER_ADMIN_EMAIL"))))
+    {:error :user-already-exists}))
+
 (defn- fetch-membership [storage account-id]
   (js-await [eids ((:find-by-attr storage) :membership/account-id account-id)]
             (when-let [eid (first eids)]
@@ -106,7 +125,7 @@
 
 (declare dates-overlap?)
 (declare ensure-features-seeded! fire-feature-blocked?)
-(declare admin-guard)
+(declare admin-guard org-admin-guard)
 
 ;; ---------------------------------------------------------------------------
 ;; Trial helpers
@@ -139,15 +158,14 @@
 ;; Auth handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-sign-up! [core storage data env]
-  (js-await [db-user (fetch-account storage (:email data))]
-            (let [process (:process core)
+(defn- create-account-with-org! [core storage data env]
+  (js-await [db-user (fetch-account-by-login storage (:email data))]
+            (let [data    (update data :email normalize-email)
+                  process (:process core)
                   transact (:transact! storage)
                   result (process {:command :user-sign-up :data data :db-user db-user})]
-              (println "Current user: " db-user " After: " result) 
               (if (= :create-account-with-org (:action result))
-                (js-await [hashed              (hash-password (get-in result [:user-data :password])
-                                                              (aget env "JWT_SECRET"))
+                (js-await [hashed              (passwords/hash+ (get-in result [:user-data :password]))
                            {account-eids :entity-ids} (transact
                                                         [{:db/type          "account"
                                                           :account/email    (get-in result [:user-data :email])
@@ -174,15 +192,24 @@
                            :org-id     (first org-eids)})
                 result))))
 
+(defn- handle-sign-up! [core storage data env]
+  (or (new-login-error (normalize-email (:email data)) (:password data) env)
+      (create-account-with-org! core storage data env)))
+
 (defn- handle-sign-in! [core storage data env]
-  (js-await [db-user       (fetch-account storage (:user data))
-             provided-hash (hash-password (:password data) (aget env "JWT_SECRET"))]
+  (js-await [db-user       (fetch-account-by-login storage (:user data))
+             provided-hash (passwords/hash-like+ (:password data) (:account/password db-user) (aget env "JWT_SECRET"))]
             (let [result ((:process core) {:command       :user-sign-in
                                            :data          data
                                            :db-user       db-user
                                            :provided-hash provided-hash})]
               (if (= :sign-in-ok (:action result))
-                (js-await [membership (fetch-membership storage (get-in result [:user :id]))]
+                (js-await [upgraded   (when (passwords/legacy? (:account/password db-user))
+                                        (passwords/hash+ (:password data)))
+                           _          (when upgraded
+                                        ((:transact! storage)
+                                         [{:db/id (:db/id db-user) :account/password upgraded}] nil))
+                           membership (fetch-membership storage (get-in result [:user :id]))]
                           (let [org-id   (:membership/organization-id membership)
                                 role     (:membership/role membership)
                                 sections (:membership/sections membership)]
@@ -233,13 +260,24 @@
                                                               trial       (assoc :trial trial))}))))))
                 result))))
 
-(defn- handle-activate-plan! [storage data user]
-  (with-org user
+(defn- handle-activate-plan!
+  "Grants a plan only for a payment Stripe confirms, and only once per payment."
+  [storage data user env]
+  (org-admin-guard user
     (fn [org-id]
-      (js-await [_ ((:transact! storage)
-                    [{:db/id             org-id
-                      :organization/plan (:tier data)}] nil)]
-                {:ok true :plan (:tier data)}))))
+      (let [{:keys [tier intent-id]} data]
+        (js-await [verified (payment/verify-intent+ env intent-id tier org-id)
+                   used-by  (when (:ok verified)
+                              ((:find-by-attr storage) :organization/payment-intent-id intent-id))]
+                  (cond
+                    (:error verified)              verified
+                    (some #(not= org-id %) used-by) {:error :payment-already-used}
+                    :else
+                    (js-await [_ ((:transact! storage)
+                                  [{:db/id                          org-id
+                                    :organization/plan              tier
+                                    :organization/payment-intent-id intent-id}] nil)]
+                              {:ok true :plan tier})))))))
 
 ;; ---------------------------------------------------------------------------
 ;; FIRE: billing-readiness observation triggers
@@ -285,10 +323,11 @@
   vectors (mapv name ...), not keyword sets — see billing-graph's docstring
   for why a keyword-as-bare-vector-element never survives this app's
   storage/transact! JSON round trip as a keyword."
-  [storage apartment-id year]
+  [storage user apartment-id year]
   (js-await [apartment ((:pull storage) apartment-id '*)]
             (let [property-id (:apartment/property-id apartment)]
-              (if (nil? property-id)
+              (if (or (nil? property-id)
+                      (not= (:org-id user) (:apartment/organization-id apartment)))
                 (js/Promise.resolve nil)
                 (js-await [property       ((:pull storage) property-id '*)
                            tenant-eids    ((:find-by-attr storage) :tenant/apartment-id apartment-id)
@@ -345,7 +384,7 @@
                   (not blocked?)))
       (.then (fn [enabled?]
                (when enabled?
-                 (compute-nk-readiness-inputs! storage apartment-id year))))
+                 (compute-nk-readiness-inputs! storage user apartment-id year))))
       (.then (fn [inputs]
                (when inputs
                  (let [{:keys [process-id property-id facts]} inputs]
@@ -406,9 +445,12 @@
   3's Beschluss entity links to a Wirtschaftsplan, :beschluss-status should
   be sourced from the real Beschluss record instead of this Wirtschaftsplan's
   own :status field — this is a caller-side refinement, not a graph change,
-  so it needs no new :graph/version.)"
+  so it needs no new :graph/version.) Fails for another org's property."
   [storage org-id property-id year]
-  (js-await [apt-eids   ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+  (js-await [property   ((:pull storage) property-id '[*])
+             _          (when-not (contains? #{nil org-id} (:property/organization-id property))
+                          (throw (js/Error. "property belongs to another organization")))
+             apt-eids   ((:q storage) {:where [['?e :apartment/property-id property-id]]})
              apartments (pull-many+ storage (vec apt-eids) '[*])
              owner-eids ((:q storage) {:where [['?e :owner/organization-id org-id]]})
              owners     (pull-many+ storage (vec owner-eids) '[*])
@@ -642,17 +684,35 @@
    "apartment" :apartment/organization-id
    "tenant"    :tenant/organization-id})
 
-(defn- handle-sync-push! [storage data user]
+(defn- syncable-entity
+  "The pushed entity reduced to its own type's attributes and tied to the
+  caller's org; nil for a type that cannot be synced."
+  [org-id entity]
+  (let [etype (:db/type entity)]
+    (when-let [org-attr (syncable-org-attr etype)]
+      (assoc (into (select-keys entity [:db/id :db/type])
+                   (filter (fn [[attr _]] (and (keyword? attr) (= etype (namespace attr)))))
+                   entity)
+             org-attr org-id))))
+
+(defn- handle-sync-push!
+  "Refuses the whole push if any pushed id already belongs to something other
+  than an entity of that type in the caller's own org."
+  [storage data user]
   (with-org user
     (fn [org-id]
-      (let [entities (->> (:entities data)
-                          (keep (fn [e]
-                                  (when-let [attr (syncable-org-attr (:db/type e))]
-                                    (assoc e attr org-id)))))]
+      (let [entities (vec (keep #(syncable-entity org-id %) (:entities data)))
+            with-id  (filterv :db/id entities)]
         (if (empty? entities)
           {:ok true :count 0}
-          (js-await [{:keys [tx-id]} ((:transact! storage) entities "{\"source\":\"desktop-sync\"}")]
-                    {:ok true :count (count entities) :tx-id tx-id}))))))
+          (js-await [stored (pull-many+ storage (mapv :db/id with-id) '[*])]
+                    (if (some (fn [[pushed existing]]
+                                (and (seq (dissoc existing :db/id))
+                                     (not= org-id (get existing (syncable-org-attr (:db/type pushed))))))
+                              (map vector with-id stored))
+                      {:error :forbidden}
+                      (js-await [{:keys [tx-id]} ((:transact! storage) entities "{\"source\":\"desktop-sync\"}")]
+                                {:ok true :count (count entities) :tx-id tx-id}))))))))
 
 (defn- handle-sync-pull! [storage data user]
   (with-org user
@@ -1767,7 +1827,10 @@
     (fn [org-id]
       (let [eid (:id data)]
         (js-await [entity ((:pull storage) eid '*)]
-                  (if (not (contains? #{org-id "system"} (:expense-type/organization-id entity)))
+                  ;; System types are shared by every org.
+                  (if (not (or (= org-id (:expense-type/organization-id entity))
+                               (and (:superadmin user)
+                                    (= "system" (:expense-type/organization-id entity)))))
                     {:error :not-found}
                     (js-await [{:keys [tx-id]}
                                ((:transact! storage)
@@ -2715,12 +2778,16 @@
                                 (sort-by :question/order))})))
 
 (defn- handle-submit-survey! [storage data]
-  (let [{:keys [email responses]} data]
-    (js-await [_ ((:transact! storage)
-                  [{:db/type           "survey-response"
-                    :response/email    email
-                    :response/answers  (js/JSON.stringify (clj->js responses))}] nil)]
-              {:ok true})))
+  (let [{:keys [email responses]} data
+        email   (str email)
+        answers (js/JSON.stringify (clj->js responses))]
+    (if (or (> (count email) 254) (> (count answers) 20000))
+      {:error :too-long}
+      (js-await [_ ((:transact! storage)
+                    [{:db/type           "survey-response"
+                      :response/email    email
+                      :response/answers  answers}] nil)]
+                {:ok true}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Satisfaction votes (landing-page thumbs up/down + optional written
@@ -2752,7 +2819,7 @@
         (js-await [_ ((:transact! storage)
                       [(cond-> {:db/type         "satisfaction-vote"
                                 :vote/satisfied   (boolean satisfied)
-                                :vote/session-id  (or session-id (str (random-uuid)))
+                                :vote/session-id  (subs (str (or session-id (random-uuid))) 0 36)
                                 :vote/created-at  (.now js/Date)}
                          market'   (assoc :vote/market market')
                          language' (assoc :vote/language language')
@@ -3101,7 +3168,7 @@
     {:error :forbidden}))
 
 (defn- handle-list-org-users! [storage user]
-  (with-org user
+  (org-admin-guard user
     (fn [org-id]
       (js-await [membership-eids ((:find-by-attr storage) :membership/organization-id org-id)
                  memberships     (pull-many+ storage membership-eids '[*])]
@@ -3123,11 +3190,16 @@
 (defn- handle-create-org-user! [storage data user env]
   (org-admin-guard user
     (fn [org-id]
-      (let [{:keys [email name password sections]} data]
-        (js-await [existing (fetch-account storage email)]
-                  (if existing
-                    {:error :email-taken}
-                    (js-await [hashed                    (hash-password password (aget env "JWT_SECRET"))
+      (let [{:keys [name password sections]} data
+            email   (normalize-email (:email data))
+            invalid (new-login-error email password env)]
+        (js-await [existing (when-not invalid (fetch-account-by-login storage (:email data)))]
+                  (cond
+                    (= :user-already-exists (:error invalid)) {:error :email-taken}
+                    invalid                                   invalid
+                    existing                                  {:error :email-taken}
+                    :else
+                    (js-await [hashed                    (passwords/hash+ password)
                                {account-eids :entity-ids} ((:transact! storage)
                                                              [{:db/type          "account"
                                                                :account/email    email
@@ -3140,7 +3212,7 @@
                                                                      :membership/account-id      (first account-eids)
                                                                      :membership/organization-id org-id
                                                                      :membership/role            "member"}
-                                                              (seq sections) (assoc :membership/sections (str/join "," sections)))] nil)]
+                                                              (some? sections) (assoc :membership/sections (str/join "," sections)))] nil)]
                              {:ok true :account-id (first account-eids)})))))))
 
 (defn- handle-update-org-user-sections! [storage data user]
@@ -3167,15 +3239,19 @@
 (defn- handle-delete-org-user! [storage data user]
   (org-admin-guard user
     (fn [org-id]
-      (let [{:keys [account-id membership-id]} data]
-        (if (= account-id (:user-id user))
-          {:error :cannot-delete-self}
-          (js-await [membership ((:pull storage) membership-id '[*])]
-                    (if (not= org-id (:membership/organization-id membership))
+      (let [{:keys [membership-id]} data]
+        (js-await [membership ((:pull storage) membership-id '[*])]
+                  (let [account-id (:membership/account-id membership)]
+                    (cond
+                      (not= org-id (:membership/organization-id membership))
                       {:error :forbidden}
-                      (js-await [_ ((:transact! storage)
-                                    [[:db/retractEntity account-id]
-                                     [:db/retractEntity membership-id]] nil)]
+
+                      (= account-id (:user-id user))
+                      {:error :cannot-delete-self}
+
+                      :else
+                      (js-await [_ ((:excise! storage) membership-id nil)
+                                 _ ((:excise! storage) account-id nil)]
                                 {:ok true}))))))))
 
 ;; ---------------------------------------------------------------------------
@@ -3546,16 +3622,18 @@
     (fn []
       (let [{:keys [email password]} data]
         (cond
-          (or (nil? password) (< (count password) 8))
+          (< (count password) passwords/min-length)
           {:error :password-too-short}
 
           :else
           (js-await [eids ((:find-by-attr storage) :account/email email)]
                     (if-let [account-eid (first eids)]
-                      (js-await [hashed (hash-password password (aget env "JWT_SECRET"))
+                      (js-await [hashed (passwords/hash+ password)
+                                 ;; Ends the account's sessions, see app.worker.session.
                                  _      ((:transact! storage)
-                                         [{:db/id            account-eid
-                                           :account/password hashed}] nil)]
+                                         [{:db/id                       account-eid
+                                           :account/password            hashed
+                                           :account/password-changed-at (.now js/Date)}] nil)]
                                 {:ok true :email email})
                       {:error :not-found})))))))
 
@@ -3588,7 +3666,7 @@
 (defn- handle-admin-delete-question! [storage data user]
   (admin-guard user
     (fn []
-      (js-await [_ ((:transact! storage) [[:db/retractEntity (:id data)]] nil)]
+      (js-await [_ ((:excise! storage) (:id data) nil)]
                 {:ok true}))))
 
 ;; ---------------------------------------------------------------------------
@@ -3674,7 +3752,7 @@
 (defn- handle-admin-delete-feature! [storage data user]
   (admin-guard user
     (fn []
-      (js-await [_ ((:transact! storage) [[:db/retractEntity (:id data)]] nil)]
+      (js-await [_ ((:excise! storage) (:id data) nil)]
                 {:ok true}))))
 
 (defn- handle-admin-list-org-features! [storage data user]
@@ -3899,12 +3977,87 @@
                                                     :feature-user-override/enabled     (boolean enabled)}] nil)]
                                               {:ok true})))))))))))
 
+;; A process belongs to the org of the entity named in its id. One with a free
+;; id (started from the FIRE console) belongs to whoever observed it first.
+
+(def ^:private process-subjects
+  [[#"^nk-readiness:(.+):\d+$"        :apartment/organization-id]
+   [#"^weg-wirtschaftsplan:(.+):\d+$" :property/organization-id]
+   [#"^weg-beschluss:(.+)$"           :beschluss/organization-id]])
+
+(defn- process-subject
+  "[entity-id owner-attribute] that decide who a process belongs to."
+  [process-id]
+  (or (some (fn [[re attr]]
+              (when-let [[_ eid] (re-matches re process-id)] [eid attr]))
+            process-subjects)
+      [process-id :process/owner]))
+
+(defn- process-owner [user] (or (:org-id user) (:user-id user)))
+
+(defn- accessible-processes+
+  "Set of those `process-ids` the user may see. Superadmins may see all."
+  [storage user process-ids]
+  (if (:superadmin user)
+    (js/Promise.resolve (set process-ids))
+    (let [subjects (mapv process-subject process-ids)
+          owner    (process-owner user)]
+      (js-await [entities (pull-many+ storage (mapv first subjects) '[*])]
+                (into #{}
+                      (keep (fn [[pid [_ attr] entity]]
+                              (when (and owner (= owner (get entity attr))) pid)))
+                      (map vector process-ids subjects entities))))))
+
+(defn- with-process
+  "Runs `f` if the user has the FIRE feature and may see this process."
+  [storage process-id user f]
+  (fire-feature-guard storage user
+    (fn []
+      (if-not (string? process-id)
+        {:error :not-found}
+        (js-await [accessible (accessible-processes+ storage user [process-id])]
+                  (if (contains? accessible process-id) (f) {:error :not-found}))))))
+
+(defn- process-fact?
+  "An observation may only write plain inputs of its own process: attributes
+  with a namespace belong to the app's entities."
+  [process-id datum]
+  (let [plain? (fn [attr] (and (keyword? attr) (not (str/includes? (subs (str attr) 1) "/"))))]
+    (cond
+      (vector? datum) (let [[op eid attr] datum]
+                        (and (#{:db/add :db/retract} op) (= process-id eid) (plain? attr)))
+      (map? datum)    (and (= process-id (:db/id datum))
+                           (every? plain? (keys (dissoc datum :db/id :db/type)))))))
+
+(defn- claim-process+
+  "Facts that make an unused, freely named process the user's own; nil if the
+  process may not be observed by them."
+  [storage user process-id]
+  (js-await [accessible (accessible-processes+ storage user [process-id])
+             entity     ((:pull storage) process-id '*)]
+            (cond
+              (contains? accessible process-id)
+              []
+
+              (and (= :process/owner (second (process-subject process-id)))
+                   (empty? (dissoc entity :db/id)))
+              [[:db/add process-id :process/owner (process-owner user)]])))
+
 (defn- handle-observe!
   "FIRE entry point — records an observation and evaluates its process's
   registered graph. See app.fire-engine.interface/observe!."
   [storage data user]
   (fire-feature-guard storage user
-    (fn [] (fire-engine/observe! storage data))))
+    (fn []
+      (let [{:keys [process-id facts]} data]
+        (if-not (and (string? process-id) (every? #(process-fact? process-id %) facts))
+          {:error :invalid-observation}
+          (js-await [claim (claim-process+ storage user process-id)]
+                    (if (nil? claim)
+                      {:error :not-found}
+                      (fire-engine/observe! storage
+                                            (-> (select-keys data [:process-id :graph-id :extra-inputs])
+                                                (assoc :facts (into claim facts)))))))))))
 
 (defn- handle-get-graph-definitions!
   "Registered process-graphs, with each node's function stripped (functions
@@ -3922,7 +4075,7 @@
   "Evaluation + outbox history for one process-id, for the business-ui
   visualizer's node inspector."
   [storage data user]
-  (fire-feature-guard storage user
+  (with-process storage (:process-id data) user
     (fn []
       (let [{:keys [process-id limit]} data]
         (js-await [evaluations ((:recent-evaluations storage) process-id {:limit limit})
@@ -3935,7 +4088,7 @@
   visualizer's generation-by-attribute matrix. See
   app.storage.interface/history."
   [storage data user]
-  (fire-feature-guard storage user
+  (with-process storage (:process-id data) user
     (fn []
       (let [{:keys [process-id]} data]
         (js-await [history ((:history storage) process-id)]
@@ -3949,8 +4102,9 @@
   (fire-feature-guard storage user
     (fn []
       (let [{:keys [limit]} data]
-        (js-await [processes ((:list-processes storage) {:limit limit})]
-                  {:processes processes})))))
+        (js-await [processes  ((:list-processes storage) {:limit limit})
+                   accessible (accessible-processes+ storage user (mapv :process-id processes))]
+                  {:processes (filterv #(contains? accessible (:process-id %)) processes)})))))
 
 (defn- handle-admin-diff-process-graphs!
   "Phase 4 shadow-mode safety tool: compares two already-registered graph
@@ -4078,6 +4232,43 @@
 ;; Dispatcher
 ;; ---------------------------------------------------------------------------
 
+(def public-commands
+  "The only commands the Worker accepts from someone who is not signed in."
+  #{:user-sign-up :user-sign-in :get-survey-questions :submit-survey
+    :submit-satisfaction-vote :get-public-features})
+
+(def internal-commands
+  "Commands the Worker runs itself (e.g. to route an incoming e-mail); they
+  check no user and are refused when requested over HTTP."
+  #{:query-batch :find-org-by-mailbox-id :find-lead-by-unique-id
+    :check-access :check-process-access})
+
+(defn- trial-access-live? [storage user]
+  (let [org-id (:org-id user)]
+    (if-not org-id
+      (js/Promise.resolve false)
+      (js-await [org ((:pull storage) org-id '[*])]
+                (let [plan  (:organization/plan org)
+                      trial (when (nil? plan) (compute-trial org))]
+                  (or (some? plan) (= "active" (:status trial))))))))
+
+(defn- handle-check-access!
+  "For Worker routes that bypass the command dispatch (bank, HMRC, inbox):
+  applies the same feature, section, role and trial rules a command would get.
+  `data`: {:feature key :sections #{..} :admin? bool :trial? bool}."
+  [storage {:keys [feature sections admin? trial?]} user]
+  (with-org user
+    (fn [org-id]
+      (js-await [blocked? (when-not (or (:superadmin user) (:impersonated-by user))
+                            (org-feature-blocked? storage org-id feature (:market user)))
+                 active?  (or (not trial?) (trial-access? user) (trial-access-live? storage user))]
+                (cond
+                  blocked?                                     {:error :feature-disabled :feature feature}
+                  (not (features/sections-allowed? sections user)) {:error :forbidden}
+                  (and admin? (not= "admin" (:role user)))     {:error :forbidden}
+                  (not active?)                                {:error :trial-expired}
+                  :else                                        {:ok true})))))
+
 (defn- run-command! [core storage command data env user]
   (let [storage (with-audit-meta storage user)]
     (case command
@@ -4200,7 +4391,7 @@
     :get-all-garage-payments         (handle-get-all-garage-payments! storage user)
     :create-garage-payment           (handle-create-garage-payment! storage data user)
     :delete-garage-payment           (handle-delete-garage-payment! storage data user)
-    :activate-plan                   (handle-activate-plan! storage data user)
+    :activate-plan                   (handle-activate-plan! storage data user env)
     :list-org-users                  (handle-list-org-users! storage user)
     :create-org-user                 (handle-create-org-user! storage data user env)
     :update-org-user-sections        (handle-update-org-user-sections! storage data user)
@@ -4230,6 +4421,8 @@
     :get-graph-definitions           (handle-get-graph-definitions! storage user)
     :get-process-evaluations         (handle-get-process-evaluations! storage data user)
     :get-process-history             (handle-get-process-history! storage data user)
+    :check-process-access            (with-process storage (:process-id data) user (fn [] {:ok true}))
+    :check-access                    (handle-check-access! storage data user)
     :list-processes                  (handle-list-processes! storage data user)
     :admin-diff-process-graphs       (handle-admin-diff-process-graphs! storage data user)
     :admin-export                    (handle-admin-export! storage data user)
@@ -4287,15 +4480,6 @@
     :assign-contract-template-to-tenant   (handle-assign-contract-template-to-tenant! storage data user)
     {:error :unknown-command})))
 
-(defn- trial-access-live? [storage user]
-  (let [org-id (:org-id user)]
-    (if-not org-id
-      (js/Promise.resolve false)
-      (js-await [org ((:pull storage) org-id '[*])]
-                (let [plan  (:organization/plan org)
-                      trial (when (nil? plan) (compute-trial org))]
-                  (or (some? plan) (= "active" (:status trial))))))))
-
 (defn- feature-gate
   "Runs f unless the command's mapped feature is disabled for the user's org,
   or restricted to a market other than the user's org's. Super admins and
@@ -4313,13 +4497,19 @@
                   (f))))))
 
 (defn- dispatch-command [{:keys [core storage command data env user]}]
-  (if (and (trial-gated-commands command) (not (trial-access? user)))
+  (cond
+    (not (features/sections-allowed? (features/command->sections command) user))
+    {:error :forbidden}
+
+    (and (trial-gated-commands command) (not (trial-access? user)))
     ;; JWT says blocked — re-check DB to handle stale JWT (e.g. trial resumed after last login)
     (js-await [live? (trial-access-live? storage user)]
               (if live?
                 (feature-gate storage command user
                               #(run-command! core storage command data env user))
                 {:error :trial-expired}))
+
+    :else
     (feature-gate storage command user
                   #(run-command! core storage command data env user))))
 

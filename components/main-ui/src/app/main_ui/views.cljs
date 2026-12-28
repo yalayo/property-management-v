@@ -154,17 +154,7 @@
         admin-lead-inbox-emails  @(re-frame/subscribe [::subs/admin-lead-inbox-emails])
         admin-lead-inbox-loading? @(re-frame/subscribe [::subs/admin-lead-inbox-loading?])
         admin-lead-inbox-detail-loading? @(re-frame/subscribe [::subs/admin-lead-inbox-detail-loading?])
-        admin-lead-inbox-selected-raw @(re-frame/subscribe [::subs/admin-lead-inbox-selected])
-        ;; Enrich attachment metadata with an authenticated download URL —
-        ;; the backend only ever returns the R2 key (see
-        ;; app.worker.email/store-attachments+), never a browsable link.
-        admin-lead-inbox-selected    (when admin-lead-inbox-selected-raw
-                                       (update admin-lead-inbox-selected-raw :attachments
-                                               (fn [atts]
-                                                 (mapv (fn [a]
-                                                         (assoc a :download-url
-                                                                @(re-frame/subscribe [::core-events/attachment-download-url (:r2-key a)])))
-                                                       (or atts [])))))
+        admin-lead-inbox-selected @(re-frame/subscribe [::subs/admin-lead-inbox-selected])
         admin-lead-inbox-selected-id @(re-frame/subscribe [::subs/admin-lead-inbox-selected-id])
         impersonated-email   @(re-frame/subscribe [::subs/impersonated-user-email])
         tax-configs          @(re-frame/subscribe [::tax-subs/tax-configs])
@@ -624,6 +614,7 @@
                                                    (re-frame/dispatch [::events/set-dashboard-tab "apartments"]))}])
            :expensesView       (r/as-element [expense-types-comp
                                               {:expenseTypes (clj->js expense-types)
+                                               :canEditShared (boolean (:superadmin current-user))
                                                :isReadOnly   (not can-create?)
                                                :isLoading    expense-types-loading?
                                                :isSaving     expense-types-saving?
@@ -1078,6 +1069,7 @@
                                   (r/as-element
                                    [org-user-manager
                                     {:users            (clj->js org-users)
+                                     :orgFeatures      (clj->js org-features)
                                      :isLoading        org-users-loading?
                                      :isSaving         org-users-saving?
                                      :trialPaused      (= "paused" (:status trial-info))
@@ -1332,6 +1324,8 @@
                                                                (re-frame/dispatch [::events/admin-load-lead-inbox lead-id]))
                                     :onSelectLeadInboxEmail  (fn [email-id]
                                                                (re-frame/dispatch [::events/admin-select-lead-inbox-email email-id]))
+                                    :onDownloadLeadAttachment (fn [r2-key filename]
+                                                                (core-events/download-attachment+ r2-key filename))
                                     :onClearLeadInbox        #(re-frame/dispatch [::events/admin-clear-lead-inbox])
                                     ;; vote maps already come back flat from the
                                     ;; backend (see app.controller.core/normalize-satisfaction-vote).

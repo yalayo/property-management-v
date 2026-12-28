@@ -12,7 +12,7 @@
 (defn- viewer
   "Everything about the user that query results depend on."
   [user]
-  [(:org-id user) (:user-id user) (:email user) (:role user) (:market user)
+  [(:org-id user) (:user-id user) (:email user) (:role user) (:sections user) (:market user)
    (:plan user) (boolean (:superadmin user)) (some? (:impersonated-by user))])
 
 (defn- attr-kinds [attrs]

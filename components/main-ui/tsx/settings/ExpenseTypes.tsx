@@ -21,6 +21,7 @@ type ExpenseType = {
   "name-de"?: string;
   name?: string;
   "distribution-method"?: DistributionMethod;
+  "organization-id"?: string;
 };
 
 type Props = {
@@ -28,6 +29,7 @@ type Props = {
   isLoading?: boolean;
   isSaving?: boolean;
   isReadOnly?: boolean;
+  canEditShared?: boolean;
   saveError?: boolean;
   onLoad?: () => void;
   onAdd?: (data: { key: string; nameEn: string; nameDe: string; distributionMethod: DistributionMethod }) => void;
@@ -45,6 +47,7 @@ export default function ExpenseTypes({
   isLoading = false,
   isSaving = false,
   isReadOnly = false,
+  canEditShared = false,
   saveError = false,
   onLoad,
   onAdd,
@@ -231,7 +234,7 @@ export default function ExpenseTypes({
                     </Badge>
                   </div>
                 )}
-                {editId !== et.id && (
+                {editId !== et.id && (canEditShared || et["organization-id"] !== "system") && (
                   <div className="flex gap-1 shrink-0">
                     <Button
                       variant="ghost"

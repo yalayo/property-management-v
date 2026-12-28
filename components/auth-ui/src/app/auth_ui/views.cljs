@@ -10,6 +10,7 @@
   [login
    {:user       @(re-frame/subscribe [::subs/current-user])
     :isLoading  @(re-frame/subscribe [::subs/sign-in-loading])
+    :error      (some-> @(re-frame/subscribe [::subs/sign-in-error]) name)
     :onSubmit   on-submit
     :showSignUp on-create-account-click
     :onGoHome   on-go-home}])

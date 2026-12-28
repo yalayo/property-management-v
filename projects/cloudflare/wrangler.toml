@@ -44,6 +44,18 @@ new_sqlite_classes = ["EmailInboxDurableObject"]
 tag = "v3-process"
 new_sqlite_classes = ["ProcessDurableObject"]
 
+# Per Cloudflare location. IP_RATE_LIMITER: sign-in, sign-up, survey and payment
+# forms per visitor. LOGIN_RATE_LIMITER: sign-in attempts per account.
+[[ratelimits]]
+name = "IP_RATE_LIMITER"
+namespace_id = "2001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "LOGIN_RATE_LIMITER"
+namespace_id = "2002"
+simple = { limit = 30, period = 60 }
+
 [env.production]
 name = "props-backend-production"
 vars = { NODE_ENV = "production", TABLE_PREFIX = "props" }
@@ -70,6 +82,16 @@ class_name = "ProcessDurableObject"
 [[env.production.r2_buckets]]
 binding = "LEAD_ATTACHMENTS"
 bucket_name = "props-lead-attachments"
+
+[[env.production.ratelimits]]
+name = "IP_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+[[env.production.ratelimits]]
+name = "LOGIN_RATE_LIMITER"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
 
 [[env.production.routes]]
 pattern = "immo-api.busqandote.com/*"

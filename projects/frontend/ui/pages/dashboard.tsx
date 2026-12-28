@@ -56,7 +56,7 @@ function canOpenSection(navId: string, { isSuperAdmin, isImpersonating, orgFeatu
     if (navId === "contractTemplates") return orgFeatures.includes("section-tenants");
     return orgFeatures.includes(`section-${navId}`);
   };
-  const allowed = userSections
+  const allowed = userSections != null
     ? userSections.split(",").map((s) => s.trim()).filter(Boolean)
     : null;
   return featureEnabled() &&

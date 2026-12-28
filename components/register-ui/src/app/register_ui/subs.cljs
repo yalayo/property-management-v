@@ -10,3 +10,8 @@
  ::sign-up-loading
  (fn [db _]
    (get-in db [:user :sign-up :loading?] false)))
+
+(re-frame/reg-sub
+ ::sign-up-error
+ (fn [db _]
+   (get-in db [:register :error])))

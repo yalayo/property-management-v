@@ -26,7 +26,7 @@ export default function Register(props) {
   const registerSchema = z.object({
     email: z.string().email({ message: t("register.validation.emailInvalid") }),
     name: z.string().optional(),
-    password: z.string().min(6, { message: t("register.validation.passwordMin") }),
+    password: z.string().min(8, { message: t("register.validation.passwordMin") }),
     country: z.enum(["DE", "UK"]),
   });
 
@@ -171,6 +171,11 @@ export default function Register(props) {
                       </FormItem>
                     )}
                   />
+                  {props.error && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {t(`register.errors.${props.error}`, { defaultValue: t("register.errors.other") })}
+                    </p>
+                  )}
                   <Button
                     type="submit"
                     className="w-full"

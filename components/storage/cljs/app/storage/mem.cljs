@@ -59,6 +59,7 @@
 ;; ---------------------------------------------------------------------------
 
 (defn transact!+ [state tx-data tx-meta]
+  (core/check-tx-data! tx-data)
   (let [tx-id      (begin-tx! state tx-meta)
         entity-ids (volatile! #{})]
     (doseq [datum tx-data]

@@ -136,6 +136,10 @@ behavior that's easy to miss. See `billing-graph`'s and
    alarm (which never performs a *first* drain on its own). Gate the trigger
    behind `fire-feature-guard` (or inline the same per-user flag check) so it
    doesn't start running for every user/org the moment it's deployed.
+   If its process-ids name an entity (`nk-readiness:<apartment-id>:<year>`),
+   add the prefix to `process-subjects` in `app.controller.core`: that is how
+   the console knows which organization may see the process. Any other
+   process-id belongs to whoever observed it first through `:observe`.
 6. **Wire `:effects`**, if any, into `app.worker.process/handle-effect!` — add
    a new `defmethod` dispatching on the effect's `:type` string.
 

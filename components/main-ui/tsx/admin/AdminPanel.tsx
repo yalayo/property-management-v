@@ -144,7 +144,6 @@ type LeadAttachment = {
   "content-type"?: string;
   size?: number;
   "r2-key"?: string;
-  "download-url"?: string;
 };
 
 type LeadEmailDetail = LeadEmailSummary & {
@@ -214,6 +213,7 @@ type Props = {
   leadInboxSelectedId?: string | null;
   onLoadLeadInbox?: (leadId: string | number) => void;
   onSelectLeadInboxEmail?: (emailId: string) => void;
+  onDownloadLeadAttachment?: (key: string, filename: string) => Promise<void>;
   onClearLeadInbox?: () => void;
   // Satisfaction votes + written feedback
   satisfactionVotes?: SatisfactionVote[];
@@ -897,6 +897,7 @@ function LeadInboxDialog({
   selected,
   selectedId,
   onSelect,
+  onDownload,
 }: {
   open: boolean;
   onClose: () => void;
@@ -906,8 +907,17 @@ function LeadInboxDialog({
   selected?: LeadEmailDetail | null;
   selectedId?: string | null;
   onSelect: (id: string) => void;
+  onDownload?: (key: string, filename: string) => Promise<void>;
 }) {
   const sorted = [...emails].sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0));
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+
+  const download = (a: LeadAttachment) => {
+    const key = a["r2-key"];
+    if (!key) return;
+    setFailedKey(null);
+    onDownload?.(key, a.filename || "attachment").catch(() => setFailedKey(key));
+  };
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
@@ -968,17 +978,17 @@ function LeadInboxDialog({
                     <div className="space-y-1 border-t pt-2">
                       <p className="text-xs font-medium text-muted-foreground">Attachments</p>
                       {selected.attachments.map((a, i) => (
-                        <a
+                        <button
                           key={i}
-                          href={a["download-url"]}
-                          target="_blank"
-                          rel="noreferrer"
+                          type="button"
+                          onClick={() => download(a)}
                           className="flex items-center gap-1.5 text-xs text-amber-700 hover:underline"
                         >
                           <Paperclip className="h-3 w-3" />
                           {a.filename || "attachment"}
                           {a.size != null && <span className="text-muted-foreground">({Math.round(a.size / 1024)} KB)</span>}
-                        </a>
+                          {failedKey === a["r2-key"] && <span className="text-destructive">Download failed</span>}
+                        </button>
                       ))}
                     </div>
                   )}
@@ -1320,6 +1330,7 @@ export default function AdminPanel({
   leadInboxSelectedId,
   onLoadLeadInbox,
   onSelectLeadInboxEmail,
+  onDownloadLeadAttachment,
   onClearLeadInbox,
   satisfactionVotes = [],
   satisfactionSummary,
@@ -1928,6 +1939,7 @@ export default function AdminPanel({
           selected={leadInboxSelected}
           selectedId={leadInboxSelectedId}
           onSelect={(emailId) => onSelectLeadInboxEmail?.(emailId)}
+          onDownload={onDownloadLeadAttachment}
         />
       )}
 

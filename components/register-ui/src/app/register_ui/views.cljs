@@ -10,6 +10,7 @@
   [register
    {:user      @(re-frame/subscribe [::subs/current-user])
     :isPending @(re-frame/subscribe [::subs/sign-up-loading])
+    :error     (some-> @(re-frame/subscribe [::subs/sign-up-error]) name)
     :onSubmit  on-submit
     :showSignIn on-login-click
     :onGoHome   on-go-home}])

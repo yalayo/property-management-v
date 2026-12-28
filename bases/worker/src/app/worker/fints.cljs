@@ -50,6 +50,30 @@
   {:error (str (or (some-> (.-bankAnswers resp) cf/js->clj pr-str)
                     "FinTS-Anfrage fehlgeschlagen"))})
 
+;; ── Server address ───────────────────────────────────────────────────────────
+
+(defn bank-server-url?
+  "The user types in their bank's address, and the Worker then calls it. Only a
+  public https host name is accepted, so this can't be used to reach anything
+  that isn't a bank on the internet."
+  [url]
+  (let [^js parsed (try (js/URL. (str url)) (catch :default _ nil))
+        host       (when parsed (str/lower-case (.-hostname parsed)))]
+    (boolean
+     (and parsed
+          (= "https:" (.-protocol parsed))
+          (= "" (.-username parsed) (.-password parsed) (.-port parsed))
+          (re-matches #"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]" host)
+          (not (re-find #"(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|arpa|test|invalid|example)$" host))))))
+
+(def ^:private session-over
+  {:error "Die Bankverbindung ist abgelaufen. Bitte neu verbinden."})
+
+(defn- owned-session? [^js this ^js payload]
+  (and (some? (.-client this))
+       (some? (.-owner this))
+       (= (.-owner this) (.-owner payload))))
+
 ;; ── Dialog driver ─────────────────────────────────────────────────────────────
 ;; Chains automatically through any step that doesn't need a TAN; pauses
 ;; (returns a :requires-tan map) on the first one that does. `this` is the
@@ -114,7 +138,12 @@
   ;; second try/catch.
   (step [this ^js payload]
         (try
-          (case (.-action payload)
+          (case (if (or (= "connect" (.-action payload)) (owned-session? this payload))
+                  (.-action payload)
+                  "not-owned")
+            "not-owned"
+            (clj->js session-over)
+
             "connect"
             (js-await [_      (let [product-id      (aget env "FINTS_PRODUCT_ID")
                                      product-version (or (aget env "FINTS_PRODUCT_VERSION") "1.0")
@@ -124,6 +153,7 @@
                                                                (.-userId payload) (.-pin payload))
                                      client (FinTSClient. config)]
                                  (set! (.-client this) client)
+                                 (set! (.-owner this) (.-owner payload))
                                  (set! (.-phase this) "sync1")
                                  (set! (.-fromDate this) (.-fromDate payload))
                                  (set! (.-toDate this) (.-toDate payload)))
@@ -173,23 +203,33 @@
               (assoc (cf/js->clj result :keywordize-keys true)
                      :session-id (.toString id)))))
 
-(defn handle-connect [env {:keys [blz bank-url user-id pin from-date to-date]}]
-  (with-stub+ env nil
-    (fn [^js stub]
-      (.step stub (clj->js {:action    "connect"
-                             :blz       blz
-                             :bankUrl   bank-url
-                             :userId    user-id
-                             :pin       pin
-                             :fromDate  from-date
-                             :toDate    to-date})))))
+(defn- resume+
+  "Continues the session `owner` (an account id) started earlier."
+  [env session-id f]
+  (if (re-matches #"[0-9a-f]{64}" (str session-id))
+    (with-stub+ env session-id f)
+    (js/Promise.resolve session-over)))
 
-(defn handle-tan [env {:keys [session-id tan]}]
-  (with-stub+ env session-id
-    (fn [^js stub]
-      (.step stub (clj->js {:action "tan" :tan tan})))))
+(defn handle-connect [env owner {:keys [blz bank-url user-id pin from-date to-date]}]
+  (if-not (bank-server-url? bank-url)
+    (js/Promise.resolve {:error "Die Server-Adresse der Bank ist ungültig. Sie muss mit https:// beginnen."})
+    (with-stub+ env nil
+      (fn [^js stub]
+        (.step stub (clj->js {:action    "connect"
+                               :owner     owner
+                               :blz       blz
+                               :bankUrl   bank-url
+                               :userId    user-id
+                               :pin       pin
+                               :fromDate  from-date
+                               :toDate    to-date}))))))
 
-(defn handle-select-account [env {:keys [session-id iban]}]
-  (with-stub+ env session-id
+(defn handle-tan [env owner {:keys [session-id tan]}]
+  (resume+ env session-id
     (fn [^js stub]
-      (.step stub (clj->js {:action "select-account" :iban iban})))))
+      (.step stub (clj->js {:action "tan" :owner owner :tan tan})))))
+
+(defn handle-select-account [env owner {:keys [session-id iban]}]
+  (resume+ env session-id
+    (fn [^js stub]
+      (.step stub (clj->js {:action "select-account" :owner owner :iban iban})))))

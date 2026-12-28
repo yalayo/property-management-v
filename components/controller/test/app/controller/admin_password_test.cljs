@@ -42,7 +42,7 @@
           (.then (fn [hash]
                    (is (string? hash))
                    (is (not= "ORIGINAL-HASH" hash) "hash must change")
-                   (is (re-matches #"[0-9a-f]{64}" hash) "SHA-256 hex digest")
+                   (is (re-matches #"pbkdf2\$100000\$[0-9a-f]{32}\$[0-9a-f]{64}" hash) "salted PBKDF2 hash")
                    (done)))
           (.catch (fn [e] (is false (str "threw: " e)) (done)))))))
 

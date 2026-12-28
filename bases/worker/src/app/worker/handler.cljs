@@ -1,11 +1,14 @@
 (ns app.worker.handler
   (:require
+   [clojure.string :as str]
+   [app.controller.interface :as controller-api]
    [app.worker.async :refer [js-await]]
-   [app.worker.auth :as auth]
    [app.worker.cf :as cf]
    [app.worker.fints :as fints]
    [app.worker.hmrc :as hmrc]
-   [app.worker.email :as email]))
+   [app.worker.email :as email]
+   [app.worker.ratelimit :as ratelimit]
+   [app.worker.session :as session]))
 
 (defn- process-stub [^js env process-id]
   (when-let [^js binding (and env (aget env "PROCESS"))]
@@ -64,6 +67,23 @@
       (when (seq effects) (kick-process-outbox! env process-id))
       (notify-process! env process-id fire-result))))
 
+(def ^:private rate-limited-commands
+  #{:user-sign-up :user-sign-in :submit-survey :submit-satisfaction-vote})
+
+(defn- command-allowed?+
+  "Slows down guessing passwords, both from one address and, from many
+  addresses at once, against one account."
+  [request env command data]
+  (if-not (rate-limited-commands command)
+    (js/Promise.resolve true)
+    (js-await [ip-allowed?      (ratelimit/allowed?+ env ratelimit/ip-limiter
+                                                     (str (name command) ":" (ratelimit/client-ip request)))
+               account-allowed? (if (and ip-allowed? (= :user-sign-in command))
+                                  (ratelimit/allowed?+ env ratelimit/login-limiter
+                                                       (str/lower-case (str/trim (str (:user data)))))
+                                  ip-allowed?)]
+              account-allowed?)))
+
 (defn command
   "Returns a Reitit route handler that delegates to the controller.
   Called once at Integrant init time."
@@ -71,17 +91,40 @@
   (fn [{:keys [request env user]}]
     (js-await [body (cf/request->edn request)]
               (let [{:keys [command data]} body]
-                (js-await [result (controller {:command command :data data :user user :env env})]
-                          (do
-                            (when (and (= command :observe) (not (:error result)))
-                              (when (seq (:effects result))
-                                (kick-process-outbox! env (:process-id data)))
-                              (notify-process! env (:process-id data) result))
-                            (when-let [fire (:fire result)]
-                              (kick-fire-results! env fire))
-                            (if (:error result)
-                              (cf/response-edn result {:status 400})
-                              (cf/response-edn result {:status 200}))))))))
+                (cond
+                  (contains? controller-api/internal-commands command)
+                  (cf/response-edn {:error :unknown-command} {:status 400})
+
+                  (and (nil? user) (not (contains? controller-api/public-commands command)))
+                  (cf/response-edn {:error :unauthenticated} {:status 401})
+
+                  :else
+                  (js-await [allowed? (command-allowed?+ request env command data)]
+                            (if-not allowed?
+                              (ratelimit/too-many-requests)
+                              (js-await [result (controller {:command command :data data :user user :env env})]
+                                        (do
+                                          (when (and (= command :observe) (not (:error result)))
+                                            (when (seq (:effects result))
+                                              (kick-process-outbox! env (:process-id data)))
+                                            (notify-process! env (:process-id data) result))
+                                          (when-let [fire (:fire result)]
+                                            (kick-fire-results! env fire))
+                                          (if (:error result)
+                                            (cf/response-edn result {:status 400})
+                                            (cf/response-edn result {:status 200})))))))))))
+
+(defn- with-access
+  "Runs `f` if the user may use the feature that a route outside the command
+  dispatch belongs to. `rule`: see :check-access in the controller."
+  [controller rule {:keys [user env]} f]
+  (js-await [access (controller {:command :check-access :data rule :user user :env env})]
+            (if (:error access)
+              (cf/response-edn access {:status 403})
+              (f))))
+
+(defn- respond [result]
+  (cf/response-edn result {:status (if (:error result) 400 200)}))
 
 (def ^:private entity->command
   {:property              :get-properties
@@ -255,32 +298,24 @@
 ;; Saving the resulting transactions as rent-payments/costs still goes through
 ;; the normal :create-rent-payment / :create-cost commands, unchanged.
 
-(defn fints-connect
-  [_core _storage _controller]
-  (fn [{:keys [request env]}]
-    (js-await [body   (cf/request->edn request)
-               result (fints/handle-connect env body)]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+(def ^:private bank-access {:feature "section-bank" :sections #{"bank"} :trial? true})
 
-(defn fints-tan
-  [_core _storage _controller]
-  (fn [{:keys [request env]}]
-    (js-await [body   (cf/request->edn request)
-               result (fints/handle-tan env body)]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+(defn- fints-route [controller handle]
+  (fn [{:keys [request env user] :as ctx}]
+    (with-access controller bank-access ctx
+      (fn []
+        (js-await [body   (cf/request->edn request)
+                   result (handle env (:user-id user) body)]
+                  (respond result))))))
 
-(defn fints-select-account
-  [_core _storage _controller]
-  (fn [{:keys [request env]}]
-    (js-await [body   (cf/request->edn request)
-               result (fints/handle-select-account env body)]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+(defn fints-connect [_core _storage controller]
+  (fints-route controller fints/handle-connect))
+
+(defn fints-tan [_core _storage controller]
+  (fints-route controller fints/handle-tan))
+
+(defn fints-select-account [_core _storage controller]
+  (fints-route controller fints/handle-select-account))
 
 ;; ── UK HMRC Making Tax Digital (sandbox groundwork) ──────────────────────────
 ;; Bypasses the generic `controller` command dispatch for the same reason as
@@ -289,11 +324,16 @@
 ;; Unlike FinTS, tokens here ARE persisted (OAuth2 refresh tokens must survive
 ;; across quarterly submission windows) — written straight to `storage`.
 
+(def ^:private hmrc-access {:feature "section-mtd" :sections #{"mtd"}})
+(def ^:private hmrc-admin-access (assoc hmrc-access :admin? true))
+
 (defn hmrc-connect
-  [_core storage _controller]
-  (fn [{:keys [env user]}]
-    (js-await [result (hmrc/handle-connect+ storage env (:org-id user))]
-              (cf/response-edn result {:status 200}))))
+  [_core storage controller]
+  (fn [{:keys [env user] :as ctx}]
+    (with-access controller hmrc-admin-access ctx
+      (fn []
+        (js-await [result (hmrc/handle-connect+ storage env (:org-id user))]
+                  (respond result))))))
 
 (defn hmrc-callback
   "HMRC redirects the user's browser here directly (not an XHR call) after
@@ -310,37 +350,29 @@
                  302)))))
 
 (defn hmrc-disconnect
-  [_core storage _controller]
-  (fn [{:keys [env user]}]
-    (js-await [result (hmrc/handle-disconnect+ storage (:org-id user))]
-              (cf/response-edn result {:status 200}))))
+  [_core storage controller]
+  (fn [{:keys [user] :as ctx}]
+    (with-access controller hmrc-admin-access ctx
+      (fn []
+        (js-await [result (hmrc/handle-disconnect+ (controller-api/with-audit-meta storage user) (:org-id user))]
+                  (respond result))))))
 
-(defn hmrc-submit-quarterly
-  [_core storage _controller]
-  (fn [{:keys [request env user]}]
-    (js-await [body   (cf/request->edn request)
-               result (hmrc/handle-submit-quarterly+ storage env (:org-id user) body)]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+(defn- hmrc-route [storage controller handle]
+  (fn [{:keys [request env user] :as ctx}]
+    (with-access controller hmrc-access ctx
+      (fn []
+        (js-await [body   (cf/request->edn request)
+                   result (handle (controller-api/with-audit-meta storage user) env (:org-id user) body)]
+                  (respond result))))))
 
-(defn hmrc-submit-final
-  [_core storage _controller]
-  (fn [{:keys [request env user]}]
-    (js-await [body   (cf/request->edn request)
-               result (hmrc/handle-submit-final+ storage env (:org-id user) body)]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+(defn hmrc-submit-quarterly [_core storage controller]
+  (hmrc-route storage controller hmrc/handle-submit-quarterly+))
 
-(defn hmrc-refresh-obligations
-  [_core storage _controller]
-  (fn [{:keys [request env user]}]
-    (js-await [body   (cf/request->edn request)
-               result (hmrc/handle-refresh-obligations+ storage env (:org-id user) body)]
-              (if (:error result)
-                (cf/response-edn result {:status 400})
-                (cf/response-edn result {:status 200})))))
+(defn hmrc-submit-final [_core storage controller]
+  (hmrc-route storage controller hmrc/handle-submit-final+))
+
+(defn hmrc-refresh-obligations [_core storage controller]
+  (hmrc-route storage controller hmrc/handle-refresh-obligations+))
 
 ;; ── Email inbox ──────────────────────────────────────────────────────────────
 ;; Same rationale as the FinTS handlers above: the email content lives in a
@@ -349,8 +381,13 @@
 ;; only EAV-backed piece — still goes through the controller.
 
 (defn- resolve-mailbox-id+ [controller env user]
-  (js-await [result (controller {:command :get-org-mailbox :data {} :user user :env env})]
-            result))
+  (js-await [access (controller {:command :check-access
+                                 :data    {:feature "section-inbox" :sections #{"inbox"}}
+                                 :user    user
+                                 :env     env})]
+            (if (:error access)
+              access
+              (controller {:command :get-org-mailbox :data {} :user user :env env}))))
 
 (defn inbox-list
   [_core _storage controller]
@@ -421,56 +458,62 @@
                               (cf/response-edn result {:status 404})
                               (cf/response-edn result {:status 200}))))))))
 
+(defn- download-headers
+  "Whoever wrote the e-mail chose the file's name and type, so a browser must
+  only ever save it, never display it."
+  [filename]
+  #js {"Content-Type"            "application/octet-stream"
+       "Content-Disposition"     (str "attachment; filename*=UTF-8''"
+                                      (.replace (js/encodeURIComponent filename) (js/RegExp. "['()*]" "g") "_"))
+       "Content-Security-Policy" "sandbox; default-src 'none'"
+       "X-Content-Type-Options"  "nosniff"
+       "Cache-Control"           "no-store"})
+
 (defn admin-lead-attachment
   "Streams one stored attachment back from R2. `:key` is the full R2 object
-  key (a reitit wildcard path-param, since keys are `leads/<unique-id>/...`).
-  Accepts the JWT via the usual Authorization header (already resolved into
-  `user` by app.worker.core/handle-route) OR a `?token=` query param, since a
-  plain browser download link can't set a custom header — this is the only
-  route that allows the query-param form, and superadmin is still required
-  either way."
+  key (a reitit wildcard path-param, since keys are `leads/<unique-id>/...`)."
   [_core _storage _controller]
   (fn [{:keys [route env user]}]
-    (js-await [resolved-user (if user
-                                user
-                                (js-await [raw (when-let [t (get-in route [:query-params :token])]
-                                                  (auth/verify-jwt t (aget env "JWT_SECRET")))]
-                                          (when raw (js->clj raw :keywordize-keys true))))]
-              (if-not (:superadmin resolved-user)
-                (cf/response-edn {:error :forbidden} {:status 403})
-                (let [key        (-> route :path-params :key)
-                      ^js bucket (aget env "LEAD_ATTACHMENTS")]
-                  (js-await [^js obj (.get bucket key)]
-                            (if-not obj
-                              (cf/response-edn {:error :not-found} {:status 404})
-                              (js/Response. (.-body obj)
-                                            #js {:headers #js {"Content-Type" (or (.. obj -httpMetadata -contentType) "application/octet-stream")}}))))))))
+    (let [key        (str (-> route :path-params :key))
+          ^js bucket (aget env "LEAD_ATTACHMENTS")]
+      (cond
+        (not (:superadmin user))
+        (cf/response-edn {:error :forbidden} {:status 403})
+
+        (not (str/starts-with? key "leads/"))
+        (cf/response-edn {:error :not-found} {:status 404})
+
+        :else
+        (js-await [^js obj (.get bucket key)]
+                  (if-not obj
+                    (cf/response-edn {:error :not-found} {:status 404})
+                    (js/Response. (.-body obj)
+                                  #js {:headers (download-headers (last (str/split key #"/")))})))))))
 
 ;; ── FIRE process live updates (Phase 4) ─────────────────────────────────────
 ;; A WebSocket upgrade, forwarded to ProcessDurableObject/fetch once this
 ;; handler has done the one thing the DO can't: authenticate the caller and
-;; check the fire-architecture feature flag for them. Same ?token= pattern as
-;; admin-lead-attachment above, for the same reason — a plain WebSocket
-;; handshake can't carry an Authorization header.
+;; check that they may see this process. The token travels as ?token= because
+;; a WebSocket handshake can't carry an Authorization header.
 
 (defn process-stream
-  [_core _storage controller]
+  [_core storage controller]
   (fn [{:keys [route request env]}]
-    (let [process-id (-> route :path-params :id)
-          token      (get-in route [:query-params :token])]
-      (js-await [raw-user (when token (auth/verify-jwt token (aget env "JWT_SECRET")))]
-                (let [user (when raw-user (js->clj raw-user :keywordize-keys true))]
-                  (if (nil? user)
-                    (cf/response-edn {:error :unauthenticated} {:status 401})
-                    (js-await [features (controller {:command :get-my-features :data {} :user user :env env})]
-                              (cond
-                                (:error features)
-                                (cf/response-edn features {:status 400})
+    (let [process-id (-> route :path-params :id)]
+      (js-await [user   (session/user+ storage env (get-in route [:query-params :token]))
+                 access (when user
+                          (controller {:command :check-process-access
+                                       :data    {:process-id process-id}
+                                       :user    user
+                                       :env     env}))]
+                (cond
+                  (nil? user)
+                  (cf/response-edn {:error :unauthenticated} {:status 401})
 
-                                (not (contains? (set (:features features)) "fire-architecture"))
-                                (cf/response-edn {:error :feature-disabled :feature "fire-architecture"} {:status 403})
+                  (:error access)
+                  (cf/response-edn access {:status 403})
 
-                                :else
-                                (if-let [^js stub (process-stub env process-id)]
-                                  (.fetch stub request)
-                                  (cf/response-edn {:error :unavailable} {:status 503}))))))))))
+                  :else
+                  (if-let [^js stub (process-stub env process-id)]
+                    (.fetch stub request)
+                    (cf/response-edn {:error :unavailable} {:status 503})))))))

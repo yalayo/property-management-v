@@ -118,6 +118,11 @@ export default function Login(props) {
                       </FormItem>
                     )}
                   />
+                  {props.error && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {t(`login.errors.${props.error}`, { defaultValue: t("login.errors.other") })}
+                    </p>
+                  )}
                   <Button
                     type="submit"
                     className="w-full"
