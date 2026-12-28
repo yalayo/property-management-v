@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { computeTenantYearNet, resolveTenantLine } from "./nebenkostenCalc.js";
 import { buildNkExplanation } from "./nebenkostenExplain.js";
 import { stepTexts, summaryTexts, toPdfText, withLineNames } from "./nebenkostenExplainText.js";
+import { expenseTypeName } from "./expenseTypeName";
 
 const YEAR = 2025;
 const METHODS: Record<string, string> = {
@@ -235,6 +236,13 @@ describe("explanation texts", () => {
     const names = (lang: "de" | "en") => withLineNames(model, types, lang).lines.map(l => l.name);
     assert.deepEqual(names("de"), ["Grundsteuer", "Gartenpflege"]);
     assert.deepEqual(names("en"), ["Property tax", "Gartenpflege"]);
+  });
+
+  test("an expense type without a name in the current language uses the German one", () => {
+    assert.equal(expenseTypeName({ key: "x", "name-de": "Garten", "name-en": "Garden" }, "en"), "Garden");
+    assert.equal(expenseTypeName({ key: "x", "name-de": "Garten", "name-en": "" }, "en-GB"), "Garten");
+    assert.equal(expenseTypeName({ key: "x", "name-en": "Garden" }, "de"), "Garden");
+    assert.equal(expenseTypeName({ key: "x" }, "de"), "x");
   });
 
   test("PDF text keeps German and falls back for letters the font lacks", () => {

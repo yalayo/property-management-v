@@ -8,12 +8,9 @@ import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 
 type CostLine = { id: string; key: string; name?: string; "name-en"?: string; "name-de"?: string };
-
-function costLineName(line: CostLine, lang: string): string {
-  return (lang.startsWith("de") ? line["name-de"] : line["name-en"]) ?? line.name ?? line.key ?? "";
-}
 
 function formatEur(v: number) {
   return v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -115,7 +112,7 @@ export default function PropertyNebenkostenPanel({
     } else {
       const sourceFile = evidenceState[line.key]?.trim();
       onAddCost?.({
-        propertyId: property.id, line: line.key, name: costLineName(line, i18n.language), year, value,
+        propertyId: property.id, line: line.key, name: expenseTypeName(line, i18n.language), year, value,
         ...(sourceFile ? { sourceFile } : {}),
       });
       setSavingKeys(prev => new Set([...prev, line.key]));
@@ -157,7 +154,7 @@ export default function PropertyNebenkostenPanel({
   const copyFromPrevYear = () => {
     prevYearLinesToCopy.forEach(line => {
       const prev = prevEntryFor(line.key);
-      if (prev) onAddCost?.({ propertyId: property.id, line: line.key, name: costLineName(line, i18n.language), year, value: Number(prev.value) });
+      if (prev) onAddCost?.({ propertyId: property.id, line: line.key, name: expenseTypeName(line, i18n.language), year, value: Number(prev.value) });
     });
   };
 
@@ -186,7 +183,7 @@ export default function PropertyNebenkostenPanel({
                         disabled={mandatorySaving}
                         onCheckedChange={() => toggleMandatory(line.key)}
                       />
-                      {costLineName(line, i18n.language)}
+                      {expenseTypeName(line, i18n.language)}
                     </label>
                   ))}
                 </div>
@@ -237,7 +234,7 @@ export default function PropertyNebenkostenPanel({
           {missingMandatoryLines.map(line => (
             <div key={line.id} className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
               <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
-              <span className="flex-1">{t("missingMandatory", { name: costLineName(line, i18n.language), year })}</span>
+              <span className="flex-1">{t("missingMandatory", { name: expenseTypeName(line, i18n.language), year })}</span>
               <Button size="sm" variant="outline" className="h-7 text-xs" disabled={isReadOnly} onClick={() => openEdit(line.key, "")}>
                 {t("addValue")}
               </Button>
@@ -267,10 +264,10 @@ export default function PropertyNebenkostenPanel({
                       {availableLines.map(line => (
                         <CommandItem
                           key={line.id}
-                          value={costLineName(line, i18n.language)}
+                          value={expenseTypeName(line, i18n.language)}
                           onSelect={() => handleSelectLine(line.key)}
                         >
-                          {costLineName(line, i18n.language)}
+                          {expenseTypeName(line, i18n.language)}
                         </CommandItem>
                       ))}
                     </CommandGroup>
@@ -296,7 +293,7 @@ export default function PropertyNebenkostenPanel({
                     if (isSaving) {
                       return (
                         <div key={line.id} className="flex items-center gap-3 px-4 py-3 text-sm border-b last:border-b-0 opacity-60">
-                          <span className="flex-1 font-medium">{costLineName(line, i18n.language)}</span>
+                          <span className="flex-1 font-medium">{expenseTypeName(line, i18n.language)}</span>
                           <span className="text-xs text-muted-foreground italic">{t("save")}…</span>
                         </div>
                       );
@@ -304,7 +301,7 @@ export default function PropertyNebenkostenPanel({
 
                     return (
                       <div key={line.id} className="flex items-center gap-3 px-4 py-3 text-sm border-b last:border-b-0">
-                        <span className="flex-1 font-medium">{costLineName(line, i18n.language)}</span>
+                        <span className="flex-1 font-medium">{expenseTypeName(line, i18n.language)}</span>
                         {isEditing ? (
                           <>
                             <Input

@@ -1807,20 +1807,24 @@
                                                (= (:expense-type/market et) (:market user))))
                                          expense-types)}))))
 
-(defn- handle-create-expense-type! [storage data user]
+(defn- handle-create-expense-type!
+  "Only the German name is required; it is shown wherever another is missing."
+  [storage data user]
   (with-org user
     (fn [org-id]
       (let [{:keys [key name-en name-de distribution-method hmrc-category]} data]
-        (js-await [{:keys [tx-id entity-ids]}
-                   ((:transact! storage)
-                    [(cond-> {:db/type                          "expense-type"
-                              :expense-type/organization-id     org-id
-                              :expense-type/key                 key
-                              :expense-type/name-en             name-en
-                              :expense-type/name-de             name-de
-                              :expense-type/distribution-method (or distribution-method "living-area")}
-                       (seq hmrc-category) (assoc :expense-type/hmrc-category hmrc-category))] nil)]
-                  {:tx-id tx-id :expense-type-id (first entity-ids)})))))
+        (if (str/blank? name-de)
+          {:error :missing-name}
+          (js-await [{:keys [tx-id entity-ids]}
+                     ((:transact! storage)
+                      [(cond-> {:db/type                          "expense-type"
+                                :expense-type/organization-id     org-id
+                                :expense-type/key                 key
+                                :expense-type/name-de             name-de
+                                :expense-type/distribution-method (or distribution-method "living-area")}
+                         (not (str/blank? name-en)) (assoc :expense-type/name-en name-en)
+                         (seq hmrc-category)        (assoc :expense-type/hmrc-category hmrc-category))] nil)]
+                    {:tx-id tx-id :expense-type-id (first entity-ids)}))))))
 
 (defn- handle-update-expense-type! [storage data user]
   (with-org user
@@ -1835,8 +1839,10 @@
                     (js-await [{:keys [tx-id]}
                                ((:transact! storage)
                                 [(cond-> {:db/id eid}
-                                   (:name-en data)             (assoc :expense-type/name-en             (:name-en data))
-                                   (:name-de data)             (assoc :expense-type/name-de             (:name-de data))
+                                   ;; "" removes the English name; the German one can't be removed.
+                                   (some? (:name-en data))     (assoc :expense-type/name-en             (:name-en data))
+                                   (not (str/blank? (:name-de data)))
+                                   (assoc :expense-type/name-de (:name-de data))
                                    (:distribution-method data) (assoc :expense-type/distribution-method (:distribution-method data))
                                    (:hmrc-category data)       (assoc :expense-type/hmrc-category       (:hmrc-category data)))] nil)]
                               {:tx-id tx-id})))))))

@@ -1,6 +1,7 @@
 // Wording of a Nebenkosten explanation, shared by the on-screen view and the
 // PDF so both always say the same. Works only on the anonymised model.
 
+import { expenseTypeName } from "./expenseTypeName";
 import type { ComparisonRow, ExplainedLine, NkExplanation } from "./nebenkostenExplain";
 
 export type Texts = {
@@ -13,10 +14,9 @@ export type Lang = "de" | "en";
 
 /** The same explanation with its cost names in another language. */
 export function withLineNames(model: NkExplanation, expenseTypes: any[], lang: Lang): NkExplanation {
-  const [first, second] = lang === "de" ? ["name-de", "name-en"] : ["name-en", "name-de"];
   const nameOf = (line: ExplainedLine) => {
     const type = expenseTypes.find((et: any) => et.key === line.key);
-    return type?.[first] || type?.[second] || type?.name || line.name;
+    return type ? expenseTypeName(type, lang) : line.name;
   };
   return { ...model, lines: model.lines.map(line => ({ ...line, name: nameOf(line) })) };
 }

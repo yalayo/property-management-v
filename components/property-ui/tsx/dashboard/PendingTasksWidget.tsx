@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Checkbox } from "../ui/checkbox";
 import { cn } from "../../lib/utils";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 import AddPropertyDialog from "./AddPropertyDialog";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -139,7 +140,7 @@ function tenantActiveMonths(tenant: any, year: number): number[] {
 }
 
 function etName(et: any, lang = "de"): string {
-  return (lang.startsWith("de") ? et["name-de"] : et["name-en"]) ?? et.name ?? et.key ?? "";
+  return expenseTypeName(et, lang);
 }
 
 // ── Task computation ──────────────────────────────────────────────────────────
@@ -148,7 +149,8 @@ function computeTasks(
   { properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs }: Required<
     Pick<Props, "properties" | "apartments" | "tenants" | "allCosts" | "allAptCosts" | "allRentPayments" | "garages" | "garagePayments" | "taxConfigs">
   > & Pick<Props, "expenseTypes" | "allMandatoryExpenseConfigs">,
-  year: number
+  year: number,
+  lang: string
 ): TasksResult {
   const expenseTypesList = expenseTypes ?? [];
   const mandatoryConfigs = allMandatoryExpenseConfigs ?? [];
@@ -232,7 +234,7 @@ function computeTasks(
         id: `nk-${propId}-mandatory-${key}-${year}`,
         category: "nebenkosten", type: "missing-mandatory-expense",
         propertyId: propId, propertyName: propName,
-        costLineName: et ? etName(et) : key,
+        costLineName: et ? etName(et, lang) : key,
         navigateTo: "properties", priority: 12,
       });
     }
@@ -427,6 +429,7 @@ function CostRow({ et, inputs, setInputs, existing, isEditing, onStartEdit, onCa
   onCancelEdit?: () => void;
   onCommitEdit?: () => void;
 }) {
+  const { i18n } = useTranslation();
   // A line that's already saved for this property/year is shown read-only
   // by default — the value only becomes editable after an explicit click,
   // so a dialog reopened for a second missing line never looks like it's
@@ -434,7 +437,7 @@ function CostRow({ et, inputs, setInputs, existing, isEditing, onStartEdit, onCa
   if (existing && !isEditing) {
     return (
       <div className="flex items-center gap-3">
-        <span className="text-sm flex-1 truncate">{etName(et)}</span>
+        <span className="text-sm flex-1 truncate">{etName(et, i18n.language)}</span>
         <div className="flex items-center gap-1 shrink-0">
           <span className="text-sm tabular-nums w-24 text-right">
             {Number(existing.value).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
@@ -449,7 +452,7 @@ function CostRow({ et, inputs, setInputs, existing, isEditing, onStartEdit, onCa
 
   return (
     <div className="flex items-center gap-3">
-      <span className="text-sm flex-1 truncate">{etName(et)}</span>
+      <span className="text-sm flex-1 truncate">{etName(et, i18n.language)}</span>
       <div className="flex items-center gap-1 shrink-0">
         <Input
           type="number"
@@ -641,6 +644,7 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, allManda
 type AllocationLine = {
   line: string;
   name: string;
+  label: string;
   total: number;
   verteiler: number | null;
   schluessel: string;
@@ -661,6 +665,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
   onClose: () => void;
   onSave: (items: Array<{ line: string; name: string; value: number; verteiler?: number; anteil?: number; schluessel?: string }>) => void;
 }) {
+  const { i18n } = useTranslation();
   const savedAptLines = new Set(
     allAptCosts
       .filter(c => String(c["apartment-id"]) === task.aptId && Number(c.year) === targetYear)
@@ -701,12 +706,14 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
     const et     = expenseTypes.find(e => e.key === c.line);
     const method = et?.["distribution-method"] ?? "living-area";
     const total  = typeof c.value === "number" ? c.value : parseFloat(String(c.value));
+    // `name` is saved with the cost, so it stays German; `label` is only shown.
     const name   = et ? etName(et) : (c.name || c.line);
+    const label  = et ? etName(et, i18n.language) : name;
 
     switch (method) {
       case "living-area":
         return {
-          line: c.line, name, total,
+          line: c.line, name, label, total,
           verteiler: propWohnflaeche, schluessel: "Wohnfläche",
           defaultAnteil: aptWohnflaeche,
           missingReq: !aptWohnflaeche ? "Wohnfläche (m²)" : !propWohnflaeche ? "Gesamt-Wohnfläche" : null,
@@ -714,7 +721,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
         };
       case "person":
         return {
-          line: c.line, name, total,
+          line: c.line, name, label, total,
           verteiler: propResidents, schluessel: "Anzahl Personen",
           defaultAnteil: aptResidents,
           missingReq: !aptResidents ? "Anzahl Personen" : !propResidents ? "Gesamt-Personenzahl" : null,
@@ -722,19 +729,19 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
         };
       case "Wohneinheiten":
         return {
-          line: c.line, name, total,
+          line: c.line, name, label, total,
           verteiler: propApts.length, schluessel: "Wohneinheiten",
           defaultAnteil: 1,
           missingReq: null, manual: false,
         };
       default:
         return {
-          line: c.line, name, total,
+          line: c.line, name, label, total,
           verteiler: null, schluessel: "Manuell",
           defaultAnteil: null, missingReq: null, manual: true,
         };
     }
-  }), [propertyCosts, aptWohnflaeche, propWohnflaeche, aptResidents, propResidents, propApts.length]);
+  }), [propertyCosts, aptWohnflaeche, propWohnflaeche, aptResidents, propResidents, propApts.length, i18n.language]);
 
   const [anteilInputs, setAnteilInputs] = useState<Record<string, string>>(() =>
     Object.fromEntries(lines.map(l => [l.line, l.defaultAnteil != null ? String(l.defaultAnteil) : ""]))
@@ -794,7 +801,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
               const missing = !!l.missingReq;
               return (
                 <tr key={l.line} className={cn("border-b last:border-b-0", missing && "opacity-50")}>
-                  <td className="py-2.5 pr-3 font-medium">{l.name}</td>
+                  <td className="py-2.5 pr-3 font-medium">{l.label}</td>
                   <td className="py-2.5 px-2 text-right text-muted-foreground tabular-nums">
                     {fmtEur(l.total)}
                   </td>
@@ -842,7 +849,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
           <p className="font-medium text-xs mb-1">Fehlende Voraussetzungen — bitte zuerst ergänzen:</p>
           <ul className="list-disc list-inside space-y-0.5 text-xs">
             {missingLines.map(l => (
-              <li key={l.line}><span className="font-medium">{l.name}:</span> {l.missingReq} fehlt</li>
+              <li key={l.line}><span className="font-medium">{l.label}:</span> {l.missingReq} fehlt</li>
             ))}
           </ul>
         </div>
@@ -1570,7 +1577,7 @@ export default function PendingTasksWidget({
   onUpdateAptCost,
   onUpdateTenant,
 }: Props) {
-  const { t } = useTranslation("tasks");
+  const { t, i18n } = useTranslation("tasks");
   const [showAll, setShowAll]       = useState(false);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("all");
@@ -1580,8 +1587,8 @@ export default function PendingTasksWidget({
   const targetYear = year ?? new Date().getFullYear() - 1;
 
   const { tasks, totalChecks, passedChecks } = useMemo(
-    () => computeTasks({ properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs }, targetYear),
-    [properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs, targetYear]
+    () => computeTasks({ properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs }, targetYear, i18n.language),
+    [properties, apartments, tenants, allCosts, allAptCosts, allRentPayments, garages, garagePayments, taxConfigs, expenseTypes, allMandatoryExpenseConfigs, targetYear, i18n.language]
   );
 
   // Steuer tasks (Anlage V prep) are noisier and less urgent than Abrechnung

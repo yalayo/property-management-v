@@ -25,6 +25,7 @@ import { formatDate } from "../../lib/date";
 import { downloadPdf } from "../billing/pdfGenerator";
 import { generateContractPdf } from "../contracts/contractPdfGenerator";
 import { buildContractTokens, substitutePlaceholders } from "../../lib/contractTokens";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
@@ -239,10 +240,6 @@ function datesOverlap(aStart: string | undefined, aEnd: string | undefined, bSta
   if (aEndInf) return effAStart <= (bEnd as string);
   if (bEndInf) return effBStart <= (aEnd as string);
   return effAStart <= (bEnd as string) && effBStart <= (aEnd as string);
-}
-
-function costLineName(line: CostLine, lang: string): string {
-  return (lang.startsWith("de") ? line["name-de"] : line["name-en"]) ?? line.name ?? line.key ?? "";
 }
 
 function isLeapYear(year: number): boolean {
@@ -787,7 +784,7 @@ export default function ApartmentView({
       onAddAptCost?.({
         apartmentId: String(apartment.id),
         line: lineKey,
-        name: costLineName(line, i18n.language),
+        name: expenseTypeName(line, i18n.language),
         year,
         ...payload,
         ...(selectedTenantId ? { tenantId: selectedTenantId } : {}),
@@ -878,7 +875,7 @@ export default function ApartmentView({
           : "";
         onAddAptCost?.({
           apartmentId: String(apartment.id), line: line.key,
-          name: costLineName(line, i18n.language), year,
+          name: expenseTypeName(line, i18n.language), year,
           value:      recalculated ? parseFloat(recalculated) : Number(prev.value),
           verteiler:  specialConsumed ? undefined : verteiler,
           anteil:     specialConsumed ? undefined : anteil,
@@ -916,7 +913,7 @@ export default function ApartmentView({
         onAddAptCost?.({
           apartmentId: String(apartment.id),
           line: lineKey,
-          name: costLineName(line, i18n.language),
+          name: expenseTypeName(line, i18n.language),
           year,
           ...payload,
           ...(selectedTenantId ? { tenantId: selectedTenantId } : {}),
@@ -1216,7 +1213,7 @@ export default function ApartmentView({
     const fields   = costInput[line.key];
     const isSavingLine = savingKeys.has(line.key);
     const isEditing = fields != null && !isSavingLine;
-    const name = costLineName(line, i18n.language);
+    const name = expenseTypeName(line, i18n.language);
 
     if (isSavingLine) {
       return (
@@ -2457,9 +2454,9 @@ export default function ApartmentView({
                               {availablePropertyLines.length > 0 && (
                                 <CommandGroup heading={tCosts("propertyKostenarten", { defaultValue: "Property cost types" })}>
                                   {availablePropertyLines.map(line => (
-                                    <CommandItem key={line.id} value={costLineName(line, i18n.language)}
+                                    <CommandItem key={line.id} value={expenseTypeName(line, i18n.language)}
                                       onSelect={() => handleSelectCostLine(line.key)}>
-                                      {costLineName(line, i18n.language)}
+                                      {expenseTypeName(line, i18n.language)}
                                     </CommandItem>
                                   ))}
                                 </CommandGroup>
@@ -2467,9 +2464,9 @@ export default function ApartmentView({
                               {availableOtherLines.length > 0 && (
                                 <CommandGroup heading={availablePropertyLines.length > 0 ? tCosts("otherKostenarten", { defaultValue: "Other" }) : undefined}>
                                   {availableOtherLines.map(line => (
-                                    <CommandItem key={line.id} value={costLineName(line, i18n.language)}
+                                    <CommandItem key={line.id} value={expenseTypeName(line, i18n.language)}
                                       onSelect={() => handleSelectCostLine(line.key)}>
-                                      {costLineName(line, i18n.language)}
+                                      {expenseTypeName(line, i18n.language)}
                                     </CommandItem>
                                   ))}
                                 </CommandGroup>
@@ -2504,7 +2501,7 @@ export default function ApartmentView({
                               if (!line) return null;
                               const isSavingLine = savingKeys.has(lineKey);
                               const propTotal    = getPropertyCostTotal(lineKey);
-                              const name         = costLineName(line, i18n.language);
+                              const name         = expenseTypeName(line, i18n.language);
                               const betragRaw    = fields.fixedValue
                                 ? fields.value
                                 : (fields.value || calculateShare(lineKey, fields.verteiler, fields.anteil));

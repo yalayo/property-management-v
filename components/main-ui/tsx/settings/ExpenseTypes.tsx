@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Plus, Pencil, Trash2, Tags, AlertCircle, Search, ChevronLeft, ChevronRight, SplitSquareHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../../hooks/use-toast";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Input } from "../ui/input";
@@ -37,9 +38,10 @@ type Props = {
   onDelete?: (id: string) => void;
 };
 
-function displayName(et: ExpenseType, lang: string): string {
-  if (lang === "de") return et["name-de"] || et["name-en"] || et.name || et.key;
-  return et["name-en"] || et["name-de"] || et.name || et.key;
+// The name in the other language, if there is one that differs from the shown one.
+function secondName(et: ExpenseType, lang: string): string {
+  const other = lang.startsWith("de") ? et["name-en"] : et["name-de"];
+  return other && other !== expenseTypeName(et, lang) ? other : "";
 }
 
 export default function ExpenseTypes({
@@ -72,7 +74,7 @@ export default function ExpenseTypes({
   useEffect(() => { setPage(1); }, [filterText, expenseTypes]);
 
   const handleAdd = () => {
-    if (!addForm.key.trim() || !addForm.nameEn.trim() || !addForm.nameDe.trim()) return;
+    if (!addForm.key.trim() || !addForm.nameDe.trim()) return;
     onAdd?.({ key: addForm.key.trim(), nameEn: addForm.nameEn.trim(), nameDe: addForm.nameDe.trim(), distributionMethod: addForm.distributionMethod });
     setAddForm({ key: "", nameEn: "", nameDe: "", distributionMethod: "living-area" });
     setAddOpen(false);
@@ -81,13 +83,13 @@ export default function ExpenseTypes({
 
   const handleOpenEdit = (et: ExpenseType) => {
     setEditId(et.id);
-    setEditNameEn(et["name-en"] || et.name || "");
+    setEditNameEn(et["name-en"] || "");
     setEditNameDe(et["name-de"] || et.name || "");
     setEditDistributionMethod((et["distribution-method"] ?? "living-area") as DistributionMethod);
   };
 
   const handleUpdate = () => {
-    if (!editNameEn.trim() || !editNameDe.trim() || !editId) return;
+    if (!editNameDe.trim() || !editId) return;
     onUpdate?.(editId, editNameEn.trim(), editNameDe.trim(), editDistributionMethod);
     setEditId(null);
     setEditNameEn("");
@@ -144,7 +146,7 @@ export default function ExpenseTypes({
         ) : (() => {
           const filtered = filterText
             ? expenseTypes.filter(et =>
-                displayName(et, i18n.language).toLowerCase().includes(filterText.toLowerCase()) ||
+                expenseTypeName(et, i18n.language).toLowerCase().includes(filterText.toLowerCase()) ||
                 et.key.toLowerCase().includes(filterText.toLowerCase())
               )
             : expenseTypes;
@@ -172,18 +174,6 @@ export default function ExpenseTypes({
                 {editId === et.id ? (
                   <div className="flex flex-col gap-2 flex-1 mr-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground w-6">EN</span>
-                      <Input
-                        value={editNameEn}
-                        onChange={(e) => setEditNameEn(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") setEditId(null);
-                        }}
-                        autoFocus
-                        className="h-8"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground w-6">DE</span>
                       <Input
                         value={editNameDe}
@@ -192,6 +182,22 @@ export default function ExpenseTypes({
                           if (e.key === "Enter") handleUpdate();
                           if (e.key === "Escape") setEditId(null);
                         }}
+                        aria-label={t("fields.nameDe")}
+                        autoFocus
+                        className="h-8"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground w-6">EN</span>
+                      <Input
+                        value={editNameEn}
+                        onChange={(e) => setEditNameEn(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleUpdate();
+                          if (e.key === "Escape") setEditId(null);
+                        }}
+                        aria-label={t("fields.nameEn")}
+                        placeholder={t("fields.nameEnHint")}
                         className="h-8"
                       />
                     </div>
@@ -208,7 +214,7 @@ export default function ExpenseTypes({
                       </select>
                     </div>
                     <div className="flex gap-2">
-                      <Button size="sm" onClick={handleUpdate} disabled={isSaving || isReadOnly}>
+                      <Button size="sm" onClick={handleUpdate} disabled={isSaving || isReadOnly || !editNameDe.trim()}>
                         {tCommon("save")}
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => setEditId(null)}>
@@ -222,11 +228,9 @@ export default function ExpenseTypes({
                       {et.key}
                     </Badge>
                     <div className="min-w-0">
-                      <p className="font-medium truncate">{displayName(et, i18n.language)}</p>
+                      <p className="font-medium truncate">{expenseTypeName(et, i18n.language)}</p>
                       <p className="text-xs text-muted-foreground truncate">
-                        {i18n.language === "de"
-                          ? (et["name-en"] || et.name || "")
-                          : (et["name-de"] || et.name || "")}
+                        {secondName(et, i18n.language)}
                       </p>
                     </div>
                     <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0 ml-auto mr-2">
@@ -294,19 +298,20 @@ export default function ExpenseTypes({
               />
             </div>
             <div>
-              <label className="text-sm font-medium block mb-1">{t("fields.nameEn")}</label>
-              <Input
-                value={addForm.nameEn}
-                onChange={(e) => setAddForm((f) => ({ ...f, nameEn: e.target.value }))}
-                placeholder={t("placeholders.nameEn")}
-              />
-            </div>
-            <div>
               <label className="text-sm font-medium block mb-1">{t("fields.nameDe")}</label>
               <Input
                 value={addForm.nameDe}
                 onChange={(e) => setAddForm((f) => ({ ...f, nameDe: e.target.value }))}
                 placeholder={t("placeholders.nameDe")}
+              />
+            </div>
+            <div>
+              <label className="text-sm font-medium block">{t("fields.nameEn")}</label>
+              <p className="text-xs text-muted-foreground mb-1">{t("fields.nameEnHint")}</p>
+              <Input
+                value={addForm.nameEn}
+                onChange={(e) => setAddForm((f) => ({ ...f, nameEn: e.target.value }))}
+                placeholder={t("placeholders.nameEn")}
               />
             </div>
             <div>
@@ -327,7 +332,7 @@ export default function ExpenseTypes({
               </Button>
               <Button
                 onClick={handleAdd}
-                disabled={isSaving || !addForm.key.trim() || !addForm.nameEn.trim() || !addForm.nameDe.trim()}
+                disabled={isSaving || !addForm.key.trim() || !addForm.nameDe.trim()}
               >
                 {isSaving ? tCommon("saving") : t("add")}
               </Button>
@@ -342,7 +347,7 @@ export default function ExpenseTypes({
             <DialogTitle>{t("deleteTitle")}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground py-4">
-            {t("deleteConfirm", { name: deletingItem ? displayName(deletingItem, i18n.language) : "" })}
+            {t("deleteConfirm", { name: deletingItem ? expenseTypeName(deletingItem, i18n.language) : "" })}
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDeleteId(null)}>

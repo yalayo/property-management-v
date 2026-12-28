@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
@@ -92,10 +93,6 @@ function tenantMonthsInYear(tenant: Tenant, year: number): readonly number[] {
 function tenantDisplayName(tenant: Tenant): string {
   if (tenant["first-name"]) return [tenant["first-name"], tenant["last-name"]].filter(Boolean).join(" ");
   return tenant.name ?? "";
-}
-
-function costLineName(line: CostLine, lang: string): string {
-  return (lang.startsWith("de") ? line["name-de"] : line["name-en"]) ?? line.name ?? line.key ?? "";
 }
 
 function isLeapYear(year: number): boolean {
@@ -265,7 +262,7 @@ export default function ApartmentDetail({
     } else {
       const line = costLines.find(l => l.key === lineKey);
       if (!line) return;
-      onAddAptCost?.({ apartmentId: apartment.id, line: lineKey, name: costLineName(line, i18n.language), year, ...payload });
+      onAddAptCost?.({ apartmentId: apartment.id, line: lineKey, name: expenseTypeName(line, i18n.language), year, ...payload });
       setSavingKeys(prev => new Set([...prev, lineKey]));
     }
     toast({ title: tCommon("saved") });
@@ -333,7 +330,7 @@ export default function ApartmentDetail({
         onAddAptCost?.({
           apartmentId: apartment.id,
           line: line.key,
-          name: costLineName(line, i18n.language),
+          name: expenseTypeName(line, i18n.language),
           year,
           value:      Number(prev.value),
           verteiler:  prev.verteiler != null ? Number(prev.verteiler) : undefined,
@@ -417,7 +414,7 @@ export default function ApartmentDetail({
     const fields   = costInput[line.key];
     const isSaving = savingKeys.has(line.key);
     const isEditing = fields != null && !isSaving;
-    const name = costLineName(line, i18n.language);
+    const name = expenseTypeName(line, i18n.language);
 
     if (isSaving) {
       return (
@@ -853,10 +850,10 @@ export default function ApartmentDetail({
                                   {availableCostLines.map(line => (
                                     <CommandItem
                                       key={line.id}
-                                      value={costLineName(line, i18n.language)}
+                                      value={expenseTypeName(line, i18n.language)}
                                       onSelect={() => handleSelectCostLine(line.key)}
                                     >
-                                      {costLineName(line, i18n.language)}
+                                      {expenseTypeName(line, i18n.language)}
                                     </CommandItem>
                                   ))}
                                 </CommandGroup>

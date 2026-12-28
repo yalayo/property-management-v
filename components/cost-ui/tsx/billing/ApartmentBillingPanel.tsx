@@ -6,6 +6,7 @@ import { Card, CardContent } from "../ui/card";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
@@ -126,7 +127,7 @@ export default function ApartmentBillingPanel({
   const expenseTypeMap = useMemo(() => {
     const m: Record<string, string> = {};
     expenseTypes.forEach((et: any) => {
-      m[et.key] = (i18n.language === "de" ? et["name-de"] : et["name-en"]) || et.name || et.key;
+      m[et.key] = expenseTypeName(et, i18n.language);
     });
     return m;
   }, [expenseTypes, i18n.language]);

@@ -8,6 +8,7 @@ import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
 import { formatDate } from "../../lib/date";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 import {
   isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped, resolveTenantLine,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
@@ -151,10 +152,7 @@ export default function NebenkostenAbrechnung({
   const expenseTypeMap = useMemo(() => {
     const m: Record<string, string> = {};
     expenseTypes.forEach((et: any) => {
-      const name = i18n.language === "de"
-        ? (et["name-de"] || et["name-en"] || et.name || et.key)
-        : (et["name-en"] || et["name-de"] || et.name || et.key);
-      m[et.key] = name;
+      m[et.key] = expenseTypeName(et, i18n.language);
     });
     return m;
   }, [expenseTypes, i18n.language]);

@@ -11,6 +11,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
+import { expenseTypeName } from "../../lib/expenseTypeName";
 
 // ── PDF.js CDN ────────────────────────────────────────────────────────────────
 
@@ -400,7 +401,7 @@ export default function BankStatement({
   onFintsSubmitTan,
   onFintsSelectAccount,
 }: Props) {
-  const { t }       = useTranslation("bank");
+  const { t, i18n } = useTranslation("bank");
   const { t: tCom } = useTranslation("common");
   const { toast }   = useToast();
   const fileRef     = useRef<HTMLInputElement>(null);
@@ -1125,7 +1126,7 @@ export default function BankStatement({
                                 <SelectContent>
                                   {expenseTypes.map(et => (
                                     <SelectItem key={et.key} value={et.key}>
-                                      {et["name-de"] ?? et["name-en"] ?? et.key}
+                                      {expenseTypeName(et, i18n.language)}
                                     </SelectItem>
                                   ))}
                                 </SelectContent>

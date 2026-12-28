@@ -64,7 +64,8 @@ const resources = {
       fields: {
         key: "Identifier",
         keyHint: "A short, unique key (e.g. strom, versicherung). Cannot be changed after creation.",
-        nameEn: "Name (English)",
+        nameEn: "Name (English, optional)",
+        nameEnHint: "If left empty, the German name is used.",
         nameDe: "Name (German)",
         distributionMethod: "Distribution Method",
       },
@@ -1954,7 +1955,8 @@ const resources = {
       fields: {
         key: "Bezeichner",
         keyHint: "Ein kurzer, eindeutiger Schlüssel (z.B. strom, versicherung). Kann nach der Erstellung nicht geändert werden.",
-        nameEn: "Name (Englisch)",
+        nameEn: "Name (Englisch, optional)",
+        nameEnHint: "Ohne Eingabe wird der deutsche Name verwendet.",
         nameDe: "Name (Deutsch)",
         distributionMethod: "Verteilungsschlüssel",
       },
