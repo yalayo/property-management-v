@@ -57,6 +57,7 @@ type Props = {
   recurringExpenses?: RecurringExpense[];
   cashflowEntries?: CashflowEntry[];
   overview?: MonthlyOverview;
+  initialMonth?: { year: number; month: number };
   isSaving?: boolean;
   isReadOnly?: boolean;
   onCreateRecurringExpense?: (data: { propertyId: string; label: string; category: string; expectedAmount?: number }) => void;
@@ -80,6 +81,7 @@ export default function PropertyControllingPanel({
   recurringExpenses = [],
   cashflowEntries = [],
   overview,
+  initialMonth,
   isSaving = false,
   isReadOnly = false,
   onCreateRecurringExpense,
@@ -90,8 +92,8 @@ export default function PropertyControllingPanel({
 }: Props) {
   const { t } = useTranslation("controlling");
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year, setYear] = useState(initialMonth?.year ?? now.getFullYear());
+  const [month, setMonth] = useState(initialMonth?.month ?? now.getMonth() + 1);
 
   useEffect(() => {
     onShowMonth?.(propertyId, year, month);

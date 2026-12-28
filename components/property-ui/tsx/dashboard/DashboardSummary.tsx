@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Progress } from "../ui/progress";
@@ -11,11 +11,58 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { occupancyOf, tenancyStatus } from "../../lib/occupancy";
 
 const MONTH_NAMES_DE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 function formatEur(v?: number) {
   return (v ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+const CLICKABLE_CARD = "relative transition-shadow hover:shadow-md hover:border-primary/40";
+
+// Makes the whole surrounding card clickable (the button's ::after covers it)
+// while staying one plain button for keyboard and screen reader. Without
+// `onClick` it is just text.
+function CardLink({ onClick, children }: { onClick?: () => void; children: React.ReactNode }) {
+  if (!onClick) return <>{children}</>;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="max-w-full truncate text-left after:absolute after:inset-0 after:rounded-lg focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
+    >
+      {children}
+    </button>
+  );
+}
+
+// A part of a clickable card that leads somewhere more specific.
+function CardPart({ onClick, className = "", children }: { onClick?: () => void; className?: string; children: React.ReactNode }) {
+  if (!onClick) return <div className={className}>{children}</div>;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative z-10 block w-full rounded text-left hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SummaryCard({ title, icon: Icon, onClick, children }: {
+  title: string; icon: React.ElementType; onClick?: () => void; children: React.ReactNode;
+}) {
+  return (
+    <Card className={onClick ? CLICKABLE_CARD : ""}>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardTitle className="text-sm font-medium"><CardLink onClick={onClick}>{title}</CardLink></CardTitle>
+        <Icon className="h-4 w-4 text-muted-foreground" />
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
 }
 
 export default function DashboardSummary(props) {
@@ -25,9 +72,14 @@ export default function DashboardSummary(props) {
   const controllingEnabled = !!props.controllingEnabled;
   const overview = props.controllingOverview;
 
-  const nowForDefaults = new Date();
-  const [cYear, setCYear] = useState(nowForDefaults.getFullYear());
-  const [cMonth, setCMonth] = useState(nowForDefaults.getMonth() + 1);
+  const { year: cYear, month: cMonth } = props.month;
+  const setCYear = (year: number) => props.onChangeMonth({ year, month: cMonth });
+  const setCMonth = (month: number) => props.onChangeMonth({ year: cYear, month });
+
+  const openSection = (id: string) =>
+    props.canOpen?.(id) ? () => props.onOpenSection(id) : undefined;
+  const openProperty = (property: any, detailTab: string) =>
+    props.canOpen?.("properties") ? () => props.onOpenProperty(String(property.id), detailTab) : undefined;
 
   useEffect(() => {
     if (controllingEnabled) props.onShowControllingMonth?.(cYear, cMonth);
@@ -49,7 +101,7 @@ export default function DashboardSummary(props) {
     props.propertiesLoading || props.apartmentsLoading || props.tenantsLoading || props.paymentsLoading;
 
   const propertyCount = properties.length;
-  const tenantCount   = tenants.length;
+  const tenantCount   = tenants.filter((tn: any) => tenancyStatus(tn) === "active").length;
 
   // Previous month (Kontoauszug coverage)
   const now           = new Date();
@@ -83,7 +135,8 @@ export default function DashboardSummary(props) {
   ).length;
 
   const totalUnits    = apartments.length;
-  const occupiedUnits = apartments.filter((a: any) => a.occupied).length;
+  const isOccupied    = (apt: any) => !!occupancyOf(apt, tenants).current;
+  const occupiedUnits = apartments.filter(isOccupied).length;
   const occupancyRate = totalUnits > 0
     ? Math.round((occupiedUnits / totalUnits) * 100)
     : 0;
@@ -111,117 +164,97 @@ export default function DashboardSummary(props) {
       ) : (
         <>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.properties")}</CardTitle>
-              <Home className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{propertyCount}</div>
-              <p className="text-xs text-muted-foreground">{t("summary.propertiesDesc")}</p>
-            </CardContent>
-          </Card>
+          <SummaryCard title={t("summary.properties")} icon={Home} onClick={openSection("properties")}>
+            <div className="text-2xl font-bold">{propertyCount}</div>
+            <p className="text-xs text-muted-foreground">{t("summary.propertiesDesc")}</p>
+          </SummaryCard>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.tenants")}</CardTitle>
-              <Users className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{tenantCount}</div>
-              <p className="text-xs text-muted-foreground">{t("summary.tenantsDesc")}</p>
-            </CardContent>
-          </Card>
+          <SummaryCard title={t("summary.tenants")} icon={Users} onClick={openSection("tenants")}>
+            <div className="text-2xl font-bold">{tenantCount}</div>
+            <p className="text-xs text-muted-foreground">{t("summary.tenantsDesc")}</p>
+          </SummaryCard>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.occupancy")}</CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{occupancyRate}%</div>
-              <Progress value={occupancyRate} className="h-2 mt-2" />
-              <p className="text-xs text-muted-foreground mt-2">
-                {t("summary.occupancyDesc", { occupied: occupiedUnits, total: totalUnits })}
-              </p>
-            </CardContent>
-          </Card>
+          <SummaryCard title={t("summary.occupancy")} icon={TrendingUp} onClick={openSection("apartments")}>
+            <div className="text-2xl font-bold">{occupancyRate}%</div>
+            <Progress value={occupancyRate} className="h-2 mt-2" />
+            <p className="text-xs text-muted-foreground mt-2">
+              {t("summary.occupancyDesc", { occupied: occupiedUnits, total: totalUnits })}
+            </p>
+          </SummaryCard>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("summary.payments")}</CardTitle>
-              <CreditCard className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-baseline gap-1.5">
-                <div className={`text-2xl font-bold ${kontoauszugCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : ""}`}>
-                  {kontoauszugCount}
-                </div>
-                <span className="text-sm text-muted-foreground">von {activeAptCount}</span>
+          <SummaryCard title={t("summary.payments")} icon={CreditCard} onClick={openSection("bank")}>
+            <div className="flex items-baseline gap-1.5">
+              <div className={`text-2xl font-bold ${kontoauszugCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : ""}`}>
+                {kontoauszugCount}
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                via Kontoauszug · {prevMonthName}
-              </p>
-              <p className={`text-xs mt-1 ${recordedCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : "text-muted-foreground"}`}>
-                {recordedCount} von {activeAptCount} insgesamt erfasst
-              </p>
-            </CardContent>
-          </Card>
+              <span className="text-sm text-muted-foreground">von {activeAptCount}</span>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              via Kontoauszug · {prevMonthName}
+            </p>
+            <p className={`text-xs mt-1 ${recordedCount === activeAptCount && activeAptCount > 0 ? "text-green-600" : "text-muted-foreground"}`}>
+              {recordedCount} von {activeAptCount} insgesamt erfasst
+            </p>
+          </SummaryCard>
         </div>
 
-        {controllingEnabled ? (
-          properties.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <h3 className="text-base font-semibold">{t("propertyOverview")}</h3>
+        {properties.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <h3 className="text-base font-semibold">{t(controllingEnabled ? "propertyOverview" : "propertyOccupancy")}</h3>
+              {controllingEnabled && (
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCYear(y => y - 1)}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCYear(cYear - 1)}>
                       <ChevronLeft className="h-4 w-4" />
                     </Button>
                     <span className="text-sm font-semibold w-12 text-center">{cYear}</span>
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCYear(y => y + 1)}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCYear(cYear + 1)}>
                       <ChevronRight className="h-4 w-4" />
                     </Button>
                   </div>
                   <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCMonth(m => (m === 1 ? 12 : m - 1))}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCMonth(cMonth === 1 ? 12 : cMonth - 1)}>
                       <ChevronLeft className="h-4 w-4" />
                     </Button>
                     <span className="text-sm font-semibold w-10 text-center">{MONTH_NAMES_DE[cMonth - 1]}</span>
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCMonth(m => (m === 12 ? 1 : m + 1))}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setCMonth(cMonth === 12 ? 1 : cMonth + 1)}>
                       <ChevronRight className="h-4 w-4" />
                     </Button>
                   </div>
                 </div>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {properties.map((property: any) => {
-                  const propApts = apartments.filter((a: any) => a["property-id"] === property.id);
-                  const occupied = propApts.filter((a: any) => a.occupied).length;
-                  const total    = propApts.length;
-                  const pct      = total > 0 ? Math.round((occupied / total) * 100) : 0;
-                  const p        = byProperty.find((bp: any) => String(bp["property-id"]) === String(property.id));
-                  return (
-                    <Card key={property.id} className={p && (p.surplus ?? 0) < 0 ? "border-red-200" : ""}>
-                      <CardContent className="pt-4">
-                        <p className="font-medium truncate">{property.name}</p>
-                        <p className="text-sm text-muted-foreground mb-2 truncate">{property.address}</p>
-                        {total > 0 ? (
-                          <>
-                            <div className="flex justify-between text-sm mb-1">
-                              <span className="text-muted-foreground">{occupied}/{total}</span>
-                              <span className={`font-medium ${pct === 100 ? "text-green-600" : pct > 50 ? "text-blue-600" : "text-amber-500"}`}>
-                                {pct}%
-                              </span>
-                            </div>
-                            <Progress value={pct} className="h-1.5" />
-                          </>
-                        ) : (
-                          <p className="text-sm text-muted-foreground">{t("noApartmentsRecorded")}</p>
-                        )}
-                        {p && (
-                          <div className="mt-2 pt-2 border-t space-y-0.5 text-sm">
+              )}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {properties.map((property: any) => {
+                const propApts = apartments.filter((a: any) => a["property-id"] === property.id);
+                const occupied = propApts.filter(isOccupied).length;
+                const total    = propApts.length;
+                const pct      = total > 0 ? Math.round((occupied / total) * 100) : 0;
+                const p        = byProperty.find((bp: any) => String(bp["property-id"]) === String(property.id));
+                return (
+                  <Card key={property.id} className={`${openProperty(property, "stammdaten") ? CLICKABLE_CARD : ""} ${p && (p.surplus ?? 0) < 0 ? "border-red-200" : ""}`}>
+                    <CardContent className="pt-4">
+                      <p className="font-medium truncate">
+                        <CardLink onClick={openProperty(property, "stammdaten")}>{property.name}</CardLink>
+                      </p>
+                      <p className="text-sm text-muted-foreground mb-2 truncate">{property.address}</p>
+                      {total > 0 ? (
+                        <CardPart onClick={openProperty(property, "apartments")}>
+                          <div className="flex justify-between text-sm mb-1">
+                            <span className="text-muted-foreground">{occupied}/{total}</span>
+                            <span className={`font-medium ${pct === 100 ? "text-green-600" : pct > 50 ? "text-blue-600" : "text-amber-500"}`}>
+                              {pct}%
+                            </span>
+                          </div>
+                          <Progress value={pct} className="h-1.5" />
+                        </CardPart>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">{t("noApartmentsRecorded")}</p>
+                      )}
+                      {p && (
+                        <div className="mt-2 pt-2 border-t">
+                          <CardPart onClick={openProperty(property, "controlling")} className="space-y-0.5 text-sm">
                             <div className="flex justify-between">
                               <span className="text-muted-foreground">{tc("income.title")}</span>
                               <span className="text-green-600 tabular-nums">€ {formatEur(p.income)}</span>
@@ -236,43 +269,8 @@ export default function DashboardSummary(props) {
                                 € {formatEur(p.surplus)}
                               </span>
                             </div>
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            </div>
-          )
-        ) : null}
-
-        {!controllingEnabled && properties.length > 0 && (
-          <div className="space-y-3">
-            <h3 className="text-base font-semibold">{t("propertyOccupancy")}</h3>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {properties.map((property: any) => {
-                const propApts = apartments.filter((a: any) => a["property-id"] === property.id);
-                const occupied = propApts.filter((a: any) => a.occupied).length;
-                const total    = propApts.length;
-                const pct      = total > 0 ? Math.round((occupied / total) * 100) : 0;
-                return (
-                  <Card key={property.id}>
-                    <CardContent className="pt-4">
-                      <p className="font-medium truncate">{property.name}</p>
-                      <p className="text-sm text-muted-foreground mb-2 truncate">{property.address}</p>
-                      {total > 0 ? (
-                        <>
-                          <div className="flex justify-between text-sm mb-1">
-                            <span className="text-muted-foreground">{occupied}/{total}</span>
-                            <span className={`font-medium ${pct === 100 ? "text-green-600" : pct > 50 ? "text-blue-600" : "text-amber-500"}`}>
-                              {pct}%
-                            </span>
-                          </div>
-                          <Progress value={pct} className="h-1.5" />
-                        </>
-                      ) : (
-                        <p className="text-sm text-muted-foreground">{t("noApartmentsRecorded")}</p>
+                          </CardPart>
+                        </div>
                       )}
                     </CardContent>
                   </Card>

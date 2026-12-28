@@ -93,6 +93,7 @@ type Props = {
   cashflowEntries?: any[];
   monthlyOverview?: any;
   controllingSaving?: boolean;
+  initialControllingMonth?: { year: number; month: number };
   onCreateRecurringExpense?: (data: { propertyId: string; label: string; category: string; expectedAmount?: number }) => void;
   onDeleteRecurringExpense?: (id: string | number) => void;
   onCreateCashflowEntry?: (data: any) => void;
@@ -504,6 +505,7 @@ export default function PropertyDetail({
   cashflowEntries,
   monthlyOverview,
   controllingSaving,
+  initialControllingMonth,
   onCreateRecurringExpense,
   onDeleteRecurringExpense,
   onCreateCashflowEntry,
@@ -719,6 +721,7 @@ export default function PropertyDetail({
               recurringExpenses={recurringExpenses}
               cashflowEntries={cashflowEntries}
               overview={monthlyOverview}
+              initialMonth={initialControllingMonth}
               isSaving={controllingSaving}
               isReadOnly={isReadOnly}
               onCreateRecurringExpense={onCreateRecurringExpense}

@@ -934,6 +934,17 @@
            :onNavigateToApartment (fn [apt-id initial-tab]
                                     (re-frame/dispatch [::apartment-events/select-apartment apt-id initial-tab])
                                     (re-frame/dispatch [::events/set-dashboard-tab "apartments"]))
+           ;; Selects exactly what is given and clears the rest.
+           :onShowOnly            (fn [selection]
+                                    (let [{:keys [apartmentId apartmentTab garageId tenantId]}
+                                          (js->clj selection :keywordize-keys true)]
+                                      (re-frame/dispatch
+                                       (if apartmentId
+                                         [::apartment-events/select-apartment apartmentId apartmentTab]
+                                         [::apartment-events/clear-selected-apartment]))
+                                      (when-not apartmentId
+                                        (re-frame/dispatch [::apartment-events/select-garage garageId]))
+                                      (re-frame/dispatch [::tenant-events/select-tenant tenantId])))
            :onSetApartmentYear    (fn [year]
                                     (re-frame/dispatch [::apartment-events/set-apartment-year year]))
            :onNavigateToTenant (fn [tenant-id]

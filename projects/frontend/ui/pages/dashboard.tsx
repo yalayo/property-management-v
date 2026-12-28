@@ -1,5 +1,5 @@
 import React from "react";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, Landmark, Receipt, Tags, Download, Lock, ArrowUpRight, Shield, Calculator, UserCog, List, Network, Wallet, BookOpen, ChevronLeft, ChevronRight, Mail, History, HelpCircle, Banknote, FileSignature, Gavel, MessageSquare } from "lucide-react";
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
@@ -28,9 +28,43 @@ import TreeNav from "../components/nav/TreeNav";
 import PropertyNebenkostenPanel from "../components/billing/PropertyNebenkostenPanel";
 import FeedbackDialog from "../components/feedback/FeedbackDialog";
 import { readNavState, writeNavState } from "../lib/navPersistence";
+import { useNavHistory } from "../lib/navHistory";
 
 const PENDING_MIGRATION_KEY = "pm-pending-migration";
 const MIN_TASKS_YEAR = new Date().getFullYear() - 20;
+
+// Which sections this user may open: the org's features (super admin
+// controlled, null until loaded — don't gate before then) and the user's own
+// section list.
+function canOpenSection(navId: string, { isSuperAdmin, isImpersonating, orgFeatures, userSections }: {
+  isSuperAdmin?: boolean; isImpersonating?: boolean; orgFeatures?: string[] | null; userSections?: string | null;
+}): boolean {
+  const featureEnabled = (): boolean => {
+    // A superadmin viewing their OWN dashboard sees everything (support
+    // convenience), but while impersonating a specific org the nav must
+    // reflect THAT org's actual resolved features/market — otherwise
+    // impersonation can never be used to check what a DE/UK org really sees.
+    if ((isSuperAdmin && !isImpersonating) || !Array.isArray(orgFeatures)) return true;
+    if (navId === "admin") return true;
+    if (navId === "team" || navId === "audit") return orgFeatures.includes("team-management");
+    // Tenant-centric NK payments view is part of the same Nebenkostenabrechnung
+    // capability — it reuses the same nk-settlement/nk-outstanding commands,
+    // which are already gated under "section-abrechnung".
+    if (navId === "nkPayments") return orgFeatures.includes("section-abrechnung");
+    // Contract templates are assigned per tenant, so they ride the same
+    // "section-tenants" capability rather than a brand new feature flag.
+    if (navId === "contractTemplates") return orgFeatures.includes("section-tenants");
+    return orgFeatures.includes(`section-${navId}`);
+  };
+  const allowed = userSections
+    ? userSections.split(",").map((s) => s.trim()).filter(Boolean)
+    : null;
+  return featureEnabled() &&
+    (!allowed || allowed.includes(navId) ||
+      (navId === "nkPayments" && allowed.includes("abrechnung")) ||
+      (navId === "contractTemplates" && allowed.includes("tenants")) ||
+      navId === "team" || navId === "audit" || navId === "admin");
+}
 
 function SidebarContent({
   activeTab,
@@ -60,31 +94,6 @@ function SidebarContent({
 }) {
   const { t } = useTranslation("nav");
 
-  const allowedSections: Set<string> | null = userSections
-    ? new Set(userSections.split(",").map((s: string) => s.trim()).filter(Boolean))
-    : null;
-
-  // Org-level feature flags (super admin controlled). Null until loaded — don't
-  // gate before then. Super admins always see everything.
-  const featureSet: Set<string> | null = Array.isArray(orgFeatures) ? new Set(orgFeatures) : null;
-  const featureEnabled = (navId: string): boolean => {
-    // A superadmin viewing their OWN dashboard sees everything (support
-    // convenience), but while impersonating a specific org the nav must
-    // reflect THAT org's actual resolved features/market — otherwise
-    // impersonation can never be used to check what a DE/UK org really sees.
-    if ((isSuperAdmin && !isImpersonating) || !featureSet) return true;
-    if (navId === "admin") return true;
-    if (navId === "team" || navId === "audit") return featureSet.has("team-management");
-    // Tenant-centric NK payments view is part of the same Nebenkostenabrechnung
-    // capability — it reuses the same nk-settlement/nk-outstanding commands,
-    // which are already gated under "section-abrechnung".
-    if (navId === "nkPayments") return featureSet.has("section-abrechnung");
-    // Contract templates are assigned per tenant, so they ride the same
-    // "section-tenants" capability rather than a brand new feature flag.
-    if (navId === "contractTemplates") return featureSet.has("section-tenants");
-    return featureSet.has(`section-${navId}`);
-  };
-
   const ALL_NAV_ITEMS = [
     { id: "overview",    label: t("overview"),    icon: Home },
     { id: "properties",  label: t("properties"),  icon: Building },
@@ -109,11 +118,7 @@ function SidebarContent({
   ];
 
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item =>
-    featureEnabled(item.id) &&
-    (!allowedSections || allowedSections.has(item.id) ||
-      (item.id === "nkPayments" && allowedSections.has("abrechnung")) ||
-      (item.id === "contractTemplates" && allowedSections.has("tenants")) ||
-      item.id === "team" || item.id === "audit" || item.id === "admin"));
+    canOpenSection(item.id, { isSuperAdmin, isImpersonating, orgFeatures, userSections }));
 
   return (
     <div className="flex flex-col h-full bg-white">
@@ -187,7 +192,7 @@ export default function Dashboard(props) {
   // Captured once, at mount — the snapshot we restore from, independent of
   // whatever the write effect below does afterwards.
   const [initialNav] = useState<Record<string, any>>(() => readNavState());
-  const restoredNavRef = useRef(false);
+  const [navRestored, setNavRestored] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(() => initialNav.activeTab || props.activeTab || "overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -211,6 +216,15 @@ export default function Dashboard(props) {
   );
   const [propertyNebenkostenView, setPropertyNebenkostenView] = useState<{ property: any; year: number } | null>(null);
   const [tasksYear, setTasksYear] = useState(() => new Date().getFullYear() - 1);
+  const [overviewMonth, setOverviewMonth] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1 };
+  });
+  // Set while the user is somewhere they opened from the overview, so that
+  // going back leads there: to a section's list, or straight to one property.
+  const [fromOverview, setFromOverview] = useState<"list" | "property" | null>(() => initialNav.fromOverview ?? null);
+  const overviewScroll = useRef(0);
+  const apartmentTabs = useRef<Record<string, string>>({});
 
   // Same bypass semantics as SidebarContent's featureEnabled: superadmin's
   // own dashboard sees everything (but NOT while impersonating — otherwise
@@ -227,6 +241,7 @@ export default function Dashboard(props) {
 
   const handleSelectApartmentInTree = (aptId: string, year: number) => {
     setSidebarOpen(false);
+    setFromOverview(null);
     setActiveTab("apartments");
     props.onNavigateToApartment?.(aptId, "tenants");
     props.onSetApartmentYear?.(year);
@@ -236,6 +251,7 @@ export default function Dashboard(props) {
     const prop = (props.properties ?? []).find((p: any) => String(p.id) === propertyId);
     if (!prop) return;
     setSidebarOpen(false);
+    setFromOverview(null);
     props.onClearSelectedApartment?.();
     setPropertyNebenkostenView(null);
     setSelectedProperty(prop);
@@ -249,6 +265,7 @@ export default function Dashboard(props) {
       ? (props.properties ?? []).find((p: any) => String(p.id) === String(garage["property-id"]))
       : null;
     setSidebarOpen(false);
+    setFromOverview(null);
     setPropertyNebenkostenView(null);
     if (prop) {
       setReturnToProperty(prop);
@@ -263,6 +280,7 @@ export default function Dashboard(props) {
     const prop = (props.properties ?? []).find((p: any) => String(p.id) === propertyId);
     if (!prop) return;
     setSidebarOpen(false);
+    setFromOverview(null);
     props.onClearSelectedApartment?.();
     setSelectedProperty(null);
     setPropertyNebenkostenView({ property: prop, year });
@@ -309,14 +327,14 @@ export default function Dashboard(props) {
 
   // Restore the tab/property/apartment/garage/tenant the user had open, once
   // the data needed to resolve it (the property list, for a "properties"
-  // drill-down) has loaded. Runs once; a ref guards against re-running once
+  // drill-down) has loaded. Runs once; a flag guards against re-running once
   // `props.properties` populates on a later render.
   useEffect(() => {
-    if (restoredNavRef.current) return;
+    if (navRestored) return;
     if (initialNav.activeTab === "properties" && initialNav.selectedPropertyId && !(props.properties?.length)) {
       return; // wait for the property list before resolving the id
     }
-    restoredNavRef.current = true;
+    setNavRestored(true);
 
     if (initialNav.activeTab && initialNav.activeTab !== activeTab) {
       setActiveTab(initialNav.activeTab);
@@ -348,17 +366,68 @@ export default function Dashboard(props) {
   // selected apartment changes, so a stale tab from a *different* apartment
   // never gets applied to the next one.
   useEffect(() => {
-    const prevAptId = readNavState().selectedApartmentId ?? null;
+    const { selectedApartmentId: prevAptId = null, apartmentTab } = readNavState();
+    if (prevAptId && apartmentTab) apartmentTabs.current[prevAptId] = apartmentTab;
     const nextAptId = props.selectedApartmentId != null ? String(props.selectedApartmentId) : null;
     writeNavState({
       activeTab,
+      fromOverview,
       selectedPropertyId:  selectedProperty ? String(selectedProperty.id) : null,
       selectedApartmentId: nextAptId,
       selectedGarageId:    props.selectedGarageId != null ? String(props.selectedGarageId) : null,
       selectedTenantId:    props.selectedTenantId != null ? String(props.selectedTenantId) : null,
       ...(nextAptId !== prevAptId ? { apartmentTab: null } : {}),
     });
-  }, [activeTab, selectedProperty, props.selectedApartmentId, props.selectedGarageId, props.selectedTenantId]);
+  }, [activeTab, fromOverview, selectedProperty, props.selectedApartmentId, props.selectedGarageId, props.selectedTenantId]);
+
+  const idOf = (id: any): string | null => (id != null ? String(id) : null);
+  const inSection = (...sections: string[]) => sections.includes(activeTab);
+  const place = {
+    tab:             activeTab,
+    fromOverview,
+    propertyId:      inSection("properties") ? idOf(selectedProperty?.id) : null,
+    nebenkosten:     inSection("properties") && propertyNebenkostenView
+      ? { propertyId: String(propertyNebenkostenView.property.id), year: propertyNebenkostenView.year }
+      : null,
+    apartmentId:     inSection("properties", "apartments") ? idOf(props.selectedApartmentId) : null,
+    garageId:        inSection("properties", "apartments") ? idOf(props.selectedGarageId) : null,
+    tenantId:        inSection("tenants") ? idOf(props.selectedTenantId) : null,
+  };
+
+  // Ids that no longer exist (deleted, or another user's) just lead to the list.
+  const showPlace = (p: typeof place) => {
+    const existing = (list: any[] | undefined, id: string | null | undefined) =>
+      id ? (list ?? []).find((x: any) => String(x.id) === id) ?? null : null;
+    const nkProperty = existing(props.properties, p.nebenkosten?.propertyId);
+    const apartment  = existing(props.apartments, p.apartmentId);
+    setSidebarOpen(false);
+    setReturnToProperty(null);
+    setFromOverview(p.fromOverview);
+    setActiveTab(p.tab);
+    props.onChangeTab?.(p.tab);
+    setSelectedProperty(existing(props.properties, p.propertyId));
+    setPropertyNebenkostenView(nkProperty ? { property: nkProperty, year: p.nebenkosten!.year } : null);
+    props.onShowOnly?.({
+      apartmentId:  apartment?.id ?? null,
+      apartmentTab: apartment ? apartmentTabs.current[String(apartment.id)] ?? "tenants" : null,
+      garageId:     existing(props.garages, p.garageId)?.id ?? null,
+      tenantId:     existing(props.tenants, p.tenantId)?.id ?? null,
+    });
+  };
+  useNavHistory(place, navRestored, showPlace);
+
+  // The overview comes back scrolled to where it was left; whatever is opened
+  // from it starts at the top.
+  useLayoutEffect(() => {
+    if (activeTab === "overview") {
+      const scroll = () => window.scrollTo(0, overviewScroll.current);
+      scroll();
+      // Going back, the browser applies a scroll position of its own first.
+      const frame = requestAnimationFrame(scroll);
+      return () => cancelAnimationFrame(frame);
+    }
+    if (fromOverview) window.scrollTo(0, 0);
+  }, [activeTab]);
 
   // ── Auto-sync stored cost allocations with their source attributes ────────
   // Wohnfläche, Personenzahl (incl. dated changes), and tenant periods drive
@@ -431,6 +500,42 @@ export default function Dashboard(props) {
     }
   };
 
+  const handleSidebarSelect = (id: string) => {
+    setFromOverview(null);
+    setReturnToProperty(null);
+    overviewScroll.current = 0;
+    props.onShowOnly?.({});
+    handleSelect(id);
+  };
+
+  const canOpen = (id: string) => canOpenSection(id, props);
+
+  const openSectionFromOverview = (id: string, context?: Parameters<typeof handleSelect>[1]) => {
+    overviewScroll.current = window.scrollY;
+    props.onShowOnly?.({});
+    handleSelect(id, context);
+    setFromOverview("list");
+  };
+
+  const openPropertyFromOverview = (propertyId: string, detailTab?: string) => {
+    overviewScroll.current = window.scrollY;
+    props.onShowOnly?.({});
+    if (detailTab) writeNavState({ propertyDetailTab: detailTab });
+    handleSelectPropertyStammdaten(propertyId);
+    setFromOverview("property");
+  };
+
+  const backToOverview = () => {
+    handleSelect("overview");
+    setFromOverview(null);
+  };
+
+  // Details have their own way back; the lists get one to the overview.
+  const isDetailOpen =
+    (activeTab === "properties" && (!!selectedProperty || !!propertyNebenkostenView)) ||
+    (activeTab === "apartments" && (props.selectedApartmentId != null || props.selectedGarageId != null)) ||
+    (activeTab === "tenants" && props.selectedTenantId != null);
+
   const handleViewApartments = (property: any) => {
     setActiveTab("apartments");
     props.onViewApartments?.(property);
@@ -485,7 +590,7 @@ export default function Dashboard(props) {
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-gray-200">
         <SidebarContent
           activeTab={activeTab}
-          onSelect={handleSelect}
+          onSelect={handleSidebarSelect}
           onLogout={() => props.onLogout()}
           isSuperAdmin={props.isSuperAdmin}
           isImpersonating={props.isImpersonating}
@@ -518,7 +623,7 @@ export default function Dashboard(props) {
           </SheetHeader>
           <SidebarContent
             activeTab={activeTab}
-            onSelect={handleSelect}
+            onSelect={handleSidebarSelect}
             onLogout={() => props.onLogout()}
             isSuperAdmin={props.isSuperAdmin}
             isImpersonating={props.isImpersonating}
@@ -604,6 +709,12 @@ export default function Dashboard(props) {
               onResume={props.onResumeTrial}
             />
           )}
+          {fromOverview && activeTab !== "overview" && !isDetailOpen && (
+            <Button variant="ghost" size="sm" className="mb-2 -ml-3" onClick={backToOverview}>
+              <ChevronLeft className="h-4 w-4 mr-1" />
+              {t("overview")}
+            </Button>
+          )}
           {activeTab === "overview" && (
             <div className="space-y-6">
               {controllingEnabled && <ControllingAnnouncementBanner />}
@@ -651,7 +762,7 @@ export default function Dashboard(props) {
                 market={props.userMarket}
                 onNavigate={(tab, ctx) => {
                   if (ctx?.openPropertyDetail && ctx.propertyId) {
-                    handleSelectPropertyStammdaten(ctx.propertyId);
+                    openPropertyFromOverview(ctx.propertyId);
                     if (ctx.openAddApartment) {
                       setAutoOpenApartment({ propertyId: ctx.propertyId, nonce: Date.now() });
                     }
@@ -660,7 +771,7 @@ export default function Dashboard(props) {
                     }
                     return;
                   }
-                  handleSelect(tab, ctx);
+                  openSectionFromOverview(tab, ctx);
                 }}
                 onAddProperty={props.onAddProperty}
                 onEditProperty={props.onEditProperty}
@@ -688,6 +799,11 @@ export default function Dashboard(props) {
                 controllingEnabled={controllingEnabled}
                 controllingOverview={props.orgControllingOverview}
                 onShowControllingMonth={props.onShowOrgMonth}
+                month={overviewMonth}
+                onChangeMonth={setOverviewMonth}
+                canOpen={canOpen}
+                onOpenSection={openSectionFromOverview}
+                onOpenProperty={openPropertyFromOverview}
               />
             </div>
           )}
@@ -746,7 +862,11 @@ export default function Dashboard(props) {
                 mandatorySaving={props.mandatorySaving}
                 onLoadMandatoryExpenseKeys={props.onLoadMandatoryExpenseKeys}
                 onSetMandatoryExpenseKeys={props.onSetMandatoryExpenseKeys}
-                onBack={() => { setSelectedProperty(null); props.onClearSelectedApartment?.(); }}
+                onBack={() => {
+                  if (fromOverview === "property") return backToOverview();
+                  setSelectedProperty(null);
+                  props.onClearSelectedApartment?.();
+                }}
                 onViewApartment={(aptId) => { setReturnToProperty(selectedProperty); props.onSelectApartmentInline?.(aptId, "tenants"); }}
                 onViewTenant={(tenantId) => { setReturnToProperty(selectedProperty); handleSelect("tenants", { tenantId }); }}
                 onAddApartment={(_pid, data) => props.onAddApartment?.(selectedProperty.id, data)}
@@ -767,6 +887,7 @@ export default function Dashboard(props) {
                 onCloseAssignDialog={props.onCloseAssignDialog}
                 assignDialogContent={props.assignDialogContent}
                 controllingEnabled={controllingEnabled}
+                initialControllingMonth={fromOverview === "property" ? overviewMonth : undefined}
                 recurringExpenses={props.propertyRecurringExpenses}
                 cashflowEntries={props.propertyCashflowEntries}
                 monthlyOverview={props.propertyMonthlyOverview}
