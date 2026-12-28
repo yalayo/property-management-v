@@ -93,13 +93,11 @@ type Props = {
   cashflowEntries?: any[];
   monthlyOverview?: any;
   controllingSaving?: boolean;
-  onLoadRecurringExpenses?: (propertyId: string) => void;
   onCreateRecurringExpense?: (data: { propertyId: string; label: string; category: string; expectedAmount?: number }) => void;
   onDeleteRecurringExpense?: (id: string | number) => void;
-  onLoadCashflowEntries?: (propertyId: string, year: number) => void;
   onCreateCashflowEntry?: (data: any) => void;
-  onDeleteCashflowEntry?: (id: string | number, propertyId: string, year: number) => void;
-  onLoadMonthlyOverview?: (propertyId: string, year: number, month: number) => void;
+  onDeleteCashflowEntry?: (id: string | number) => void;
+  onShowMonth?: (propertyId: string, year: number, month: number) => void;
 };
 
 // ── Apartments tab ────────────────────────────────────────────────────────────
@@ -506,13 +504,11 @@ export default function PropertyDetail({
   cashflowEntries,
   monthlyOverview,
   controllingSaving,
-  onLoadRecurringExpenses,
   onCreateRecurringExpense,
   onDeleteRecurringExpense,
-  onLoadCashflowEntries,
   onCreateCashflowEntry,
   onDeleteCashflowEntry,
-  onLoadMonthlyOverview,
+  onShowMonth,
 }: Props) {
   const { t, i18n } = useTranslation("costs");
   const { t: tGarages } = useTranslation("garages");
@@ -725,13 +721,11 @@ export default function PropertyDetail({
               overview={monthlyOverview}
               isSaving={controllingSaving}
               isReadOnly={isReadOnly}
-              onLoadRecurringExpenses={onLoadRecurringExpenses}
               onCreateRecurringExpense={onCreateRecurringExpense}
               onDeleteRecurringExpense={onDeleteRecurringExpense}
-              onLoadCashflowEntries={onLoadCashflowEntries}
               onCreateCashflowEntry={onCreateCashflowEntry}
               onDeleteCashflowEntry={onDeleteCashflowEntry}
-              onLoadMonthlyOverview={onLoadMonthlyOverview}
+              onShowMonth={onShowMonth}
             />
           </TabsContent>
         )}

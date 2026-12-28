@@ -1,6 +1,4 @@
-(ns app.dashboard-ui.db)
+(ns app.dashboard-ui.db
+  (:require [app.core-ui.session-store :as session-store]))
 
-(def ls-key "props-state")
-
-(defn db->local-store [db]
-  (.setItem js/localStorage ls-key (str db)))
+(def db->local-store session-store/save!)

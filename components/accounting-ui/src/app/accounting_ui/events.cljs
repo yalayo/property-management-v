@@ -58,9 +58,8 @@
 (re-frame/reg-event-fx
  ::load-accounting-onboarding
  (fn [_ _]
-   {:dispatch [:app.core-ui.events/command
-               :get-accounting-onboarding
-               {}
+   {:dispatch [:app.core-ui.events/query
+               {:entity :accounting-onboarding}
                [::accounting-onboarding-loaded]
                [::accounting-onboarding-error]]}))
 

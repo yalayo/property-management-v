@@ -157,7 +157,7 @@
    :complete-accounting-onboarding "section-accounting"
    ;; section-controlling (property-level liquidity dashboard — current
    ;; status only, deliberately separate from the annual Nebenkosten `cost`
-   ;; entity; see handle-get-property-monthly-overview! in core.cljs)
+   ;; entity; the overview itself is computed by the client, ui/lib/controlling.ts)
    :create-property-recurring-expense "section-controlling"
    :update-property-recurring-expense "section-controlling"
    :delete-property-recurring-expense "section-controlling"

@@ -6,6 +6,7 @@
    [app.core-ui.subs :as subs]
    [app.core-ui.events :as events]
    [app.core-ui.rules :as rules]
+   [app.core-ui.session-store :as session-store]
    [app.core-ui.views :as views]))
 
 (defonce root (rdom/createRoot (.getElementById js/document "app")))
@@ -27,6 +28,22 @@
      (fn []
        (rules/set-auth-mode! @(re-frame/subscribe [::subs/auth-mode]))))))
 
+;; Changes made elsewhere (a colleague, another device or tab) show up when the
+;; user comes back to this tab; signing out in one tab signs out all of them.
+(defonce tab-sync
+  (delay
+    (let [logged-in? #(deref (re-frame/subscribe [::subs/logged-in?]))]
+      (.addEventListener js/document "visibilitychange"
+                         (fn [_]
+                           (when (and (= "visible" (.-visibilityState js/document)) (logged-in?))
+                             (events/recheck-queries!))))
+      (.addEventListener js/window "storage"
+                         (fn [^js e]
+                           (when (and (or (nil? (.-key e)) (= session-store/ls-key (.-key e)))
+                                      (nil? (.-newValue e))
+                                      (logged-in?))
+                             (re-frame/dispatch [::events/logout])))))))
+
 (defn main-component [children]
   [views/component children])
 
@@ -37,4 +54,5 @@
   (re-frame/dispatch [::events/load-public-features])
   (force auth-sync)
   (force auth-mode-sync)
+  (force tab-sync)
   (main-component children))

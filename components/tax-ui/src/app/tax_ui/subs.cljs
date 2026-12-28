@@ -1,5 +1,6 @@
 (ns app.tax-ui.subs
-  (:require [re-frame.core :as re-frame]))
+  (:require [re-frame.core :as re-frame]
+            ["/lib/ukPeriodSummary" :refer [ukPeriodSummary]]))
 
 (re-frame/reg-sub
  ::loading?
@@ -69,6 +70,27 @@
    (get-in db [:mtd :saving?] false)))
 
 (re-frame/reg-sub
- ::uk-period-summary
+ ::uk-period-lists
  (fn [db _]
-   (get-in db [:mtd :period-summary])))
+   {:properties     (get-in db [:properties :list] [])
+    :apartments     (get-in db [:apartments :list] [])
+    :tenants        (get-in db [:tenants :list] [])
+    :rentPayments   (get-in db [:all-rent-payments :list] [])
+    :costs          (get-in db [:all-costs :list] [])
+    :expenseTypes   (get-in db [:expense-types :list] [])
+    :manualIncomes  (get-in db [:mtd :incomes] [])
+    :manualExpenses (get-in db [:mtd :expenses] [])
+    :connection     (get-in db [:mtd :hmrc-connection])}))
+
+(re-frame/reg-sub
+ ::shown-uk-period
+ (fn [db _]
+   (get-in db [:mtd :shown-period])))
+
+(re-frame/reg-sub
+ ::uk-period-summary
+ :<- [::uk-period-lists]
+ :<- [::shown-uk-period]
+ (fn [[lists [period-start period-end]] _]
+   (when period-start
+     (ukPeriodSummary (clj->js lists) period-start period-end))))

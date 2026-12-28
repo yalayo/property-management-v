@@ -2,6 +2,7 @@
   (:require ["jsonwebtoken" :as jwt]
             [app.worker.async :refer [js-await]]
             [app.controller.features :as features]
+            [app.controller.revalidation :as revalidation]
             [app.process-graph.interface :as process-graph]
             [app.fire-engine.interface :as fire-engine]
             [app.billing-graph.interface :as billing-graph]
@@ -42,6 +43,8 @@
   (cond-> {:actor-email (:email user)
            :actor-id    (:user-id user)
            :org-id      (:org-id user)}
+    ;; Superadmin commands write into other orgs; see storage's :changes-since.
+    (:superadmin user)      (assoc :superadmin true)
     (:impersonated-by user) (assoc :impersonated-by (:impersonated-by user))))
 
 (defn- as-meta-map
@@ -2385,154 +2388,6 @@
                  submissions (pull-many+ storage eids '[*])]
                 {:uk-mtd-submissions submissions}))))
 
-(def ^:private day-ms (* 1000 60 60 24))
-
-(defn- date-in-range? [^js d ^js start ^js end]
-  (and (>= (.getTime d) (.getTime start)) (<= (.getTime d) (.getTime end))))
-
-(defn- months-in-range
-  "[[year month] ...] for every calendar month `start`..`end` touches."
-  [^js start ^js end]
-  (loop [y (.getFullYear start) m (inc (.getMonth start)) acc []]
-    (if (or (> y (.getFullYear end))
-            (and (= y (.getFullYear end)) (> m (inc (.getMonth end)))))
-      acc
-      (let [acc' (conj acc [y m])]
-        (if (= m 12) (recur (inc y) 1 acc') (recur y (inc m) acc'))))))
-
-(defn- tenant-active-in-month? [tenant year month]
-  (let [month-start (js/Date. year (dec month) 1)
-        month-end   (js/Date. year month 0)
-        t-start     (if (:tenant/start-date tenant) (js/Date. (:tenant/start-date tenant)) month-start)
-        t-end       (if (:tenant/end-date tenant)   (js/Date. (:tenant/end-date tenant))   month-end)]
-    (and (<= (.getTime t-start) (.getTime month-end))
-         (>= (.getTime t-end) (.getTime month-start)))))
-
-(defn- handle-get-uk-period-summary! [storage data user]
-  "A UK landlord's day-to-day data — the rent they actually collected, the
-  property costs they actually logged — feeds the quarterly MTD figures
-  directly, instead of requiring separate re-entry. Rent payments carry an
-  exact (year, month) so they match a quarter precisely; `cost` entries are
-  only ever recorded as an ANNUAL total (the Nebenkosten model this app
-  started from), so their contribution here is an even per-day proration
-  across the tax year — clearly reported as such, not pretended to be exact.
-  Manually-entered uk-rental-income/-expense rows (for anything not already
-  captured by rent payments or property costs) are added on top, matched by
-  date overlap with the requested period."
-  (with-org user
-    (fn [org-id]
-      (let [{:keys [period-start period-end]} data
-            start     (js/Date. period-start)
-            end       (js/Date. period-end)
-            tax-year-start (js/Date. (.getFullYear start) 3 6)  ; 6 Apr of the period's calendar year
-            tax-year-start (if (< (.getTime start) (.getTime tax-year-start))
-                             (js/Date. (dec (.getFullYear start)) 3 6)
-                             tax-year-start)
-            tax-year-end   (js/Date. (inc (.getFullYear tax-year-start)) 3 5)
-            year-days      (inc (/ (- (.getTime tax-year-end) (.getTime tax-year-start)) day-ms))]
-        (js-await [org            ((:pull storage) org-id '[*])
-                   rent-eids      ((:find-by-attr storage) :rent-payment/organization-id org-id)
-                   rent-payments  (pull-many+ storage rent-eids '[*])
-                   cost-eids      ((:find-by-attr storage) :cost/organization-id org-id)
-                   costs          (pull-many+ storage cost-eids '[*])
-                   sys-et-eids    ((:find-by-attr storage) :expense-type/organization-id "system")
-                   org-et-eids    ((:find-by-attr storage) :expense-type/organization-id org-id)
-                   expense-types  (pull-many+ storage (vec (distinct (concat sys-et-eids org-et-eids))) '[*])
-                   income-eids    ((:find-by-attr storage) :uk-rental-income/organization-id org-id)
-                   manual-incomes (pull-many+ storage income-eids '[*])
-                   expense-eids   ((:find-by-attr storage) :uk-rental-expense/organization-id org-id)
-                   manual-expenses (pull-many+ storage expense-eids '[*])
-                   conn-eids      ((:find-by-attr storage) :uk-hmrc-connection/organization-id org-id)
-                   connections    (pull-many+ storage conn-eids '[*])
-                   prop-eids      ((:find-by-attr storage) :property/organization-id org-id)
-                   properties     (pull-many+ storage prop-eids '[*])
-                   apt-eids       ((:find-by-attr storage) :apartment/organization-id org-id)
-                   apartments     (pull-many+ storage apt-eids '[*])
-                   tenant-eids    ((:find-by-attr storage) :tenant/organization-id org-id)
-                   tenants-raw    (pull-many+ storage tenant-eids '[*])]
-                  (let [tenants (remove :tenant/archived tenants-raw)
-                        category-by-key (into {} (map (fn [et] [(:expense-type/key et) (:expense-type/hmrc-category et)])
-                                                       expense-types))
-                        rents-received
-                        (reduce (fn [sum rp]
-                                  (let [y (:rent-payment/year rp) m (:rent-payment/month rp)]
-                                    (if (and y m
-                                             (not (:rent-payment/not-paid rp))
-                                             (date-in-range? (js/Date. y (dec m) 15) start end))
-                                      (+ sum (+ (or (:rent-payment/kaltmiete rp) 0)
-                                                (or (:rent-payment/nebenkosten-warm rp) 0)))
-                                      sum)))
-                                0 rent-payments)
-                        manual-income-total
-                        (reduce (fn [sum i]
-                                  (let [d (when (:uk-rental-income/period-start i) (js/Date. (:uk-rental-income/period-start i)))]
-                                    (if (and d (date-in-range? d start end))
-                                      (+ sum (or (:uk-rental-income/amount i) 0))
-                                      sum)))
-                                0 manual-incomes)
-                        relevant-cost-years #{(.getFullYear start) (.getFullYear end)}
-                        cost-by-category
-                        (reduce (fn [acc c]
-                                  (let [category (get category-by-key (:cost/line c))]
-                                    (if (and category (contains? relevant-cost-years (:cost/year c)))
-                                      ;; Prorate this year's annual total evenly across the
-                                      ;; requested period — see docstring; not exact, but
-                                      ;; a reasonable default pending a real per-date cost
-                                      ;; entry model, and visibly broken out in the UI.
-                                      (let [period-days (inc (/ (- (.getTime end) (.getTime start)) day-ms))
-                                            share       (* (or (:cost/value c) 0) (/ period-days year-days))]
-                                        (update acc category (fnil + 0) share))
-                                      acc)))
-                                {} costs)
-                        manual-expense-by-category
-                        (reduce (fn [acc e]
-                                  (let [d (when (:uk-rental-expense/period-start e) (js/Date. (:uk-rental-expense/period-start e)))]
-                                    (if (and d (date-in-range? d start end))
-                                      (update acc (:uk-rental-expense/category e) (fnil + 0) (or (:uk-rental-expense/amount e) 0))
-                                      acc)))
-                                {} manual-expenses)
-                        expenses-total (merge-with + cost-by-category manual-expense-by-category)
-                        connection (first connections)
-                        apt-by-id  (into {} (map (fn [a] [(str (:db/id a)) a])) apartments)
-                        touched-months (months-in-range start end)
-                        missing-rent-months
-                        (->> (for [tenant tenants
-                                   [y m] touched-months
-                                   :when (tenant-active-in-month? tenant y m)
-                                   :let [apt (get apt-by-id (str (:tenant/apartment-id tenant)))
-                                         has-payment? (some (fn [rp]
-                                                               (and (= (str (:rent-payment/apartment-id rp)) (str (:tenant/apartment-id tenant)))
-                                                                    (= (:rent-payment/year rp) y)
-                                                                    (= (:rent-payment/month rp) m)))
-                                                             rent-payments)]
-                                   :when (not has-payment?)]
-                               {:tenant-id (str (:db/id tenant))
-                                :apartment-id (str (:tenant/apartment-id tenant))
-                                :apartment-code (:apartment/code apt)
-                                :year y :month m})
-                             (vec))
-                        issues (cond-> []
-                                 (nil? connection)
-                                 (conj {:key "not-connected" :severity "error"})
-                                 (and connection (nil? (:organization/hmrc-nino org)))
-                                 (conj {:key "no-nino" :severity "error"})
-                                 (and connection (:organization/hmrc-nino org) (nil? (:uk-hmrc-connection/hmrc-business-id connection)))
-                                 (conj {:key "no-business-id" :severity "error"})
-                                 (empty? properties)
-                                 (conj {:key "no-properties" :severity "error"})
-                                 (seq missing-rent-months)
-                                 (conj {:key "missing-rent-months" :severity "error" :count (count missing-rent-months) :details missing-rent-months})
-                                 (and (<= (+ rents-received manual-income-total) 0.005)
-                                      (<= (reduce + 0 (vals expenses-total)) 0.005))
-                                 (conj {:key "no-activity" :severity "warning"}))]
-                    {:income    {:rentsReceived      (+ rents-received manual-income-total)
-                                 :fromRentPayments   rents-received
-                                 :fromManualEntries  manual-income-total}
-                     :expenses  (assoc expenses-total
-                                       :fromPropertyCostsProrated (reduce + 0 (vals cost-by-category))
-                                       :fromManualEntries         (reduce + 0 (vals manual-expense-by-category)))
-                     :readiness {:ready  (not (some #(= "error" (:severity %)) issues))
-                                 :issues issues}}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Tenant-Miete handlers
@@ -3005,6 +2860,7 @@
 
 (defn- normalize-recurring-expense [re]
   {:id              (:db/id re)
+   :property-id     (:property-recurring-expense/property-id re)
    :label           (:property-recurring-expense/label re)
    :category        (:property-recurring-expense/category re)
    :expected-amount (:property-recurring-expense/expected-amount re)
@@ -3012,6 +2868,7 @@
 
 (defn- normalize-cashflow-entry [e]
   {:id                   (:db/id e)
+   :property-id          (:property-cashflow-entry/property-id e)
    :type                 (:property-cashflow-entry/type e)
    :category             (:property-cashflow-entry/category e)
    :label                (:property-cashflow-entry/label e)
@@ -3025,8 +2882,8 @@
   (with-org user
     (fn [org-id]
       (let [property-id (:property-id data)]
-        (js-await [eids    ((:q storage) {:where [['?e :property-recurring-expense/property-id     property-id]
-                                                   ['?e :property-recurring-expense/organization-id org-id]]})
+        (js-await [eids    ((:q storage) {:where (cond-> [['?e :property-recurring-expense/organization-id org-id]]
+                                                   property-id (conj ['?e :property-recurring-expense/property-id property-id]))})
                    configs (pull-many+ storage (vec eids) '[*])]
                   {:property-recurring-expenses (mapv normalize-recurring-expense configs)})))))
 
@@ -3076,9 +2933,9 @@
   (with-org user
     (fn [org-id]
       (let [{:keys [property-id year]} data]
-        (js-await [eids    ((:q storage) {:where [['?e :property-cashflow-entry/property-id     property-id]
-                                                   ['?e :property-cashflow-entry/organization-id org-id]
-                                                   ['?e :property-cashflow-entry/year             year]]})
+        (js-await [eids    ((:q storage) {:where (cond-> [['?e :property-cashflow-entry/organization-id org-id]]
+                                                   property-id (conj ['?e :property-cashflow-entry/property-id property-id])
+                                                   year        (conj ['?e :property-cashflow-entry/year year]))})
                    entries (pull-many+ storage (vec eids) '[*])]
                   {:property-cashflow-entries (mapv normalize-cashflow-entry entries)})))))
 
@@ -3112,283 +2969,6 @@
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
 
-(defn- prev-year-month [y m] (if (= m 1) [(dec y) 12] [y (dec m)]))
-
-(defn- months-missing-count
-  "Counts consecutive months immediately BEFORE (year, month) — i.e.
-  already fully elapsed — with no payment in `paid-year-months` (a set of
-  [y m] pairs) for one recurring expense. The viewed month itself is never
-  counted as missing, since it may simply not have posted yet. Capped at 24
-  so a never-paid, long-lived config doesn't loop indefinitely."
-  [year month paid-year-months]
-  (loop [[y m] (prev-year-month year month) n 0]
-    (if (or (>= n 24) (contains? paid-year-months [y m]))
-      n
-      (recur (prev-year-month y m) (inc n)))))
-
-(defn- soll-ist-issues
-  "Flags each active recurring expense that's gone 2+ fully-elapsed months
-  without a matching booking (matched by recurring-expense-id, not label
-  text, so renaming a config doesn't break the check)."
-  [recurring-expenses cashflow-entries year month]
-  (let [entries-by-recurring-id (group-by :property-cashflow-entry/recurring-expense-id cashflow-entries)]
-    (->> recurring-expenses
-         (filter :property-recurring-expense/active)
-         (keep (fn [re]
-                 (let [paid (->> (get entries-by-recurring-id (:db/id re))
-                                 (map (fn [e] [(:property-cashflow-entry/year e) (:property-cashflow-entry/month e)]))
-                                 set)
-                       missing (months-missing-count year month paid)]
-                   (when (>= missing 2)
-                     {:recurring-expense-id (str (:db/id re))
-                      :label                (:property-recurring-expense/label re)
-                      :category             (:property-recurring-expense/category re)
-                      :months-missing       missing}))))
-         vec)))
-
-(defn- effective-cost-val
-  "A property cost line's value for `year`, inherited from the latest earlier
-  year if unset. Mirrors lib/nebenkostenCalc.ts's effectiveCostVal."
-  [costs line-key year]
-  (or (->> costs
-           (filter #(and (= (:cost/line %) line-key) (= (:cost/year %) year)))
-           first
-           :cost/value)
-      (->> costs
-           (filter #(and (= (:cost/line %) line-key) (< (:cost/year %) year)))
-           (sort-by :cost/year >)
-           first
-           :cost/value)))
-
-(defn- calc-line-share
-  "One cost line's prorated share for a whole apartment-year. Mirrors
-  lib/nebenkostenCalc.ts's calcLineShare, minus its tenant-occupancy `ratio`
-  (always 1 here — this is the apartment's own full-year allocated share,
-  not one tenant's prorated slice of it)."
-  [{:keys [method prop-total verteiler anteil value is-special special-key]}]
-  (cond
-    (= method "consumed") (or value 0)
-    is-special            (if (and special-key (pos? prop-total))
-                             (* prop-total (/ special-key 100))
-                             0)
-    (and (pos? prop-total) (pos? verteiler) (pos? anteil))
-    (* prop-total (/ anteil verteiler))
-    :else (or value 0)))
-
-(defn- apartment-annual-nk-share
-  "This apartment's total allocated share, for `year`, of every property cost
-  line reported in the Nebenkostenabrechnung (the :cost entities, regardless
-  of whether they were typed in directly or matched from a bank statement) —
-  the apartment-level (non-tenant-specific, i.e. :apartment-cost/tenant-id
-  nil) entry is used for verteiler/anteil, since this is the unit's own
-  run-rate, not a particular tenant's settlement. Feeds the Objekt-Controlling
-  expense figure (see handle-get-property-monthly-overview! and
-  handle-get-org-monthly-controlling-overview!), divided by 12 there to turn
-  an annual Nebenkosten figure into a monthly one."
-  [apartment apt-costs-for-apt property-costs expense-type-method-by-key year]
-  (let [is-special  (boolean (:apartment/special apartment))
-        special-key (:apartment/special-key apartment)
-        line-keys   (into #{} (comp (filter #(<= (:cost/year %) year)) (map :cost/line)) property-costs)]
-    (reduce
-     (fn [sum line-key]
-       (if (some #(and (= (:apartment-cost/line %) line-key)
-                       (= (:apartment-cost/year %) year)
-                       (:apartment-cost/skip %))
-                 apt-costs-for-apt)
-         sum
-         (let [base-entry (first (filter #(and (= (:apartment-cost/line %) line-key)
-                                                (= (:apartment-cost/year %) year)
-                                                (nil? (:apartment-cost/tenant-id %)))
-                                          apt-costs-for-apt))
-               value      (or (:apartment-cost/value base-entry) 0)
-               method     (get expense-type-method-by-key line-key "living-area")
-               prop-total (or (effective-cost-val property-costs line-key year) 0)
-               verteiler  (or (:apartment-cost/verteiler base-entry) 0)
-               anteil     (or (:apartment-cost/anteil base-entry) 0)]
-           (+ sum (calc-line-share {:method method :prop-total prop-total :verteiler verteiler
-                                     :anteil anteil :value value :is-special is-special :special-key special-key})))))
-     0
-     line-keys)))
-
-(defn- expense-type-method-map
-  "expense-type key -> :expense-type/distribution-method, org + system types
-  (same market filter as handle-get-expense-types!)."
-  [storage org-id user]
-  (js-await [org-eids      ((:find-by-attr storage) :expense-type/organization-id org-id)
-             sys-eids      ((:find-by-attr storage) :expense-type/organization-id "system")
-             expense-types (pull-many+ storage (vec (distinct (concat sys-eids org-eids))) '[*])]
-            (->> expense-types
-                 (filter (fn [et] (or (not= (:expense-type/organization-id et) "system")
-                                       (nil? (:expense-type/market et))
-                                       (= (:expense-type/market et) (:market user)))))
-                 (reduce (fn [acc et] (assoc acc (:expense-type/key et) (:expense-type/distribution-method et)))
-                         {}))))
-
-(defn- handle-get-property-monthly-overview! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [{:keys [property-id year month]} data
-            ;; Coerce defensively — year/month may arrive as strings
-            ;; depending on the caller (e.g. a raw HTML <select> value), but
-            ;; rent-payment/cashflow facts are always stored as numbers, so a
-            ;; strict `=` would silently match nothing.
-            year  (js/Number year)
-            month (js/Number month)]
-        (js-await [apt-eids          ((:q storage) {:where [['?e :apartment/property-id property-id]]})
-                   apartments        (pull-many+ storage (vec apt-eids) '[*])
-                   rent-eids         ((:find-by-attr storage) :rent-payment/organization-id org-id)
-                   rent-payments     (pull-many+ storage rent-eids '[*])
-                   cf-eids           ((:q storage) {:where [['?e :property-cashflow-entry/property-id     property-id]
-                                                             ['?e :property-cashflow-entry/organization-id org-id]]})
-                   cashflow-entries  (pull-many+ storage (vec cf-eids) '[*])
-                   re-eids           ((:q storage) {:where [['?e :property-recurring-expense/property-id     property-id]
-                                                             ['?e :property-recurring-expense/organization-id org-id]]})
-                   recurring-expenses (pull-many+ storage (vec re-eids) '[*])
-                   cost-eids         ((:q storage) {:where [['?e :cost/property-id property-id]
-                                                             ['?e :cost/organization-id org-id]]})
-                   property-costs    (pull-many+ storage (vec cost-eids) '[*])
-                   apt-cost-eids     ((:find-by-attr storage) :apartment-cost/organization-id org-id)
-                   all-org-apt-costs (pull-many+ storage apt-cost-eids '[*])
-                   et-method-by-key  (expense-type-method-map storage org-id user)]
-                  (let [apt-ids (set (map #(str (:db/id %)) apartments))
-                        apt-costs (filter #(contains? apt-ids (str (:apartment-cost/apartment-id %))) all-org-apt-costs)
-                        month-rent-payments (filter (fn [rp]
-                                                       (and (contains? apt-ids (str (:rent-payment/apartment-id rp)))
-                                                            (= (:rent-payment/year rp) year)
-                                                            (= (:rent-payment/month rp) month)
-                                                            (not (:rent-payment/not-paid rp))))
-                                                     rent-payments)
-                        from-kaltmiete   (reduce + 0 (map #(or (:rent-payment/kaltmiete %) 0) month-rent-payments))
-                        from-nebenkosten (reduce + 0 (map #(or (:rent-payment/nebenkosten-warm %) 0) month-rent-payments))
-                        month-entries    (filter (fn [e] (and (= (:property-cashflow-entry/year e) year)
-                                                               (= (:property-cashflow-entry/month e) month)))
-                                                  cashflow-entries)
-                        other-income     (reduce + 0 (->> month-entries
-                                                           (filter #(= "income" (:property-cashflow-entry/type %)))
-                                                           (map #(or (:property-cashflow-entry/amount %) 0))))
-                        expenses-by-category (reduce (fn [acc e] (update acc (:property-cashflow-entry/category e) (fnil + 0)
-                                                                          (or (:property-cashflow-entry/amount e) 0)))
-                                                      {}
-                                                      (filter #(= "expense" (:property-cashflow-entry/type %)) month-entries))
-                        apt-costs-by-apt (group-by (comp str :apartment-cost/apartment-id) apt-costs)
-                        ;; Each apartment's reported-on-the-Nebenkostenabrechnung costs,
-                        ;; spread evenly across the year, folded into this month's
-                        ;; expenses alongside the manual controlling entries above and
-                        ;; whatever :cost rows came in via bank-statement matching —
-                        ;; see apartment-annual-nk-share.
-                        nk-share-annual (reduce + 0
-                                                 (map (fn [apt]
-                                                        (apartment-annual-nk-share
-                                                         apt
-                                                         (get apt-costs-by-apt (str (:db/id apt)))
-                                                         property-costs
-                                                         et-method-by-key
-                                                         year))
-                                                      apartments))
-                        nk-share-month (/ nk-share-annual 12)
-                        expenses-by-category (if (pos? nk-share-month)
-                                                (update expenses-by-category :nebenkosten-share (fnil + 0) nk-share-month)
-                                                expenses-by-category)
-                        total-income   (+ from-kaltmiete from-nebenkosten other-income)
-                        total-expenses (reduce + 0 (vals expenses-by-category))]
-                    {:income             {:from-kaltmiete   from-kaltmiete
-                                           :from-nebenkosten from-nebenkosten
-                                           :other-income     other-income
-                                           :total            total-income}
-                     :expenses           (assoc expenses-by-category :total total-expenses)
-                     :surplus            (- total-income total-expenses)
-                     :recurring-expenses (mapv normalize-recurring-expense recurring-expenses)
-                     :soll-ist-issues    (soll-ist-issues recurring-expenses cashflow-entries year month)}))))))
-
-(defn- handle-get-org-monthly-controlling-overview!
-  "Org-wide rollup of handle-get-property-monthly-overview!'s per-property
-  figures, for Übersicht/Analysen — surfaces the same current-month
-  liquidity view without requiring the user to open each property
-  individually. Reuses soll-ist-issues directly rather than duplicating
-  that logic in the frontend."
-  [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [{:keys [year month]} data
-            ;; See handle-get-property-monthly-overview! — defensive coercion
-            ;; against a non-numeric year/month from the caller.
-            year  (js/Number year)
-            month (js/Number month)]
-        (js-await [prop-eids         ((:find-by-attr storage) :property/organization-id org-id)
-                   properties        (pull-many+ storage prop-eids '[*])
-                   apt-eids          ((:find-by-attr storage) :apartment/organization-id org-id)
-                   apartments        (pull-many+ storage apt-eids '[*])
-                   rent-eids         ((:find-by-attr storage) :rent-payment/organization-id org-id)
-                   rent-payments     (pull-many+ storage rent-eids '[*])
-                   cf-eids           ((:find-by-attr storage) :property-cashflow-entry/organization-id org-id)
-                   cashflow-entries  (pull-many+ storage cf-eids '[*])
-                   re-eids           ((:find-by-attr storage) :property-recurring-expense/organization-id org-id)
-                   recurring-expenses (pull-many+ storage re-eids '[*])
-                   cost-eids         ((:find-by-attr storage) :cost/organization-id org-id)
-                   costs             (pull-many+ storage cost-eids '[*])
-                   apt-cost-eids     ((:find-by-attr storage) :apartment-cost/organization-id org-id)
-                   apt-costs         (pull-many+ storage apt-cost-eids '[*])
-                   et-method-by-key  (expense-type-method-map storage org-id user)]
-                  (let [apt-by-property (group-by #(str (:apartment/property-id %)) apartments)
-                        cf-by-property  (group-by #(str (:property-cashflow-entry/property-id %)) cashflow-entries)
-                        re-by-property  (group-by #(str (:property-recurring-expense/property-id %)) recurring-expenses)
-                        cost-by-property (group-by #(str (:cost/property-id %)) costs)
-                        apt-costs-by-apt (group-by (comp str :apartment-cost/apartment-id) apt-costs)
-                        by-property
-                        (mapv (fn [prop]
-                                (let [pid          (str (:db/id prop))
-                                      pname        (:property/name prop)
-                                      prop-apts    (get apt-by-property pid)
-                                      prop-apt-ids (set (map #(str (:db/id %)) prop-apts))
-                                      prop-cf      (get cf-by-property pid)
-                                      prop-re      (get re-by-property pid)
-                                      prop-costs   (get cost-by-property pid)
-                                      month-rent   (filter (fn [rp]
-                                                              (and (contains? prop-apt-ids (str (:rent-payment/apartment-id rp)))
-                                                                   (= (:rent-payment/year rp) year)
-                                                                   (= (:rent-payment/month rp) month)
-                                                                   (not (:rent-payment/not-paid rp))))
-                                                            rent-payments)
-                                      kaltmiete    (reduce + 0 (map #(or (:rent-payment/kaltmiete %) 0) month-rent))
-                                      nebenkosten  (reduce + 0 (map #(or (:rent-payment/nebenkosten-warm %) 0) month-rent))
-                                      month-entries (filter (fn [e] (and (= (:property-cashflow-entry/year e) year)
-                                                                          (= (:property-cashflow-entry/month e) month)))
-                                                             prop-cf)
-                                      other-income (reduce + 0 (->> month-entries
-                                                                     (filter #(= "income" (:property-cashflow-entry/type %)))
-                                                                     (map #(or (:property-cashflow-entry/amount %) 0))))
-                                      cf-expenses  (reduce + 0 (->> month-entries
-                                                                     (filter #(= "expense" (:property-cashflow-entry/type %)))
-                                                                     (map #(or (:property-cashflow-entry/amount %) 0))))
-                                      ;; This property's apartments' reported-on-the-Nebenkostenabrechnung
-                                      ;; costs, spread evenly across the year — see apartment-annual-nk-share.
-                                      nk-share-annual (reduce + 0
-                                                               (map (fn [apt]
-                                                                      (apartment-annual-nk-share
-                                                                       apt
-                                                                       (get apt-costs-by-apt (str (:db/id apt)))
-                                                                       prop-costs
-                                                                       et-method-by-key
-                                                                       year))
-                                                                    prop-apts))
-                                      expenses     (+ cf-expenses (/ nk-share-annual 12))
-                                      income       (+ kaltmiete nebenkosten other-income)
-                                      issues       (->> (soll-ist-issues prop-re prop-cf year month)
-                                                         (mapv #(assoc % :property-id pid :property-name pname)))]
-                                  {:property-id       pid
-                                   :property-name     pname
-                                   :income            income
-                                   :expenses          expenses
-                                   :surplus           (- income expenses)
-                                   :soll-ist-issues   issues}))
-                              properties)]
-                    {:year               year
-                     :month              month
-                     :total-income       (reduce + 0 (map :income by-property))
-                     :total-expenses     (reduce + 0 (map :expenses by-property))
-                     :surplus            (reduce + 0 (map :surplus by-property))
-                     :by-property        (mapv #(dissoc % :soll-ist-issues) by-property)
-                     :soll-ist-issues    (vec (mapcat :soll-ist-issues by-property))}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Property Loan handlers
@@ -4603,7 +4183,6 @@
     :set-hmrc-nino                   (handle-set-hmrc-nino! storage data user)
     :get-uk-obligations              (handle-get-uk-obligations! storage user)
     :get-uk-mtd-submissions          (handle-get-uk-mtd-submissions! storage user)
-    :get-uk-period-summary           (handle-get-uk-period-summary! storage data user)
     :get-all-journal-entries         (handle-get-all-journal-entries! storage user)
     :create-journal-entry            (handle-create-journal-entry! storage data user)
     :storno-journal-entry            (handle-storno-journal-entry! storage data user)
@@ -4675,8 +4254,6 @@
     :get-property-cashflow-entries      (handle-get-property-cashflow-entries! storage data user)
     :create-property-cashflow-entry     (handle-create-property-cashflow-entry! storage data user)
     :delete-property-cashflow-entry     (handle-delete-property-cashflow-entry! storage data user)
-    :get-property-monthly-overview      (handle-get-property-monthly-overview! storage data user)
-    :get-org-monthly-controlling-overview (handle-get-org-monthly-controlling-overview! storage data user)
     :get-property-loans              (handle-get-property-loans! storage user)
     :create-property-loan            (handle-create-property-loan! storage data user)
     :update-property-loan            (handle-update-property-loan! storage data user)
@@ -4735,7 +4312,7 @@
                   {:error :feature-disabled :feature feature-key}
                   (f))))))
 
-(defn dispatch [{:keys [core storage command data env user]}]
+(defn- dispatch-command [{:keys [core storage command data env user]}]
   (if (and (trial-gated-commands command) (not (trial-access? user)))
     ;; JWT says blocked — re-check DB to handle stale JWT (e.g. trial resumed after last login)
     (js-await [live? (trial-access-live? storage user)]
@@ -4745,3 +4322,41 @@
                 {:error :trial-expired}))
     (feature-gate storage command user
                   #(run-command! core storage command data env user))))
+
+(defn- query-batch! [{:keys [storage data user] :as ctx}]
+  (let [queries (:queries data)
+        since   (revalidation/oldest-tx user queries)]
+    (js-await [{:keys [version changed]} ((:changes-since storage) {:org-id (:org-id user) :since since})
+               answers (js/Promise.all
+                        (into-array
+                         (map (fn [{:keys [command data known]}]
+                                (cond
+                                  (nil? command)
+                                  {:result {:error :unknown-entity}}
+
+                                  (revalidation/current? user known changed)
+                                  {:result  {:not-modified true}
+                                   :version (assoc known :tx version)}
+
+                                  :else
+                                  (let [reads (revalidation/new-reads)]
+                                    (js-await [result (dispatch-command
+                                                       (assoc ctx :command command :data data
+                                                              :storage (revalidation/recording storage reads)))]
+                                              {:result  result
+                                               :version (revalidation/result-version
+                                                         {:command command :user user :reads reads
+                                                          :version version :result result})}))))
+                              queries)))]
+              (let [answers (array-seq answers)]
+                {:results  (mapv :result answers)
+                 :versions (mapv :version answers)}))))
+
+(defn dispatch
+  "`:query-batch` runs several reads, {:queries [{:command :data :known}]},
+  and answers {:results [..] :versions [..]}; see app.controller.revalidation
+  for what :known / :versions do."
+  [{:keys [command] :as ctx}]
+  (if (= command :query-batch)
+    (query-batch! ctx)
+    (dispatch-command ctx)))

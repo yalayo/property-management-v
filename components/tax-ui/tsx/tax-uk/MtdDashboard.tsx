@@ -110,7 +110,7 @@ type Props = {
   onSubmitMtdQuarterly?: (data: any) => void;
   onSubmitMtdFinal?: (data: any) => void;
   onRefreshMtdObligations?: (data: any) => void;
-  onLoadPeriodSummary?: (data: { periodStart: string; periodEnd: string }) => void;
+  onShowPeriod?: (periodStart: string, periodEnd: string) => void;
   onNavigateToProperties?: () => void;
   onNavigateToApartment?: (aptId: string, tab: string) => void;
 };
@@ -134,7 +134,7 @@ export default function MtdDashboard({
   onSubmitMtdQuarterly,
   onSubmitMtdFinal,
   onRefreshMtdObligations,
-  onLoadPeriodSummary,
+  onShowPeriod,
   onSetHmrcNino,
   onNavigateToProperties,
   onNavigateToApartment,
@@ -179,9 +179,7 @@ export default function MtdDashboard({
   const selectedPeriod = periods.find(p => `${p.start}:${p.end}` === periodKey) ?? periods[0];
 
   useEffect(() => {
-    if (selectedPeriod && onLoadPeriodSummary) {
-      onLoadPeriodSummary({ periodStart: selectedPeriod.start, periodEnd: selectedPeriod.end });
-    }
+    if (selectedPeriod) onShowPeriod?.(selectedPeriod.start, selectedPeriod.end);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPeriod?.start, selectedPeriod?.end]);
 

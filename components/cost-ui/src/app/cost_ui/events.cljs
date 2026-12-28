@@ -425,30 +425,27 @@
 
 ;; ── Property Controlling (current-month liquidity + Soll/Ist) ───────────
 ;; Deliberately separate from the cost events above — this is a current-
-;; status view, not derived from the annual `cost` entity.
+;; status view, not derived from the annual `cost` entity. Both lists are
+;; loaded for all properties; the overviews are computed from them in
+;; app.cost-ui.subs.
 
 (re-frame/reg-event-fx
- ::load-property-recurring-expenses
- (fn [{:keys [db]} [_ property-id]]
-   {:db       (-> db
-                  (assoc-in [:property-controlling :recurring-expenses :loading?] true)
-                  (assoc-in [:property-controlling :property-id] property-id))
-    :dispatch [:app.core-ui.events/query
-               {:entity :property-recurring-expense :property-id property-id}
+ ::load-recurring-expenses
+ (fn [_ _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :property-recurring-expense}
                [::property-recurring-expenses-loaded]
                [::property-recurring-expenses-error]]}))
 
 (re-frame/reg-event-db
  ::property-recurring-expenses-loaded
  (fn [db [_ {:keys [property-recurring-expenses]}]]
-   (-> db
-       (assoc-in [:property-controlling :recurring-expenses :list] property-recurring-expenses)
-       (assoc-in [:property-controlling :recurring-expenses :loading?] false))))
+   (assoc-in db [:property-controlling :recurring-expenses] property-recurring-expenses)))
 
 (re-frame/reg-event-db
  ::property-recurring-expenses-error
  (fn [db _]
-   (assoc-in db [:property-controlling :recurring-expenses :loading?] false)))
+   db))
 
 (re-frame/reg-event-fx
  ::create-property-recurring-expense
@@ -457,7 +454,7 @@
     :dispatch [:app.core-ui.events/command
                :create-property-recurring-expense
                data
-               [::property-recurring-expense-mutated (:property-id data)]
+               [::property-recurring-expense-mutated]
                [::property-recurring-expense-error]]}))
 
 (re-frame/reg-event-fx
@@ -467,7 +464,7 @@
     :dispatch [:app.core-ui.events/command
                :update-property-recurring-expense
                data
-               [::property-recurring-expense-mutated (get-in db [:property-controlling :property-id])]
+               [::property-recurring-expense-mutated]
                [::property-recurring-expense-error]]}))
 
 (re-frame/reg-event-fx
@@ -477,17 +474,14 @@
     :dispatch [:app.core-ui.events/command
                :delete-property-recurring-expense
                {:id id}
-               [::property-recurring-expense-mutated (get-in db [:property-controlling :property-id])]
+               [::property-recurring-expense-mutated]
                [::property-recurring-expense-error]]}))
 
 (re-frame/reg-event-fx
  ::property-recurring-expense-mutated
- (fn [{:keys [db]} [_ property-id _result]]
-   {:db         (assoc-in db [:property-controlling :saving?] false)
-    :dispatch-n [[::load-property-recurring-expenses property-id]
-                 [::load-property-monthly-overview property-id
-                  (get-in db [:property-controlling :year])
-                  (get-in db [:property-controlling :month])]]}))
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:property-controlling :saving?] false)
+    :dispatch [::load-recurring-expenses]}))
 
 (re-frame/reg-event-db
  ::property-recurring-expense-error
@@ -495,25 +489,22 @@
    (assoc-in db [:property-controlling :saving?] false)))
 
 (re-frame/reg-event-fx
- ::load-property-cashflow-entries
- (fn [{:keys [db]} [_ property-id year]]
-   {:db       (assoc-in db [:property-controlling :cashflow-entries :loading?] true)
-    :dispatch [:app.core-ui.events/query
-               {:entity :property-cashflow-entry :property-id property-id :year year}
+ ::load-cashflow-entries
+ (fn [_ _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :property-cashflow-entry}
                [::property-cashflow-entries-loaded]
                [::property-cashflow-entries-error]]}))
 
 (re-frame/reg-event-db
  ::property-cashflow-entries-loaded
  (fn [db [_ {:keys [property-cashflow-entries]}]]
-   (-> db
-       (assoc-in [:property-controlling :cashflow-entries :list] property-cashflow-entries)
-       (assoc-in [:property-controlling :cashflow-entries :loading?] false))))
+   (assoc-in db [:property-controlling :cashflow-entries] property-cashflow-entries)))
 
 (re-frame/reg-event-db
  ::property-cashflow-entries-error
  (fn [db _]
-   (assoc-in db [:property-controlling :cashflow-entries :loading?] false)))
+   db))
 
 (re-frame/reg-event-fx
  ::create-property-cashflow-entry
@@ -522,26 +513,24 @@
     :dispatch [:app.core-ui.events/command
                :create-property-cashflow-entry
                data
-               [::property-cashflow-entry-mutated (:property-id data) (:year data)]
+               [::property-cashflow-entry-mutated]
                [::property-cashflow-entry-error]]}))
 
 (re-frame/reg-event-fx
  ::delete-property-cashflow-entry
- (fn [{:keys [db]} [_ id property-id year]]
+ (fn [{:keys [db]} [_ id]]
    {:db       (assoc-in db [:property-controlling :saving?] true)
     :dispatch [:app.core-ui.events/command
                :delete-property-cashflow-entry
                {:id id}
-               [::property-cashflow-entry-mutated property-id year]
+               [::property-cashflow-entry-mutated]
                [::property-cashflow-entry-error]]}))
 
 (re-frame/reg-event-fx
  ::property-cashflow-entry-mutated
- (fn [{:keys [db]} [_ property-id year]]
-   {:db         (assoc-in db [:property-controlling :saving?] false)
-    :dispatch-n [[::load-property-cashflow-entries property-id year]
-                 [::load-property-monthly-overview property-id year
-                  (get-in db [:property-controlling :month])]]}))
+ (fn [{:keys [db]} _]
+   {:db       (assoc-in db [:property-controlling :saving?] false)
+    :dispatch [::load-cashflow-entries]}))
 
 (re-frame/reg-event-db
  ::property-cashflow-entry-error
@@ -549,52 +538,16 @@
    (assoc-in db [:property-controlling :saving?] false)))
 
 (re-frame/reg-event-fx
- ::load-property-monthly-overview
+ ::show-property-month
  (fn [{:keys [db]} [_ property-id year month]]
-   {:db       (-> db
-                  (assoc-in [:property-controlling :overview :loading?] true)
-                  (assoc-in [:property-controlling :property-id] property-id)
-                  (assoc-in [:property-controlling :year] year)
-                  (assoc-in [:property-controlling :month] month))
-    :dispatch [:app.core-ui.events/query
-               {:entity :property-monthly-overview :property-id property-id :year year :month month}
-               [::property-monthly-overview-loaded]
-               [::property-monthly-overview-error]]}))
-
-(re-frame/reg-event-db
- ::property-monthly-overview-loaded
- (fn [db [_ overview]]
-   (-> db
-       (assoc-in [:property-controlling :overview :data] overview)
-       (assoc-in [:property-controlling :overview :loading?] false))))
-
-(re-frame/reg-event-db
- ::property-monthly-overview-error
- (fn [db _]
-   (assoc-in db [:property-controlling :overview :loading?] false)))
-
-;; -- Org-wide rollup (Übersicht / Analysen) --
+   {:db         (assoc-in db [:property-controlling :shown] [property-id year month])
+    :dispatch-n [[::load-recurring-expenses] [::load-cashflow-entries]]}))
 
 (re-frame/reg-event-fx
- ::load-org-monthly-controlling-overview
+ ::show-org-month
  (fn [{:keys [db]} [_ year month]]
-   {:db       (assoc-in db [:org-controlling :loading?] true)
-    :dispatch [:app.core-ui.events/query
-               {:entity :org-monthly-controlling-overview :year year :month month}
-               [::org-monthly-controlling-overview-loaded]
-               [::org-monthly-controlling-overview-error]]}))
-
-(re-frame/reg-event-db
- ::org-monthly-controlling-overview-loaded
- (fn [db [_ overview]]
-   (-> db
-       (assoc-in [:org-controlling :data] overview)
-       (assoc-in [:org-controlling :loading?] false))))
-
-(re-frame/reg-event-db
- ::org-monthly-controlling-overview-error
- (fn [db _]
-   (assoc-in db [:org-controlling :loading?] false)))
+   {:db         (assoc-in db [:org-controlling :shown] [year month])
+    :dispatch-n [[::load-recurring-expenses] [::load-cashflow-entries]]}))
 
 ;; ── Nebenkosten settlements ───────────────────────────────────────────────
 

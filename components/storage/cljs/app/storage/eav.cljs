@@ -282,6 +282,48 @@
                                       txns))))))))))
 
 ;; ---------------------------------------------------------------------------
+;; Changes since a transaction — which kinds of entities (attribute
+;; namespaces) an org may see differently now. Writes without an org (e.g. the
+;; HMRC callback) and superadmin writes can concern any org, so they count for
+;; everyone. An excision keeps its facts' old tx-ids; the entity's
+;; retracted_tx is what dates it.
+;;
+;; :version lags a few seconds behind: a transaction gets its id before its
+;; facts are written, so the newest ones may not be visible in full yet.
+;;
+;; CROSS JOIN keeps SQLite from reordering the joins into a scan of all facts.
+;; ---------------------------------------------------------------------------
+
+(defn changes-since+ [^js db prefix {:keys [org-id since]}]
+  (let [version-stmt (.prepare db (str "SELECT tx_id FROM " (tbl prefix "transactions") "
+                                        WHERE tx_time < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 seconds')
+                                        ORDER BY tx_id DESC LIMIT 1"))
+        changed-stmt (when since
+                       (-> (.prepare db (str "WITH tx AS (
+                                                SELECT tx_id FROM (
+                                                  SELECT tx_id, CASE WHEN json_valid(tx_meta) THEN tx_meta END AS meta
+                                                  FROM " (tbl prefix "transactions") " WHERE tx_id > ?)
+                                                WHERE json_extract(meta, '$.org-id') IS NULL
+                                                   OR json_extract(meta, '$.org-id') = ?
+                                                   OR json_extract(meta, '$.superadmin') = 1)
+                                              SELECT kind, MAX(tx_id) AS tx_id FROM (
+                                                SELECT substr(f.attribute, 1, instr(f.attribute, '/') - 1) AS kind, f.tx_id
+                                                FROM tx CROSS JOIN " (tbl prefix "facts") " f ON f.tx_id = tx.tx_id
+                                                UNION ALL
+                                                SELECT substr(f.attribute, 1, instr(f.attribute, '/') - 1), tx.tx_id
+                                                FROM tx
+                                                CROSS JOIN " (tbl prefix "entities") " e ON e.retracted_tx = tx.tx_id
+                                                CROSS JOIN " (tbl prefix "facts") " f ON f.entity_id = e.entity_id AND f.excised_at IS NOT NULL)
+                                              GROUP BY kind"))
+                           (.bind since org-id)))]
+    (-> (.batch db (into-array (cond-> [version-stmt] changed-stmt (conj changed-stmt))))
+        (.then (fn [^js results]
+                 (let [rows (fn [i] (some-> (aget results i) .-results array-seq))]
+                   {:version (or (some-> ^js (first (rows 0)) .-tx_id) 0)
+                    :changed (into {} (map (fn [^js row] [(.-kind row) (.-tx_id row)]))
+                                   (when changed-stmt (rows 1)))}))))))
+
+;; ---------------------------------------------------------------------------
 ;; PATTERN H — GDPR excision (right to forget)
 ;; ---------------------------------------------------------------------------
 

@@ -128,8 +128,7 @@
    :audit-log             :get-audit-log
    :property-recurring-expense :get-property-recurring-expenses
    :property-cashflow-entry    :get-property-cashflow-entries
-   :property-monthly-overview  :get-property-monthly-overview
-   :org-monthly-controlling-overview :get-org-monthly-controlling-overview
+   :accounting-onboarding      :get-accounting-onboarding
    :owner                 :get-owners})
 
 (defn survey-questions
@@ -227,24 +226,27 @@
   Response: {:results [<same shape `query` would return for each, in the
   same order, 200 either way — a per-item {:error ...} is still reported, so
   the caller can tell an individual entity's read failing (e.g. feature-
-  gated) apart from the whole batch failing>]}."
+  gated) apart from the whole batch failing>] :versions [...]}.
+
+  A client that keeps a result sends its version back as the query's
+  :if-changed-since; if nothing it was built from has changed, the result is
+  just {:not-modified true}. No version means: do not keep this result."
   [_core _storage controller]
   (fn [{:keys [request user env]}]
     (js-await [body (cf/request->edn request)]
               (let [queries (:queries body)]
                 (if (or (not (sequential? queries)) (empty? queries))
                   (cf/response-edn {:error :no-queries} {:status 400})
-                  (js-await [results (js/Promise.all
-                                      (into-array
-                                       (map (fn [q]
-                                              (if-let [command (resolve-query-command q)]
-                                                (controller {:command command
-                                                            :data    (dissoc q :entity)
-                                                            :user    user
-                                                            :env     env})
-                                                (js/Promise.resolve {:error :unknown-entity})))
-                                            queries)))]
-                            (cf/response-edn {:results (vec (array-seq results))} {:status 200})))))))
+                  (js-await [answer (controller
+                                     {:command :query-batch
+                                      :data    {:queries (mapv (fn [q]
+                                                                 {:command (resolve-query-command q)
+                                                                  :data    (dissoc q :entity :if-changed-since)
+                                                                  :known   (:if-changed-since q)})
+                                                               queries)}
+                                      :user    user
+                                      :env     env})]
+                            (cf/response-edn answer {:status 200})))))))
 
 ;; ── Live bank connection (FinTS) ─────────────────────────────────────────────
 ;; These bypass the generic `controller` command dispatch on purpose: the

@@ -1,8 +1,6 @@
-(ns app.register-ui.db)
+(ns app.register-ui.db
+  (:require [app.core-ui.session-store :as session-store]))
 
 (def default-db {:user-loged-in? false :initialised? false})
 
-(def ls-key "props-state")
-
-(defn db->local-store [db]
-  (.setItem js/localStorage ls-key (str db)))
+(def db->local-store session-store/save!)

@@ -1,9 +1,9 @@
 (ns app.core-ui.events
   (:require [re-frame.core :as re-frame]
-            [cljs.reader]
             [day8.re-frame.http-fx]
             [ajax.edn :as ajax-edn]
             [app.core-ui.db :as db]
+            [app.core-ui.session-store :as session-store]
             [app.core-ui.interceptors :refer [->local-store]]
             [app.core-ui.rules :as rules]
             [app.core-ui.analytics :as analytics]))
@@ -18,13 +18,7 @@
 (re-frame/reg-cofx
  :local-store-db
  (fn [cofx _]
-   (assoc cofx :local-store-db
-          (try
-            (some->> (.getItem js/localStorage db/ls-key)
-                     (cljs.reader/read-string))
-            (catch :default _
-              (.removeItem js/localStorage db/ls-key)
-              nil)))))
+   (assoc cofx :local-store-db (session-store/restore))))
 
 ;; ── Effects ──────────────────────────────────────────────────────────────────
 
@@ -45,6 +39,16 @@
 
 (re-frame/reg-fx :rules/logout
   (fn [_] (rules/logout!)))
+
+(re-frame/reg-fx ::clear-user-data
+  (fn [{:keys [keep-session?]}] (session-store/clear! keep-session?)))
+
+(def end-session
+  "Effects that sign the user out and leave nothing about them behind, neither
+  in memory nor in the browser."
+  {:db               {}
+   ::clear-user-data {}
+   :rules/logout     nil})
 
 (re-frame/reg-fx :rules/set-submitting
   (fn [v] (rules/set-submitting! v)))
@@ -128,24 +132,59 @@
   interceptors
   (fn [_ [_ on-failure error]]
     (if (auth-error? error)
-      ;; Full reset — see ::logout above.
-      {:db           {}
-       :rules/logout nil}
+      end-session
       (when on-failure
         {:dispatch (conj (if (vector? on-failure) on-failure [on-failure]) error)}))))
 
+;; ── Requests ─────────────────────────────────────────────────────────────────
+
+(declare schedule-flush!)
+
+(re-frame/reg-fx ::write-started
+  (fn [_] (.writeStarted session-store/query-cache)))
+
+(re-frame/reg-fx ::write-finished
+  (fn [_]
+    (.writeFinished session-store/query-cache)
+    (schedule-flush!)))
+
+(re-frame/reg-event-fx ::answered
+  (fn [_ [_ {:keys [generation write? handler]} response]]
+    (when (= generation (session-store/current-generation))
+      {:fx [(when write? [::write-finished nil])
+            (when handler [:dispatch (conj (vec handler) response)])]})))
+
+(defn- api-request
+  "Effects for an authenticated request. `write?` marks one that may change
+  the user's data, so that the kept lists are checked afterwards."
+  [db {:keys [method path params timeout write? on-success on-failure]
+       :or   {method :post}}]
+  (let [answered (fn [handler]
+                   [::answered {:generation (session-store/current-generation)
+                                :write?     write?
+                                :handler    handler}])]
+    (cond-> {:http-xhrio (cond-> {:method          method
+                                  :uri             (str (api-url) path)
+                                  :headers         {"Authorization" (str "Bearer " (get-in db [:user :token] ""))}
+                                  :response-format (ajax-edn/edn-response-format)
+                                  :timeout         timeout
+                                  :on-success      (answered on-success)
+                                  :on-failure      (answered [::api-failure on-failure])}
+                           (= method :post) (assoc :params params
+                                                   :format (ajax-edn/edn-request-format)))}
+      write? (assoc ::write-started nil))))
+
+(defn- read-command? [cmd-type]
+  (boolean (re-find #"^(admin-)?(get|list)-" (name cmd-type))))
+
 (re-frame/reg-event-fx ::command
   (fn [{:keys [db]} [_ cmd-type data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/command")
-                    :params          {:command cmd-type :data data}
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         8000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path       "/api/command"
+                     :params     {:command cmd-type :data data}
+                     :timeout    8000
+                     :write?     (not (read-command? cmd-type))
+                     :on-success on-success
+                     :on-failure on-failure})))
 
 ;; ── Generic promise bridge ───────────────────────────────────────────────────
 ;; Lets a plain JS/React callback prop (which must return a value, not dispatch
@@ -177,42 +216,18 @@
 
 (re-frame/reg-event-fx ::fints-connect
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/fints/connect")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         90000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/fints/connect" :params data :timeout 90000
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::fints-tan
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/fints/tan")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         90000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/fints/tan" :params data :timeout 90000
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::fints-select-account
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/fints/select-account")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         90000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/fints/select-account" :params data :timeout 90000
+                     :on-success on-success :on-failure on-failure})))
 
 (defn fints-connect+
   "data: JS object {blz, bankUrl, userId, pin, fromDate, toDate}."
@@ -242,68 +257,28 @@
 
 (re-frame/reg-event-fx ::hmrc-connect
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/hmrc/connect")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         30000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/hmrc/connect" :params data :timeout 30000 :write? true
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::hmrc-disconnect
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/hmrc/disconnect")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         30000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/hmrc/disconnect" :params data :timeout 30000 :write? true
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::hmrc-submit-quarterly
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/hmrc/submit-quarterly")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         60000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/hmrc/submit-quarterly" :params data :timeout 60000 :write? true
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::hmrc-submit-final
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/hmrc/submit-final")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         60000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/hmrc/submit-final" :params data :timeout 60000 :write? true
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::hmrc-refresh-obligations
   (fn [{:keys [db]} [_ data on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :post
-                    :uri             (str (api-url) "/api/hmrc/obligations/refresh")
-                    :params          data
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :format          (ajax-edn/edn-request-format)
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         30000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:path "/api/hmrc/obligations/refresh" :params data :timeout 30000 :write? true
+                     :on-success on-success :on-failure on-failure})))
 
 (defn hmrc-connect+
   []
@@ -338,73 +313,119 @@
              :from-date   (aget data "fromDate")
              :to-date     (aget data "toDate")}))
 
-;; ── Query batching ───────────────────────────────────────────────────────────
-;; Dozens of call sites (every domain's ::load-X event) dispatch ::query
-;; independently — e.g. the dashboard's onLoadData fires ~20 of them
-;; back-to-back on mount. Rather than touch every call site, ::query itself
-;; just buffers its request; whichever buffered request is first to run
-;; schedules one microtask-deferred flush, so every ::query dispatched
-;; synchronously in the same burst (the common case — anything dispatched
-;; from a plain function body, as onLoadData's dispatches are) rides along
-;; in a single POST /api/query-batch instead of each firing its own
-;; /api/query round trip. Call sites keep the exact same
-;; (params on-success on-failure) signature and the exact same response
-;; shape their on-success/on-failure handlers already expect.
+;; ── Queries ──────────────────────────────────────────────────────────────────
+;; Every list is read through ::query. It answers from the query cache where it
+;; can (see /lib/queryCache.ts) and collects whatever has to go to the server
+;; into one POST /api/query-batch, so callers can simply ask for what they need
+;; as often as they like. A list that turns out to have changed later is handed
+;; to the same on-success again.
 
-(defonce ^:private query-batch-buffer (atom []))
-(defonce ^:private query-batch-scheduled? (atom false))
+(def ^:private answered-from-whole-list
+  "Queries for one apartment or property that the organization-wide list
+  already answers: [entity param] -> [result key, attribute to compare]."
+  {[:cost :property-id]                     [:costs :cost/property-id]
+   [:apartment-cost :apartment-id]          [:costs :apartment-cost/apartment-id]
+   [:rent-payment :apartment-id]            [:rent-payments :rent-payment/apartment-id]
+   [:mandatory-expense-config :property-id] [:mandatory-expense-configs :mandatory-expense-config/property-id]})
 
-(re-frame/reg-fx ::enqueue-query
-  (fn [{:keys [query on-success on-failure]}]
-    (swap! query-batch-buffer conj {:query query :on-success on-success :on-failure on-failure})
-    (when (compare-and-set! query-batch-scheduled? false true)
-      (.then (js/Promise.resolve nil)
-             (fn [_] (re-frame/dispatch [::flush-query-batch]))))))
+(defn- widen
+  "[query to run, fn from its result to the one asked for]"
+  [params]
+  (or (some (fn [[[entity param] [result-key attr]]]
+              (when (and (= entity (:entity params)) (some? (get params param)))
+                (let [id (str (get params param))]
+                  [(dissoc params param)
+                   (fn [result]
+                     (update result result-key (fn [xs] (filterv #(= id (str (get % attr))) xs))))])))
+            answered-from-whole-list)
+      [params identity]))
+
+(defn- cache-owner [db]
+  (let [{:keys [email org-id market]} (get-in db [:user :info])]
+    (pr-str [email org-id market (boolean (get-in db [:impersonation :active?]))])))
+
+(defonce ^:private flush-timer (atom nil))
+
+(defn- schedule-flush! []
+  (when-not @flush-timer
+    (reset! flush-timer (js/setTimeout (fn []
+                                         (reset! flush-timer nil)
+                                         (re-frame/dispatch [::flush-queries]))
+                                       20))))
+
+(defn recheck-queries!
+  "Asks the server whether the lists in use are still current, unless that
+  happened within the last minute."
+  []
+  (.recheck session-store/query-cache 60000)
+  (when (.hasWork session-store/query-cache) (schedule-flush!)))
+
+(re-frame/reg-fx ::ask
+  (fn [{:keys [owner params on-success on-failure]}]
+    (let [cache          session-store/query-cache
+          [query narrow] (widen params)]
+      (.open cache owner)
+      (when-let [kept (.ask cache (pr-str (into (sorted-map) query)) query
+                            #js {:id        (pr-str on-success)
+                                 :narrow    narrow
+                                 :onSuccess on-success
+                                 :onFailure on-failure})]
+        (re-frame/dispatch (conj (vec on-success) (narrow (.-result kept)))))
+      (when (.hasWork cache) (schedule-flush!)))))
 
 (re-frame/reg-event-fx ::query
-  (fn [_ [_ params on-success on-failure]]
-    {::enqueue-query {:query params :on-success on-success :on-failure on-failure}}))
+  (fn [{:keys [db]} [_ params on-success on-failure]]
+    {::ask {:owner (cache-owner db) :params params :on-success on-success :on-failure on-failure}}))
 
-(re-frame/reg-event-fx ::flush-query-batch
+(re-frame/reg-event-fx ::flush-queries
   (fn [{:keys [db]} _]
-    (let [items (vec @query-batch-buffer)]
-      (reset! query-batch-buffer [])
-      (reset! query-batch-scheduled? false)
-      (when (seq items)
-        (let [token (get-in db [:user :token] "")]
-          {:http-xhrio {:method          :post
-                        :uri             (str (api-url) "/api/query-batch")
-                        :params          {:queries (mapv :query items)}
-                        :headers         {"Authorization" (str "Bearer " token)}
-                        :format          (ajax-edn/edn-request-format)
-                        :response-format (ajax-edn/edn-response-format)
-                        :timeout         20000
-                        :on-success      [::query-batch-success items]
-                        :on-failure      [::query-batch-http-failure items]}})))))
+    (let [requests   (.take session-store/query-cache)
+          generation (session-store/current-generation)]
+      (when (pos? (alength requests))
+        {:http-xhrio {:method          :post
+                      :uri             (str (api-url) "/api/query-batch")
+                      :params          {:queries (mapv (fn [^js r]
+                                                         (cond-> (.-query r)
+                                                           (.-version r) (assoc :if-changed-since (.-version r))))
+                                                       requests)}
+                      :headers         {"Authorization" (str "Bearer " (get-in db [:user :token] ""))}
+                      :format          (ajax-edn/edn-request-format)
+                      :response-format (ajax-edn/edn-response-format)
+                      :timeout         20000
+                      :on-success      [::query-batch-success generation requests]
+                      :on-failure      [::query-batch-failure generation requests]}}))))
+
+(defn- deliver [deliveries]
+  {:fx (->> deliveries
+            (keep (fn [^js d]
+                    (let [^js to (.-subscriber d)]
+                      (if-let [error (.-error d)]
+                        (when-let [on-failure (.-onFailure to)]
+                          [:dispatch (conj (vec on-failure) error)])
+                        [:dispatch (conj (vec (.-onSuccess to)) ((.-narrow to) (.-result d)))]))))
+            vec)})
 
 (re-frame/reg-event-fx ::query-batch-success
-  ;; Each item's own result is routed to its on-success, UNLESS that one
-  ;; entity's read errored (e.g. feature-gated) — then its on-failure runs
-  ;; instead, matching what a standalone /api/query call would have done
-  ;; (a per-query {:error ...} there comes back as an HTTP 400, which fires
-  ;; on-failure, not on-success).
-  (fn [_ [_ items response]]
-    {:fx (->> (map vector items (:results response))
-              (keep (fn [[{:keys [on-success on-failure]} result]]
-                      (if (:error result)
-                        (when on-failure [:dispatch (conj (vec on-failure) {:response result})])
-                        (when on-success [:dispatch (conj (vec on-success) result)]))))
-              vec)}))
+  ;; An entity's own error (e.g. feature-gated) reaches its on-failure in the
+  ;; shape a failed HTTP call has.
+  (fn [_ [_ generation requests {:keys [results versions]}]]
+    (when (= generation (session-store/current-generation))
+      (let [cache      session-store/query-cache
+            deliveries (.receive cache requests (into-array results) (into-array versions))]
+        (when (.hasWork cache) (schedule-flush!))
+        (deliver (map (fn [^js d]
+                        (if-let [error (.-error d)]
+                          #js {:subscriber (.-subscriber d) :error {:response error}}
+                          d))
+                      deliveries))))))
 
-(re-frame/reg-event-fx ::query-batch-http-failure
-  (fn [_ [_ items error]]
-    (if (auth-error? error)
-      {:db           {}
-       :rules/logout nil}
-      {:fx (->> items
-                (keep (fn [{:keys [on-failure]}]
-                        (when on-failure [:dispatch (conj (vec on-failure) error)])))
-                vec)})))
+(re-frame/reg-event-fx ::query-batch-failure
+  interceptors
+  (fn [_ [_ generation requests error]]
+    (when (= generation (session-store/current-generation))
+      (if (auth-error? error)
+        end-session
+        (deliver (.fail session-store/query-cache requests error))))))
 
 ;; ── Email inbox ──────────────────────────────────────────────────────────────
 ;; The email list/detail live in a Durable Object, not the EAV store, so they
@@ -412,50 +433,26 @@
 
 (re-frame/reg-event-fx ::load-inbox
   (fn [{:keys [db]} [_ on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :get
-                    :uri             (str (api-url) "/api/inbox")
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         10000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:method :get :path "/api/inbox" :timeout 10000
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::load-inbox-email
   (fn [{:keys [db]} [_ id on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :get
-                    :uri             (str (api-url) "/api/inbox/" id)
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         10000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:method :get :path (str "/api/inbox/" id) :timeout 10000
+                     :on-success on-success :on-failure on-failure})))
 
 ;; ── Super-admin: lead inbox (same rationale — content lives in a Durable
 ;; Object + R2, not the EAV store) ───────────────────────────────────────────
 
 (re-frame/reg-event-fx ::load-lead-inbox
   (fn [{:keys [db]} [_ lead-id on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :get
-                    :uri             (str (api-url) "/api/admin/leads/" lead-id "/inbox")
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         10000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:method :get :path (str "/api/admin/leads/" lead-id "/inbox") :timeout 10000
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-event-fx ::load-lead-inbox-email
   (fn [{:keys [db]} [_ lead-id email-id on-success on-failure]]
-    (let [token (get-in db [:user :token] "")]
-      {:http-xhrio {:method          :get
-                    :uri             (str (api-url) "/api/admin/leads/" lead-id "/inbox/" email-id)
-                    :headers         {"Authorization" (str "Bearer " token)}
-                    :response-format (ajax-edn/edn-response-format)
-                    :timeout         10000
-                    :on-success      on-success
-                    :on-failure      [::api-failure on-failure]}})))
+    (api-request db {:method :get :path (str "/api/admin/leads/" lead-id "/inbox/" email-id) :timeout 10000
+                     :on-success on-success :on-failure on-failure})))
 
 (re-frame/reg-sub ::attachment-download-url
   (fn [db [_ r2-key]]
@@ -481,11 +478,7 @@
 (re-frame/reg-event-fx ::logout
   [->local-store]
   (fn [_ _]
-    ;; Full reset — see app.main-ui.events/sign-out for why a partial
-    ;; (dissoc db :user) leaks stale cross-account state through the shared
-    ;; "props-state" localStorage blob.
-    {:db           {}
-     :rules/logout nil}))
+    end-session))
 
 ;; ── Admin dashboard events ────────────────────────────────────────────────────
 

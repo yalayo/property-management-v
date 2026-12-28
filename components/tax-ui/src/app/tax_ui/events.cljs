@@ -407,24 +407,8 @@
                [::hmrc-connection-changed]
                [::mtd-error]]}))
 
-;; Period summary — aggregates real rent-payment/cost data (plus manual
-;; adjustments scoped to the same period) into the quarterly MTD figures, so
-;; day-to-day data entry contributes automatically instead of requiring
-;; separate re-entry. See handle-get-uk-period-summary! in controller/core.cljs.
-
-(re-frame/reg-event-fx
- ::load-uk-period-summary
- (fn [{:keys [db]} [_ {:keys [period-start period-end]}]]
-   {:db       (assoc-in db [:mtd :period-summary-loading?] true)
-    :dispatch [:app.core-ui.events/command
-               :get-uk-period-summary
-               {:period-start period-start :period-end period-end}
-               [::uk-period-summary-loaded]
-               [::mtd-error]]}))
-
+;; The figures for the period are computed in app.tax-ui.subs.
 (re-frame/reg-event-db
- ::uk-period-summary-loaded
- (fn [db [_ summary]]
-   (-> db
-       (assoc-in [:mtd :period-summary] summary)
-       (assoc-in [:mtd :period-summary-loading?] false))))
+ ::show-uk-period
+ (fn [db [_ period-start period-end]]
+   (assoc-in db [:mtd :shown-period] [period-start period-end])))

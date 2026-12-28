@@ -50,7 +50,7 @@ type Props = {
   allRentPayments?: any[];
   controllingEnabled?: boolean;
   controllingOverview?: any;
-  onLoadOrgControllingOverview?: (year: number, month: number) => void;
+  onShowOrgMonth?: (year: number, month: number) => void;
 };
 
 export default function UserAnalytics({
@@ -62,7 +62,7 @@ export default function UserAnalytics({
   allRentPayments = [],
   controllingEnabled = false,
   controllingOverview,
-  onLoadOrgControllingOverview,
+  onShowOrgMonth,
 }: Props) {
   const { t } = useTranslation("analytics");
   const { t: tc } = useTranslation("controlling");
@@ -74,14 +74,14 @@ export default function UserAnalytics({
 
   // ── Objekt-Controlling tab: current-status month nav, independent of the
   // ── year-based nav above (deliberately separate data source — see
-  // ── PropertyControllingPanel.tsx / handle-get-org-monthly-controlling-overview!)
+  // ── PropertyControllingPanel.tsx / lib/controlling.ts)
   const now = new Date();
   const [cMonth, setCMonth] = useState(now.getMonth() + 1);
   const [cYear, setCYear] = useState(now.getFullYear());
   const [controllingAptPropertyId, setControllingAptPropertyId] = useState<any>(null);
 
   useEffect(() => {
-    if (controllingEnabled) onLoadOrgControllingOverview?.(cYear, cMonth);
+    if (controllingEnabled) onShowOrgMonth?.(cYear, cMonth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controllingEnabled, cYear, cMonth]);
 
@@ -92,10 +92,8 @@ export default function UserAnalytics({
     setCMonth(m); setCYear(y);
   };
 
-  // The backend echoes back the (year, month) it computed figures for —
-  // compare against the currently selected nav before trusting the payload,
-  // so a still-in-flight fetch for a just-left month/year never gets shown
-  // mislabeled under the newly selected one.
+  // The overview is recomputed just after the month changes; until then it
+  // still holds the previous month, which must not show under the new label.
   const controllingOverviewMatchesSelection =
     !!controllingOverview && Number(controllingOverview.year) === cYear && Number(controllingOverview.month) === cMonth;
   const controllingOverviewForSelection = controllingOverviewMatchesSelection ? controllingOverview : null;

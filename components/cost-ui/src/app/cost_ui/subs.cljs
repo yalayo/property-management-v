@@ -1,5 +1,6 @@
 (ns app.cost-ui.subs
-  (:require [re-frame.core :as re-frame]))
+  (:require [re-frame.core :as re-frame]
+            ["/lib/controlling" :refer [orgMonthlyOverview propertyMonthlyOverview]]))
 
 (re-frame/reg-sub
  ::costs
@@ -106,30 +107,73 @@
  (fn [db _]
    (get-in db [:bank-accounts :saving?] false)))
 
+;; ── Property Controlling ──────────────────────────────────────────────────
+
+(re-frame/reg-sub
+ ::controlling-lists
+ (fn [db _]
+   {:properties        (get-in db [:properties :list] [])
+    :apartments        (get-in db [:apartments :list] [])
+    :rentPayments      (get-in db [:all-rent-payments :list] [])
+    :costs             (get-in db [:all-costs :list] [])
+    :aptCosts          (get-in db [:all-apt-costs :list] [])
+    :expenseTypes      (get-in db [:expense-types :list] [])
+    :recurringExpenses (get-in db [:property-controlling :recurring-expenses] [])
+    :cashflowEntries   (get-in db [:property-controlling :cashflow-entries] [])}))
+
+(re-frame/reg-sub
+ ::controlling-data
+ :<- [::controlling-lists]
+ (fn [lists _]
+   (clj->js lists)))
+
+(re-frame/reg-sub
+ ::shown-property-month
+ (fn [db _]
+   (get-in db [:property-controlling :shown])))
+
+(re-frame/reg-sub
+ ::shown-org-month
+ (fn [db _]
+   (get-in db [:org-controlling :shown])))
+
+(defn- of-property [property-id entries]
+  (filterv #(= (str property-id) (str (:property-id %))) entries))
+
 (re-frame/reg-sub
  ::property-recurring-expenses
- (fn [db _]
-   (get-in db [:property-controlling :recurring-expenses :list] [])))
+ :<- [::controlling-lists]
+ :<- [::shown-property-month]
+ (fn [[{:keys [recurringExpenses]} [property-id]] _]
+   (of-property property-id recurringExpenses)))
 
 (re-frame/reg-sub
  ::property-cashflow-entries
- (fn [db _]
-   (get-in db [:property-controlling :cashflow-entries :list] [])))
+ :<- [::controlling-lists]
+ :<- [::shown-property-month]
+ (fn [[{:keys [cashflowEntries]} [property-id]] _]
+   (of-property property-id cashflowEntries)))
 
 (re-frame/reg-sub
  ::property-monthly-overview
- (fn [db _]
-   (get-in db [:property-controlling :overview :data])))
+ :<- [::controlling-data]
+ :<- [::shown-property-month]
+ (fn [[data [property-id year month]] _]
+   (when property-id
+     (propertyMonthlyOverview data #js {:id property-id} year month))))
+
+(re-frame/reg-sub
+ ::org-monthly-controlling-overview
+ :<- [::controlling-data]
+ :<- [::shown-org-month]
+ (fn [[data [year month]] _]
+   (when year
+     (orgMonthlyOverview data year month))))
 
 (re-frame/reg-sub
  ::property-controlling-saving?
  (fn [db _]
    (get-in db [:property-controlling :saving?] false)))
-
-(re-frame/reg-sub
- ::org-monthly-controlling-overview
- (fn [db _]
-   (get-in db [:org-controlling :data])))
 
 (re-frame/reg-sub
  ::nebenkosten-settlements

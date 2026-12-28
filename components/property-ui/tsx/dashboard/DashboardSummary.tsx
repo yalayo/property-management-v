@@ -30,14 +30,12 @@ export default function DashboardSummary(props) {
   const [cMonth, setCMonth] = useState(nowForDefaults.getMonth() + 1);
 
   useEffect(() => {
-    if (controllingEnabled) props.onLoadControllingOverview?.(cYear, cMonth);
+    if (controllingEnabled) props.onShowControllingMonth?.(cYear, cMonth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controllingEnabled, cYear, cMonth]);
 
-  // The backend echoes back the (year, month) it computed figures for —
-  // compare against the currently selected nav before trusting the payload,
-  // so a still-in-flight fetch for a just-left month/year never gets shown
-  // mislabeled under the newly selected one.
+  // The overview is recomputed just after the month changes; until then it
+  // still holds the previous month, which must not show under the new label.
   const overviewMatchesSelection =
     !!overview && Number(overview.year) === cYear && Number(overview.month) === cMonth;
   const byProperty: any[] = overviewMatchesSelection ? (overview?.["by-property"] ?? []) : [];

@@ -258,7 +258,9 @@
          "plans"              [plans-ui/component {:id "plans"}]
          "payment"            [payment-ui/component {}]
          [dashboard
-          {:onLogout           #(re-frame/dispatch [::events/sign-out])
+          ;; Switching users (impersonation) starts from a fresh dashboard.
+          {:key                (:email current-user)
+           :onLogout           #(re-frame/dispatch [::events/sign-out])
            :isReadOnly         (not can-create?)
            :onUpgrade          #(re-frame/dispatch [::events/change-active-section "features-pricing"])
            :activeTab          dashboard-tab
@@ -976,10 +978,8 @@
            ;; app.cost-ui.events's "Property Controlling" section).
            :propertyRecurringExpenses (clj->js property-recurring-expenses)
            :propertyCashflowEntries   (clj->js property-cashflow-entries)
-           :propertyMonthlyOverview   (clj->js property-monthly-overview)
+           :propertyMonthlyOverview   property-monthly-overview
            :controllingSaving         property-controlling-saving?
-           :onLoadRecurringExpenses   (fn [property-id]
-                                        (re-frame/dispatch [::cost-events/load-property-recurring-expenses property-id]))
            :onCreateRecurringExpense  (fn [data]
                                         (let [d (js->clj data :keywordize-keys true)]
                                           (re-frame/dispatch
@@ -990,8 +990,6 @@
                                               (:expectedAmount d) (assoc :expected-amount (:expectedAmount d)))])))
            :onDeleteRecurringExpense  (fn [id]
                                         (re-frame/dispatch [::cost-events/delete-property-recurring-expense id]))
-           :onLoadCashflowEntries     (fn [property-id year]
-                                        (re-frame/dispatch [::cost-events/load-property-cashflow-entries property-id year]))
            :onCreateCashflowEntry     (fn [data]
                                         (let [d (js->clj data :keywordize-keys true)]
                                           (re-frame/dispatch
@@ -1004,13 +1002,13 @@
                                                      :month       (:month d)}
                                               (:label d)              (assoc :label (:label d))
                                               (:recurringExpenseId d) (assoc :recurring-expense-id (:recurringExpenseId d)))])))
-           :onDeleteCashflowEntry     (fn [id property-id year]
-                                        (re-frame/dispatch [::cost-events/delete-property-cashflow-entry id property-id year]))
-           :onLoadMonthlyOverview     (fn [property-id year month]
-                                        (re-frame/dispatch [::cost-events/load-property-monthly-overview property-id year month]))
-           :orgControllingOverview    (clj->js org-controlling-overview)
-           :onLoadOrgControllingOverview (fn [year month]
-                                           (re-frame/dispatch [::cost-events/load-org-monthly-controlling-overview year month]))
+           :onDeleteCashflowEntry     (fn [id]
+                                        (re-frame/dispatch [::cost-events/delete-property-cashflow-entry id]))
+           :onShowMonth               (fn [property-id year month]
+                                        (re-frame/dispatch [::cost-events/show-property-month property-id year month]))
+           :orgControllingOverview    org-controlling-overview
+           :onShowOrgMonth            (fn [year month]
+                                        (re-frame/dispatch [::cost-events/show-org-month year month]))
            :allMandatoryExpenseConfigs (clj->js all-mandatory-expense-configs)
            :allCosts           (clj->js all-costs)
            :allAptCosts        (clj->js all-apt-costs)

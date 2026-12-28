@@ -79,6 +79,31 @@ running and didn't error.
   `npm run release` — it picks up new source roots automatically once they're
   added to `babel-all.cjs`'s `JOBS`, with no workflow changes needed.
 
+## Data in the browser
+
+Lists are loaded once, kept in `localStorage` and calculated on in the browser
+(`ui/lib`), so changing screens, months or years sends no request.
+
+- **Reading:** dispatch `:app.core-ui.events/query` as often as you like. The
+  cache (`ui/lib/queryCache.ts`) answers from what it has and bundles the rest
+  into one `POST /api/query-batch`. The server returns a list in full only if
+  something it was built from has changed, otherwise `:not-modified`. This is
+  checked after a page load, after a write, when the tab is opened again, and
+  after 5 minutes.
+- **Writing:** use `:app.core-ui.events/command`. Everything except `get-*` and
+  `list-*` commands counts as a write and triggers the check.
+- **Changing the shape of a query's result:** raise `result-format` in
+  `components/controller/cljs/app/controller/revalidation.cljs`, otherwise
+  browsers keep showing the old shape until the data itself changes.
+- **Logging out** removes all `pm-*` keys and `props-state`, except the few
+  listed in `ui/lib/userData.ts`. **Give every new `localStorage` key that holds
+  user data the `pm-` prefix**, or it stays behind.
+- **Surviving a reload:** only the paths in `kept-paths`
+  (`core_ui/session_store.cljs`) are saved from the app state. Never add form
+  input there.
+- **Deploying:** frontend and backend must go out together when a query or
+  calculation moves from one to the other.
+
 ## Other scripts
 
 - `npm test` — unit tests for the pure functions in `ui/lib` (add new test

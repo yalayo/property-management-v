@@ -200,18 +200,19 @@
 
 (re-frame/reg-event-fx
  ::load-onboarding
- (fn [_ [_ apartment-id]]
-   {:dispatch [:app.core-ui.events/command
-               :get-onboarding
-               {:apartment-id apartment-id}
+ (fn [_ _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :onboarding}
                [::onboarding-loaded]
                [::onboarding-load-error]]}))
 
 (re-frame/reg-event-db
  ::onboarding-loaded
  [local-storage-interceptor]
- (fn [db [_ {:keys [onboarding]}]]
-   (assoc-in db [:apartments :onboarding-status] onboarding)))
+ (fn [db [_ {:keys [onboardings]}]]
+   (let [selected (str (get-in db [:apartments :selected-id]))]
+     (assoc-in db [:apartments :onboarding-status]
+               (first (filter #(= selected (str (:onboarding/apartment-id %))) onboardings))))))
 
 (re-frame/reg-event-db
  ::onboarding-load-error

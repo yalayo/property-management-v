@@ -225,7 +225,7 @@
                   ;; controller/core.cljs) — HMRC's OAuth grant doesn't expose
                   ;; it. Best-effort either way: a connection is still useful
                   ;; without a business ID (shows as connected; the readiness
-                  ;; check in handle-get-uk-period-summary! flags what's
+                  ;; check in the client's ukPeriodSummary.ts flags what's
                   ;; missing before letting the user submit).
                   (js-await [nino (:organization/hmrc-nino org)
                              business-result (if nino

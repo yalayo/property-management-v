@@ -92,14 +92,7 @@
  ::sign-out
  [local-storage-interceptor]
  (fn [_ _]
-   ;; Full reset, not just (dissoc db :user) — this db is a single shared
-   ;; localStorage blob ("props-state") across every *-ui component, so
-   ;; leaving stale keys around (market, selected apartment/tenant, MTD
-   ;; tax-year, survey progress, etc.) bleeds into the next login in this
-   ;; browser, even for a different org/market. A fresh login re-fetches
-   ;; everything it needs anyway.
-   {:db           {}
-    :rules/logout nil}))
+   core-events/end-session))
 
 (re-frame/reg-event-db
  ::set-dashboard-tab
@@ -462,19 +455,18 @@
                [::impersonation-ok]
                [::impersonation-error]]}))
 
-(re-frame/reg-event-db
+(re-frame/reg-event-fx
  ::impersonation-ok
  [local-storage-interceptor]
- (fn [db [_ response]]
-   (let [original-token (get-in db [:user :token])
-         original-info  (get-in db [:user :info])]
-     {:impersonation   {:active?     true
-                        :admin-token original-token
-                        :admin-info  original-info}
-      :current-section :dashboard
-      :user            {:token      (:token response)
-                        :info       (:user response)
-                        :logged-in? true}})))
+ (fn [{:keys [db]} [_ response]]
+   {:db {:impersonation   {:active?     true
+                           :admin-token (get-in db [:user :token])
+                           :admin-info  (get-in db [:user :info])}
+         :current-section :dashboard
+         :user            {:token      (:token response)
+                           :info       (:user response)
+                           :logged-in? true}}
+    ::core-events/clear-user-data {:keep-session? true}}))
 
 (re-frame/reg-event-db
  ::impersonation-error
@@ -482,16 +474,15 @@
    (js/console.error "Impersonation failed")
    db))
 
-(re-frame/reg-event-db
+(re-frame/reg-event-fx
  ::exit-impersonation
  [local-storage-interceptor]
- (fn [db _]
-   (let [admin-token (get-in db [:impersonation :admin-token])
-         admin-info  (get-in db [:impersonation :admin-info])]
-     {:current-section :dashboard
-      :user            {:token      admin-token
-                        :info       admin-info
-                        :logged-in? true}})))
+ (fn [{:keys [db]} _]
+   {:db {:current-section :dashboard
+         :user            {:token      (get-in db [:impersonation :admin-token])
+                           :info       (get-in db [:impersonation :admin-info])
+                           :logged-in? true}}
+    ::core-events/clear-user-data {:keep-session? true}}))
 
 ;; ---------------------------------------------------------------------------
 ;; Admin export / import

@@ -74,6 +74,7 @@
            :find-by-attr  (fn [attr val]   (eav/find-by-attr+  db prefix attr val))
            :q             (fn [query]      (q-impl (partial eav/find-by-attr+ db prefix) query))
            :recent-transactions (fn [opts] (eav/recent-transactions+ db prefix opts))
+           :changes-since (fn [opts] (eav/changes-since+ db prefix opts))
            :excise!       (fn [eid tx-meta]
                             (open-tx tx-meta
                                      (fn [tx-id] (eav/excise!+ db prefix eid tx-id))))
@@ -127,6 +128,7 @@
              :find-by-attr  (fn [attr val]   (mem/find-by-attr+  state attr val))
              :q             (fn [query]      (q-impl (partial mem/find-by-attr+ state) query))
              :recent-transactions (fn [opts] (mem/recent-transactions+ state opts))
+             :changes-since (fn [opts] (mem/changes-since+ state opts))
              :excise!       (fn [eid tx-meta]
                               (open-tx tx-meta
                                        (fn [tx-id] (mem/excise!+ state eid tx-id))))
@@ -164,6 +166,7 @@
 ;;   (storage/find-by-type entity-type)   => Promise<[eid ...]>
 ;;   (storage/find-by-attr attr value)    => Promise<[eid ...]>
 ;;   (storage/q            query)         => Promise<#{eid ...}>
+;;   (storage/changes-since {:org-id :since}) => Promise<{:version tx-id :changed {kind tx-id}}>
 ;; ---------------------------------------------------------------------------
 
 (defn transact!
@@ -185,6 +188,7 @@
 (defn find-by-attr [attr val]   ((:find-by-attr   @impl) attr val))
 (defn q          [query]        ((:q              @impl) query))
 (defn recent-transactions [opts] ((:recent-transactions @impl) opts))
+(defn changes-since [opts] ((:changes-since @impl) opts))
 
 (defn record-evaluation!  [evaluation]          ((:record-evaluation!  @impl) evaluation))
 (defn recent-evaluations  [process-id opts]     ((:recent-evaluations  @impl) process-id opts))

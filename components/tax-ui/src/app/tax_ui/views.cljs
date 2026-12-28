@@ -34,7 +34,7 @@
         :hmrcConnection     (clj->js hmrc-connection)
         :ukObligations      (clj->js uk-obligations)
         :ukMtdSubmissions   (clj->js uk-mtd-submissions)
-        :periodSummary      (clj->js period-summary)
+        :periodSummary      period-summary
         :isReadOnly         is-read-only?
         :isSaving           saving?
         :onAddUkRentalIncome     (when-not is-read-only? on-add-uk-rental-income)
@@ -49,11 +49,8 @@
         :onSetHmrcNino           (when-not is-read-only? on-set-hmrc-nino)
         :onNavigateToProperties  on-navigate-to-properties
         :onNavigateToApartment   on-navigate-to-apartment
-        :onLoadPeriodSummary     (fn [data]
-                                    (let [d (js->clj data :keywordize-keys true)]
-                                      (re-frame/dispatch
-                                       [::events/load-uk-period-summary
-                                        {:period-start (:periodStart d) :period-end (:periodEnd d)}])))}])))
+        :onShowPeriod            (fn [period-start period-end]
+                                   (re-frame/dispatch [::events/show-uk-period period-start period-end]))}])))
 
 (defn component [_]
   (re-frame/dispatch [::events/load-tax-data])

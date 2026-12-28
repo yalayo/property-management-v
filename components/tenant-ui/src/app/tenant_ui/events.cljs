@@ -136,9 +136,8 @@
 (re-frame/reg-event-fx
  ::load-residents-count-changes
  (fn [_ _]
-   {:dispatch [:app.core-ui.events/command
-               :get-all-residents-count-changes
-               {}
+   {:dispatch [:app.core-ui.events/query
+               {:entity :persons-change}
                [::residents-count-changes-loaded]
                [::residents-count-changes-error]]}))
 

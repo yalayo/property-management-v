@@ -186,6 +186,24 @@
                           (get facts-by-tx (:tx-id tx) []))))
            txns))))
 
+;; Mirrors eav/changes-since+; writes here are never half done, so :version
+;; needs no safety margin.
+(defn changes-since+ [state {:keys [org-id since]}]
+  (let [{:keys [transactions facts entities next-tx-id]} @state
+        seen?   (fn [tx-id]
+                  (let [meta (:tx-meta (get transactions tx-id))]
+                    (and since tx-id (> tx-id since)
+                         (or (nil? (:org-id meta)) (= org-id (:org-id meta)) (:superadmin meta)))))
+        kind    (fn [fact] (namespace (keyword (:attribute fact))))]
+    (js/Promise.resolve
+     {:version next-tx-id
+      :changed (reduce (fn [acc fact]
+                         (reduce (fn [acc tx-id] (update acc (kind fact) (fnil max 0) tx-id))
+                                 acc
+                                 (filter seen? [(:tx-id fact)
+                                                (get-in entities [(:entity-id fact) :retracted-tx])])))
+                       {} facts)})))
+
 (defn excise!+ [state entity-id tx-id]
   (swap! state
          (fn [s]

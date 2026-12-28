@@ -9,7 +9,7 @@ import { Badge } from "../ui/badge";
 
 // Fixed category enum — not a DB-driven catalog, same convention as the UK
 // MTD income/expense categories in MtdDashboard.tsx. Rent income itself is
-// derived from Rent Payments, not entered here (see onLoadMonthlyOverview).
+// derived from Rent Payments, not entered here (see lib/controlling.ts).
 const EXPENSE_CATEGORIES = [
   "loan-installment",
   "reserve-contribution",
@@ -59,16 +59,14 @@ type Props = {
   overview?: MonthlyOverview;
   isSaving?: boolean;
   isReadOnly?: boolean;
-  onLoadRecurringExpenses?: (propertyId: string) => void;
   onCreateRecurringExpense?: (data: { propertyId: string; label: string; category: string; expectedAmount?: number }) => void;
   onDeleteRecurringExpense?: (id: string | number) => void;
-  onLoadCashflowEntries?: (propertyId: string, year: number) => void;
   onCreateCashflowEntry?: (data: {
     propertyId: string; type: "income" | "expense"; category: string; label?: string;
     amount: number; year: number; month: number; recurringExpenseId?: string;
   }) => void;
-  onDeleteCashflowEntry?: (id: string | number, propertyId: string, year: number) => void;
-  onLoadMonthlyOverview?: (propertyId: string, year: number, month: number) => void;
+  onDeleteCashflowEntry?: (id: string | number) => void;
+  onShowMonth?: (propertyId: string, year: number, month: number) => void;
 };
 
 function formatEur(v?: number) {
@@ -84,13 +82,11 @@ export default function PropertyControllingPanel({
   overview,
   isSaving = false,
   isReadOnly = false,
-  onLoadRecurringExpenses,
   onCreateRecurringExpense,
   onDeleteRecurringExpense,
-  onLoadCashflowEntries,
   onCreateCashflowEntry,
   onDeleteCashflowEntry,
-  onLoadMonthlyOverview,
+  onShowMonth,
 }: Props) {
   const { t } = useTranslation("controlling");
   const now = new Date();
@@ -98,17 +94,7 @@ export default function PropertyControllingPanel({
   const [month, setMonth] = useState(now.getMonth() + 1);
 
   useEffect(() => {
-    onLoadRecurringExpenses?.(propertyId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyId]);
-
-  useEffect(() => {
-    onLoadCashflowEntries?.(propertyId, year);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyId, year]);
-
-  useEffect(() => {
-    onLoadMonthlyOverview?.(propertyId, year, month);
+    onShowMonth?.(propertyId, year, month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [propertyId, year, month]);
 
@@ -267,7 +253,7 @@ export default function PropertyControllingPanel({
                 <span className="tabular-nums font-medium">€ {formatEur(e.amount)}</span>
                 {!isReadOnly && onDeleteCashflowEntry && (
                   <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                    onClick={() => onDeleteCashflowEntry(e.id, propertyId, year)}>
+                    onClick={() => onDeleteCashflowEntry(e.id)}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 )}

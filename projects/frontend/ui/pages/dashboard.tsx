@@ -687,7 +687,7 @@ export default function Dashboard(props) {
                 paymentsLoading={props.paymentsLoading}
                 controllingEnabled={controllingEnabled}
                 controllingOverview={props.orgControllingOverview}
-                onLoadControllingOverview={props.onLoadOrgControllingOverview}
+                onShowControllingMonth={props.onShowOrgMonth}
               />
             </div>
           )}
@@ -771,13 +771,11 @@ export default function Dashboard(props) {
                 cashflowEntries={props.propertyCashflowEntries}
                 monthlyOverview={props.propertyMonthlyOverview}
                 controllingSaving={props.controllingSaving}
-                onLoadRecurringExpenses={props.onLoadRecurringExpenses}
                 onCreateRecurringExpense={props.onCreateRecurringExpense}
                 onDeleteRecurringExpense={props.onDeleteRecurringExpense}
-                onLoadCashflowEntries={props.onLoadCashflowEntries}
                 onCreateCashflowEntry={props.onCreateCashflowEntry}
                 onDeleteCashflowEntry={props.onDeleteCashflowEntry}
-                onLoadMonthlyOverview={props.onLoadMonthlyOverview}
+                onShowMonth={props.onShowMonth}
                 allAptCosts={props.allAptCosts}
                 allRentPayments={props.allRentPayments}
                 nebenkostenSettlements={props.nebenkostenSettlements}
@@ -908,7 +906,7 @@ export default function Dashboard(props) {
               allRentPayments={props.allRentPayments}
               controllingEnabled={controllingEnabled}
               controllingOverview={props.orgControllingOverview}
-              onLoadOrgControllingOverview={props.onLoadOrgControllingOverview}
+              onShowOrgMonth={props.onShowOrgMonth}
             />
           )}
           {activeTab === "tax" && props.taxView}
