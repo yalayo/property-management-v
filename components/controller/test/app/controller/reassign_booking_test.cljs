@@ -137,10 +137,11 @@
                         :rent-payment/date :rent-payment/source-file :rent-payment/recorded-at :rent-payment/bank-account-id) r)))
           (is (gone? old))
           (is (gone? s))
-          (is (= [["prop-2" "water" 600 "Miete Mai" "2025-05-02" "mai.pdf"]]
-                 (map (juxt :cost/property-id :cost/line :cost/value :cost/name :cost/date :cost/source-file) costs)))
+          (is (= [["prop-2" "water" -600 "Miete Mai" "2025-05-02" "mai.pdf"]]
+                 (map (juxt :cost/property-id :cost/line :cost/value :cost/name :cost/date :cost/source-file) costs))
+              "money that came in is a refund")
           (is (gone? r1))
-          (is (= 180 (:apartment-cost/value s2))))))))
+          (is (= 300 (:apartment-cost/value s2)) "without an expense there is nothing to deduct it from"))))))
 
 (deftest only-within-the-own-organization
   (async done

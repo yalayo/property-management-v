@@ -28,7 +28,7 @@ import { downloadPdf } from "../billing/pdfGenerator";
 import { generateContractPdf } from "../contracts/contractPdfGenerator";
 import { buildContractTokens, substitutePlaceholders } from "../../lib/contractTokens";
 import { expenseTypeName } from "../../lib/expenseTypeName";
-import { costFor, keyForMethod, lineMethodFor, withCostMethods } from "../../lib/costKey";
+import { costFor, isRefund, keyForMethod, lineMethodFor, propertyCostTotal, withCostMethods } from "../../lib/costKey";
 import { isRentPayment, paymentsInMonth } from "../../lib/rentPayments";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
@@ -477,7 +477,7 @@ export default function ApartmentView({
     if (!propertyId) return;
     const propLineKeys = new Set(
       allCosts
-        .filter((c: any) => String(c["property-id"]) === String(propertyId))
+        .filter((c: any) => String(c["property-id"]) === String(propertyId) && !isRefund(c))
         .map((c: any) => c.line as string)
     );
     if (propLineKeys.size === 0) return;
@@ -603,18 +603,7 @@ export default function ApartmentView({
     return allCosts.filter((c: any) => String(c["property-id"]) === String(propertyId));
   }, [allCosts, propertyId]);
 
-  const getPropertyCostTotal = (lineKey: string): number | null => {
-    const candidates = propertyCosts.filter((c: any) => c.line === lineKey);
-    if (candidates.length === 0) return null;
-    const exact = candidates.find((c: any) => Number(c.year) === year);
-    if (exact) return Number(exact.value);
-    const past = [...candidates]
-      .filter((c: any) => Number(c.year) < year)
-      .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0];
-    if (past) return Number(past.value);
-    const future = [...candidates].sort((a: any, b: any) => Number(a.year) - Number(b.year))[0];
-    return future ? Number(future.value) : null;
-  };
+  const getPropertyCostTotal = (lineKey: string) => propertyCostTotal(propertyCosts, lineKey, year);
 
   // Self-heals a stored Schlüssel of "Besondere Verteilung" — a leftover from an
   // earlier version of this feature that no longer overrides Schlüssel — back to
@@ -783,7 +772,7 @@ export default function ApartmentView({
   const availableCostLines  = costLines.filter(l => !savedCostKeys.includes(l.key) && costInput[l.key] == null && !savingKeys.has(l.key));
   const prevCostLinesToCopy = availableCostLines.filter(l => inheritedCostFor(l.key));
 
-  const propertyCostKeys = new Set(propertyCosts.map((c: any) => c.line as string));
+  const propertyCostKeys = new Set(propertyCosts.filter((c: any) => !isRefund(c)).map((c: any) => c.line as string));
   const availablePropertyLines = availableCostLines.filter(l => propertyCostKeys.has(l.key));
   const availableOtherLines    = availableCostLines.filter(l => !propertyCostKeys.has(l.key));
 

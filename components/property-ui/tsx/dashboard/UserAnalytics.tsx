@@ -12,12 +12,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Badge } from "../ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { formatDate } from "../../lib/date";
+import { isRefund } from "../../lib/costKey";
 
 const MONTH_NAMES_DE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 const MONTH_KEYS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
 const PIE_COLORS  = ["#0088FE","#00C49F","#FFBB28","#FF8042","#8884D8","#82ca9d","#ffc658","#ff7300"];
 const APT_COLORS  = ["#3b82f6","#22c55e","#f59e0b","#ef4444","#8b5cf6","#ec4899","#14b8a6","#f97316"];
+
+/** A refund belongs to the slice of the expense it lowers, not to one named after its bank text. */
+function expenseLabel(c: any, allCosts: any[]): string {
+  const expense = isRefund(c) ? allCosts.find(e => !isRefund(e) && e.line === c.line
+    && Number(e.year) === Number(c.year) && e["property-id"] === c["property-id"]) : c;
+  return expense?.name || c.line || "other";
+}
+
+/** A pie can't show a line of which more came back than was paid. */
+const toSlices = (map: Record<string, number>) => Object.entries(map).map(([name, value]) => ({ name, value }))
+  .filter(s => s.value > 0).sort((a, b) => b.value - a.value);
 
 function fmt(v: number) {
   return `€${v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -173,10 +185,10 @@ export default function UserAnalytics({
     [...allCosts, ...allAptCosts]
       .filter(c => Number(c.year) === year)
       .forEach(c => {
-        const label = c.name || c.line || "other";
+        const label = expenseLabel(c, allCosts);
         map[label] = (map[label] || 0) + Number(c.value || 0);
       });
-    return Object.entries(map).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+    return toSlices(map);
   }, [allCosts, allAptCosts, year]);
 
   // ── 5-year overview ───────────────────────────────────────────────────────
@@ -253,8 +265,8 @@ export default function UserAnalytics({
     const map: Record<string, number> = {};
     [...allCosts.filter(c => Number(c.year) === year && (c.propertyId ?? c["property-id"]) === effectivePropId),
      ...allAptCosts.filter(c => Number(c.year) === year && propAptIds.has(c.apartmentId ?? c["apartment-id"]))]
-      .forEach(c => { const l = c.name || c.line || "other"; map[l] = (map[l] || 0) + Number(c.value || 0); });
-    return Object.entries(map).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+      .forEach(c => { const l = expenseLabel(c, allCosts); map[l] = (map[l] || 0) + Number(c.value || 0); });
+    return toSlices(map);
   }, [allCosts, allAptCosts, year, effectivePropId, propAptIds]);
 
   // Apartment overview table

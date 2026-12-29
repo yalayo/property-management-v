@@ -1,5 +1,5 @@
 import { calcLineShare, effectiveCostVal, isLineSkipped } from "./nebenkostenCalc";
-import { lineMethodFor } from "./costKey";
+import { costLinesUntil, lineMethodFor } from "./costKey";
 import { entityId, refId } from "./occupancy";
 
 /**
@@ -54,7 +54,7 @@ function sollIstIssues(recurring: any[], entries: any[], year: number, month: nu
 
 /** The apartment's full-year share of every cost line, independent of who lived there. */
 function apartmentAnnualShare(apartment: any, aptCosts: any[], costs: any[], methods: Map<string, string>, year: number): number {
-  const lines = [...new Set(costs.filter((c) => Number(c.year) <= year).map((c) => c.line))];
+  const lines = costLinesUntil(costs, year);
   return sum(lines.filter((line) => !isLineSkipped(aptCosts, line, year)), (line) => {
     const entry = aptCosts.find((c) => c.line === line && Number(c.year) === year && c["tenant-id"] == null);
     return calcLineShare({

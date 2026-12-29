@@ -10,6 +10,7 @@ import {
   tenantDisplayName,
 } from "./nebenkostenCalc";
 import type { TenantLine } from "./nebenkostenCalc";
+import { costFor } from "./costKey";
 import { prepaymentInMonth, recordedRentMonths } from "./rentPayments";
 
 export type Basis =
@@ -35,6 +36,7 @@ export type ExplainedLine = {
   basis: Basis;
   schluessel: string | null;
   total: number | null;
+  refunded: number;             // already deducted from the total
   costYear: number | null;      // differs from the statement year when carried over
   receipt: string | null;
   buildingUnits: number | null;
@@ -112,9 +114,9 @@ function keyedBasis(schluessel: any, method: string): Basis {
 
 function basisOf(line: TenantLine): Basis {
   if (line.method === "consumed") return line.entry ? "consumption" : "missing";
-  if (line.isSpecial) return line.propTotal > 0 && line.specialKey > 0 ? "special" : "missing";
+  if (line.isSpecial) return line.propTotal && line.specialKey > 0 ? "special" : "missing";
   if (!line.entry) return "missing";
-  if (line.propTotal > 0 && line.verteiler > 0 && line.anteil > 0) return keyedBasis(line.entry.schluessel, line.method);
+  if (line.propTotal && line.verteiler > 0 && line.anteil > 0) return keyedBasis(line.entry.schluessel, line.method);
   return "fixed";
 }
 
@@ -241,9 +243,7 @@ function explainLine(key: string, input: ExplanationInput, checks: ExplanationCh
   const basis = basisOf(line);
   const schluessel = displaySchluesselFor(line.isSpecial, line.method, line.entry?.schluessel);
 
-  const cost = propertyCosts
-    .filter((c: any) => c.line === key && Number(c.year) <= year)
-    .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
+  const cost = costFor(propertyCosts, key, year);
 
   const split = basis === "area" || basis === "persons" || basis === "units" || basis === "mea" || basis === "other"
     || (basis === "consumption" && line.method !== "consumed");
@@ -257,7 +257,8 @@ function explainLine(key: string, input: ExplanationInput, checks: ExplanationCh
   const full = tenantDaysInYear(tenant, year) >= daysOf(year);
   return {
     key, name, basis, schluessel,
-    total:          line.propTotal > 0 ? line.propTotal : null,
+    total:          line.propTotal || cost?.refunded ? line.propTotal : null,
+    refunded:       cost?.refunded ?? 0,
     costYear:       cost ? Number(cost.year) : null,
     receipt:        cost?.["source-file"] || null,
     buildingUnits:  split ? line.verteiler : null,

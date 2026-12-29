@@ -6,6 +6,7 @@ import { Card, CardContent } from "../ui/card";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import ApartmentBillingPanel from "./ApartmentBillingPanel";
+import { costLinesUntil } from "../../lib/costKey";
 import { recordedRentMonths } from "../../lib/rentPayments";
 
 // ── Date helpers (kept local/duplicated from NebenkostenAbrechnung.tsx on
@@ -143,11 +144,7 @@ export default function PropertyAbrechnungenPanel({
 
   const hasIban = !!property?.iban;
 
-  const activeCostLines = useMemo(() => {
-    const keys = new Set<string>();
-    costs.forEach((c: any) => { if (Number(c.year) <= year) keys.add(c.line); });
-    return [...keys];
-  }, [costs, year]);
+  const activeCostLines = useMemo(() => costLinesUntil(costs, year), [costs, year]);
 
   const rows: Row[] = useMemo(() => {
     const yearStart = new Date(year, 0, 1);

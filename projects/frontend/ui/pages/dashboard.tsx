@@ -477,7 +477,7 @@ export default function Dashboard(props) {
     ...data, ...costAllocation.commandFields({ ...data, line: data.expenseLine }),
   });
   const reassignBooking = (data: any) => props.onReassignBooking?.(data.to !== "expense" ? data : {
-    ...data, ...costAllocation.commandFields({ ...data, value: Math.abs(data.value) }),
+    ...data, ...costAllocation.commandFields(data, data.id),
   });
   const updateCost = (data: any) => {
     const cost = (props.allCosts ?? []).find((c: any) => c.id === data.id);
@@ -485,7 +485,7 @@ export default function Dashboard(props) {
       ...data,
       ...costAllocation.commandFields({
         propertyId: cost["property-id"], line: cost.line, year: Number(cost.year), value: data.value, schluessel: data.schluessel,
-      }),
+      }, String(cost.id)),
     } : data);
   };
 

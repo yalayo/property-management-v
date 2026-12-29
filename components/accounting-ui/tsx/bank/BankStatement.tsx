@@ -10,7 +10,7 @@ import { cn } from "../../lib/utils";
 import { formatDate, formatDateTime } from "../../lib/date";
 import { bookingsOf, type Assignment, type BankTransaction, type Booking, type Category } from "../../lib/bookings";
 import { detectBankName, formatIban, parseStatement, periodOf, type ParsedStatement } from "../../lib/bankParser";
-import { statementsOf, type StatementEntry } from "../../lib/bankStatements";
+import { bookedAmount, statementsOf, type StatementEntry } from "../../lib/bankStatements";
 import BookingAssignment, {
   AssignmentFields, CategoryPills, DEFAULT_LINE, SaveAssignment, formatAmount, useCategoryOptions, type BookingContext, type SaveChoice,
 } from "./BookingAssignment";
@@ -262,6 +262,7 @@ export default function BankStatement({
   const statements = useMemo(() => statementsOf(bankStatements, bankTransactions, bookings),
     [bankStatements, bankTransactions, bookings]);
   const ibanOf     = useMemo(() => new Map(statements.flatMap(s => s.entries.map(e => [e.id, s.iban] as const))), [statements]);
+  const amountOf   = useMemo(() => new Map(statements.flatMap(s => s.entries.map(e => [e.id, e.amount] as const))), [statements]);
   const statement  = statements.find(s => s.id === openId);
   const entries    = statement?.entries ?? [];
   const isOpen     = (e: StatementEntry) => !e.booking && !e.ignored;
@@ -296,11 +297,11 @@ export default function BankStatement({
       <div className="flex items-center gap-2 text-xs">
         <span className="text-muted-foreground tabular-nums shrink-0 w-20">{b.date ? formatDate(b.date) : b.assignment.year}</span>
         <span className="truncate flex-1 min-w-0" title={b.description}>{b.description || "—"}</span>
-        <span className={cn("tabular-nums shrink-0 font-medium", b.kind === "rent" && b.value >= 0 ? "text-green-700" : "text-red-600")}>
-          {b.kind === "rent" && b.value >= 0 ? "+" : "−"}{formatAmount(b.value)}
+        <span className={cn("tabular-nums shrink-0 font-medium", bookedAmount(b) >= 0 ? "text-green-700" : "text-red-600")}>
+          {bookedAmount(b) >= 0 ? "+" : "−"}{formatAmount(b.value)}
         </span>
       </div>
-      <BookingAssignment booking={b} context={context} readOnly={isReadOnly}
+      <BookingAssignment booking={b} entryAmount={amountOf.get(b.transactionId)} context={context} readOnly={isReadOnly}
         onReassign={onReassignBooking} onUnassign={onUnassignBooking} />
     </div>
   );
@@ -466,7 +467,7 @@ export default function BankStatement({
       if (target.category === "expense") {
         await onRecordExpense?.({
           type: "expense", propertyId: target.propertyId, year: target.year,
-          value: Math.abs(tx.amount), expenseLine: target.expenseLine || DEFAULT_LINE, ...source,
+          value: -tx.amount, expenseLine: target.expenseLine || DEFAULT_LINE, ...source,
         });
       } else {
         await onAssignPayment?.({
@@ -783,7 +784,7 @@ export default function BankStatement({
                         <p className="text-xs text-green-700 flex items-center gap-1">
                           <Check className="h-3 w-3" />{t("alreadySaved")}
                         </p>
-                        <BookingAssignment key={`${booking.kind}-${booking.id}`} booking={booking} context={context} readOnly={isReadOnly}
+                        <BookingAssignment key={`${booking.kind}-${booking.id}`} booking={booking} entryAmount={tx.amount} context={context} readOnly={isReadOnly}
                           onReassign={onReassignBooking} onUnassign={onUnassignBooking} />
                       </div>
                     ) : status ? (

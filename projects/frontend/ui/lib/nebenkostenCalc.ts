@@ -7,7 +7,7 @@
 // those surfaces (which has happened before: a "special" apartment's share
 // was computed one way here and another way there).
 
-import { costFor, lineMethodFor } from "./costKey";
+import { costFor, costLinesUntil, lineMethodFor } from "./costKey";
 import { prepaymentInMonth } from "./rentPayments";
 
 export function isLeapYear(y: number): boolean {
@@ -79,9 +79,10 @@ export type LineShareInput = {
 export function calcLineShare(i: LineShareInput): number {
   if (i.method === "consumed") return i.value;
   if (i.isSpecial) {
-    return (!isNaN(i.specialKey) && i.propTotal > 0) ? (i.propTotal * i.specialKey / 100) * i.ratio : 0;
+    return (!isNaN(i.specialKey) && i.propTotal) ? (i.propTotal * i.specialKey / 100) * i.ratio : 0;
   }
-  if (i.propTotal > 0 && i.verteiler > 0 && i.anteil > 0) {
+  // Negative when more was refunded than the cost itself.
+  if (i.propTotal && i.verteiler > 0 && i.anteil > 0) {
     return (i.propTotal * i.anteil / i.verteiler) * i.ratio;
   }
   return i.value * i.ratio;
@@ -190,9 +191,8 @@ export function computeTenantYearNet(opts: {
   if (tenantDaysInYear(tenant, year) <= 0) return null;
   const aptId = apartment?.id != null ? String(apartment.id) : null;
 
-  const lineKeys = new Set<string>();
-  propertyCosts.forEach((c: any) => { if (Number(c.year) <= year) lineKeys.add(c.line); });
-  if (lineKeys.size === 0) return null;
+  const lineKeys = costLinesUntil(propertyCosts, year);
+  if (lineKeys.length === 0) return null;
 
   let prorated = 0;
   for (const key of lineKeys) {

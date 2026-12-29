@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader } from "../ui/card";
 import { Input } from "../ui/input";
 import { Badge } from "../ui/badge";
 import { formatDate } from "../../lib/date";
+import { isRefund } from "../../lib/costKey";
 import {
   tenantDaysInYear, computeTenantYearNet, tenantDisplayName,
 } from "../../lib/nebenkostenCalc";
@@ -106,7 +107,7 @@ export default function NebenkostenZahlungen({
       .filter((o: any) => String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId)
       .map((o: any) => Number(o.year));
     const currentYear = new Date().getFullYear();
-    const years = [...new Set([...propertyCosts.map((c: any) => Number(c.year)), ...markerYears])]
+    const years = [...new Set([...propertyCosts.filter((c: any) => !isRefund(c)).map((c: any) => Number(c.year)), ...markerYears])]
       .filter(y => y <= currentYear && tenantDaysInYear(tenant, y) > 0)
       .sort((a, b) => b - a);
 

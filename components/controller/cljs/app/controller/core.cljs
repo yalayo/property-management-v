@@ -291,6 +291,12 @@
 ;; PendingTasksWidget.tsx / NebenkostenAbrechnung.tsx).
 ;; ---------------------------------------------------------------------------
 
+(defn- refund?
+  "Money that came back for a cost, e.g. from a supplier, is kept as a negative
+  cost. It lowers the first expense of the same property, line and year."
+  [cost]
+  (neg? (:cost/value cost)))
+
 (defn- nk-process-id [apartment-id year]
   (str "nk-readiness:" apartment-id ":" year))
 
@@ -343,7 +349,7 @@
                                                                   ['?e :rent-payment/year year]]})]
                           (let [tenants             (remove :tenant/archived tenants-raw)
                                 active-tenant-count (count (filter #(tenant-active-in-year? % year) tenants))
-                                required-lines      (into #{} (map :cost/line) prop-costs)
+                                required-lines      (into #{} (comp (remove refund?) (map :cost/line)) prop-costs)
                                 present-lines       (into #{} (map :apartment-cost/line) apt-costs)
                                 process-id          (nk-process-id apartment-id year)]
                             {:process-id  process-id
@@ -1628,17 +1634,52 @@
              costs (pull-many+ storage (vec eids) '[*])]
             (filterv #(and (= org-id (:cost/organization-id %)) (= place (cost-place %))) costs)))
 
+(defn- counted-total
+  "What the apartments share of the costs recorded for one property, line and
+  year: the first expense less all refunds. Further expenses are not added.
+  nil without an expense."
+  [costs]
+  (when-let [expense (first (remove refund? costs))]
+    (/ (js/Math.round (* 100 (transduce (map :cost/value) + (:cost/value expense) (filter refund? costs)))) 100)))
+
 (defn- shares-without-cost!
   "What taking `cost` away from its place means for the apartments' shares
-  there, in the shape of allocation-changes!. They have nothing left to divide
-  and go too, unless another cost of that line and year remains: then they are
-  recalculated for that one."
+  there, in the shape of allocation-changes!. Without another expense of that
+  line and year they have nothing left to divide and go too; otherwise they
+  follow the total that remains."
   [storage org-id cost]
   (js-await [costs (costs-at! storage org-id (cost-place cost))]
-            (if-let [remaining (first (remove #(= (:db/id cost) (:db/id %)) costs))]
-              (allocation-changes! storage org-id (assoc (cost-place cost) :value (:cost/value remaining)) nil)
-              (js-await [shares (shares-of-cost! storage org-id (cost-place cost))]
-                        {:txns [] :removed (mapv :db/id shares)}))))
+            (let [before (counted-total costs)
+                  after  (counted-total (remove #(= (:db/id cost) (:db/id %)) costs))]
+              (if (= before after)
+                {:txns [] :removed []}
+                (js-await [shares (shares-of-cost! storage org-id (cost-place cost))]
+                          (if (nil? after)
+                            {:txns [] :removed (mapv :db/id shares)}
+                            {:removed []
+                             :txns (vec (for [{:apartment-cost/keys [value verteiler anteil] :as share} shares
+                                              :when (and (some? anteil) (some? verteiler) (pos? verteiler))]
+                                          {:db/id (:db/id share)
+                                           :apartment-cost/value
+                                           ;; In proportion, so that a share for part of the year stays one.
+                                           (if (and (number? value) (not (zero? before)))
+                                             (/ (* value after) before)
+                                             (/ (* after anteil) verteiler))}))}))))))
+
+(defn- shares-with-cost!
+  "What adding `cost` to its place, or changing it there, means for the
+  apartments' shares, in the shape of allocation-changes!. Nothing for a
+  further expense, or for a refund without an expense."
+  [storage org-id cost data]
+  (js-await [costs (costs-at! storage org-id (cost-place cost))]
+            (let [eid     (:db/id cost)
+                  counts? (and eid (= eid (:db/id (first (remove refund? costs)))))
+                  after   (counted-total (if (and eid (some #(= eid (:db/id %)) costs))
+                                         (map #(if (= eid (:db/id %)) cost %) costs)
+                                         (conj costs cost)))]
+              (if (or (nil? after) (and (not counts?) (= after (counted-total costs))))
+                {:txns [] :removed []}
+                (allocation-changes! storage org-id (assoc (cost-place cost) :value after) data)))))
 
 (defn- earlier-cost-key!
   "The key of the latest earlier cost for the same property and line, so that a
@@ -1649,7 +1690,7 @@
                                           ['?e :cost/organization-id org-id]]})
              costs (pull-many+ storage (vec eids) '[*])]
             (->> costs
-                 (filter #(< (:cost/year %) year))
+                 (filter #(and (< (:cost/year %) year) (not (refund? %))))
                  (sort-by :cost/year)
                  last
                  :cost/schluessel)))
@@ -1671,8 +1712,10 @@
           (unless-booked storage org-id bank-transaction-id
             (fn []
               (js-await [cost-key (or schluessel (earlier-cost-key! storage org-id property-id line year))
-                         already  (costs-at! storage org-id (select-keys data [:property-id :line :year]))
-                         {:keys [txns removed]} (when (empty? already) (allocation-changes! storage org-id data data))
+                         {:keys [txns removed]}
+                         (shares-with-cost! storage org-id
+                                            {:cost/property-id property-id :cost/line line :cost/year year :cost/value value}
+                                            data)
                          {:keys [tx-id entity-ids]}
                          ((:transact! storage)
                           [(cond-> {:db/type              "cost"
@@ -1707,12 +1750,7 @@
 
                     :else
                     (js-await [{:keys [txns removed]}
-                               (allocation-changes! storage org-id
-                                                    {:property-id (:cost/property-id entity)
-                                                     :line        (:cost/line entity)
-                                                     :year        (:cost/year entity)
-                                                     :value       value}
-                                                    data)
+                               (shares-with-cost! storage org-id (assoc entity :cost/value value) data)
                                {:keys [tx-id]}
                                ((:transact! storage)
                                 (into [(cond-> {:db/id eid :cost/value value}
@@ -1863,12 +1901,33 @@
       {:value value :date date :text name :source-file source-file :recorded-at recorded-at
        :bank-account-id bank-account-id :bank-transaction-id bank-transaction-id})))
 
+(defn- amount-as!
+  "The amount a booking gets as `to`: rent counts money in, an expense money
+  out, so money back from a supplier is a negative cost. The bank entry it was
+  made from knows the direction best; without one, an expense may be an earlier
+  import that did not keep it. The client's lib/bookings.ts does the same."
+  [storage entity to]
+  (let [{:keys [value bank-transaction-id]} (booking-source entity)
+        rent? (some? (:rent-payment/organization-id entity))]
+    (js-await [transaction (if bank-transaction-id
+                             ((:pull storage) bank-transaction-id '*)
+                             (js/Promise.resolve nil))]
+              (let [entry    (or (:bank-transaction/value transaction) 0)
+                    own      (if rent? value (- value))
+                    money-in (if (zero? entry) own (* (js/Math.sign entry) (js/Math.abs own)))]
+                (cond
+                  (= to "expense") (- money-in)
+                  rent?            value
+                  (zero? entry)    (js/Math.abs value)
+                  :else            money-in)))))
+
 (defn- handle-reassign-booking!
   "Moves a rent payment or a property cost that was assigned wrongly: to
   another apartment/month (`:to` \"rent\") or another property/line/year (`:to`
   \"expense\"), also from one kind to the other. Amount, date, text and the bank
-  statement it came from stay. The apartments' shares follow at both ends;
-  a cost already recorded at the new place keeps the shares there."
+  statement it came from stay; whether an expense is a cost or a refund follows
+  from the bank entry (amount-as!). The apartments' shares follow at both ends;
+  an expense already recorded at the new place keeps the shares there."
   [storage {eid :id :keys [to apartment-id year month payment-type kaltmiete nebenkosten-warm
                            replaces property-id line name] :as data} user]
   (with-org user
@@ -1879,7 +1938,8 @@
                  valid? (when (or rent? cost?) (valid-target! storage org-id data))
                  replaceable? (or (nil? replaces)
                                   (and valid? (= to "rent") (not= replaces eid)
-                                       (same-month-payment! storage org-id replaces data)))]
+                                       (same-month-payment! storage org-id replaces data)))
+                 value  (if valid? (amount-as! storage entity to) (js/Promise.resolve nil))]
         (cond
           (not (or rent? cost?)) {:error :not-found}
           (not valid?)           {:error :invalid-target}
@@ -1895,7 +1955,7 @@
                                      :rent-payment/nebenkosten-warm nebenkosten-warm}
                                     (if rent?
                                       {:db/id eid}
-                                      (let [{:keys [value date text source-file recorded-at bank-account-id bank-transaction-id]} (booking-source entity)]
+                                      (let [{:keys [date text source-file recorded-at bank-account-id bank-transaction-id]} (booking-source entity)]
                                         (cond-> {:db/type                      "rent-payment"
                                                  :rent-payment/organization-id org-id
                                                  :rent-payment/value           value
@@ -1915,24 +1975,24 @@
           :else
           (let [place  {:property-id property-id :line line :year year}
                 moved? (or rent? (not= place (cost-place entity)))]
-            (if-not moved?
+            (if-not (or moved? (not= value (:cost/value entity)))
               {:ok true}
-              (js-await [{:keys [value date text source-file recorded-at bank-account-id bank-transaction-id]} (booking-source entity)
-                         value   (js/Math.abs value)
-                         already (costs-at! storage org-id place)
-                         left    (if cost? (shares-without-cost! storage org-id entity) (js/Promise.resolve nil))
-                         arrived (if (seq already)
-                                   (js/Promise.resolve nil)
-                                   (allocation-changes! storage org-id (assoc place :value value) data))
-                         cost-key (earlier-cost-key! storage org-id property-id line year)
+              (js-await [{:keys [date text source-file recorded-at bank-account-id bank-transaction-id]} (booking-source entity)
+                         left    (if (and cost? moved?) (shares-without-cost! storage org-id entity) (js/Promise.resolve nil))
+                         arrived (shares-with-cost! storage org-id
+                                                    {:db/id (when cost? eid) :cost/property-id property-id :cost/line line
+                                                     :cost/year year :cost/value value}
+                                                    data)
+                         cost-key (if moved?
+                                    (earlier-cost-key! storage org-id property-id line year)
+                                    (js/Promise.resolve (:cost/schluessel entity)))
                          cost    (merge {:cost/property-id property-id :cost/line line :cost/year year
-                                         :cost/schluessel  cost-key}
+                                         :cost/schluessel  cost-key    :cost/value value}
                                         (if cost?
                                           (cond-> {:db/id eid} name (assoc :cost/name name))
                                           (cond-> {:db/type              "cost"
                                                    :cost/organization-id org-id
-                                                   :cost/name            (or text line)
-                                                   :cost/value           value}
+                                                   :cost/name            (or text line)}
                                             date            (assoc :cost/date date)
                                             source-file     (assoc :cost/source-file source-file)
                                             recorded-at     (assoc :cost/recorded-at recorded-at)

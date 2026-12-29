@@ -2,6 +2,7 @@
 // where they are assigned, and what assigning them elsewhere means.
 
 import { entityId, findByRef, refId, tenantName } from "./occupancy";
+import { isRefund } from "./costKey";
 import { isRentPayment, paymentsInMonth, tenantsBetween, tenantsInMonth, type RentSplit } from "./rentPayments";
 
 export type Category = "miete" | "nebenkosten" | "expense";
@@ -62,6 +63,21 @@ export function sameAssignment(a: Assignment, b: Assignment): boolean {
     : a.aptId === b.aptId && a.month === b.month;
 }
 
+/** What a booking adds to or takes from the account. Its bank entry knows the
+ *  direction best; without one, an expense may be an earlier import that did not
+ *  keep it, and counts as money out. */
+export function moneyIn(booking: Booking, entryAmount?: number): number {
+  const own = booking.kind === "expense" ? -booking.value : booking.value;
+  return entryAmount ? Math.sign(entryAmount) * Math.abs(own) : own;
+}
+
+/** The amount a booking gets as `category`: rent counts money in, an expense money out. */
+export function amountAs(category: Category, booking: Booking, entryAmount?: number): number {
+  if (category === "expense") return -moneyIn(booking, entryAmount);
+  if (booking.kind === "rent") return booking.value;
+  return entryAmount ? moneyIn(booking, entryAmount) : Math.abs(booking.value);
+}
+
 /** What is already recorded where a booking is about to go. */
 export function alreadyThere(target: Assignment, rentPayments: any[], costs: any[], bookingId?: string): any[] {
   if (!isComplete(target) || target.category === "nebenkosten") return [];
@@ -72,9 +88,11 @@ export function alreadyThere(target: Assignment, rentPayments: any[], costs: any
         && c.line === target.expenseLine && Number(c.year) === target.year);
 }
 
-/** How many apartments lose their stored share when this expense leaves its place. */
+/** How many apartments lose their stored share when this expense leaves its place.
+ *  Shares divide an expense, so neither a refund's leaving nor its staying matters. */
 export function sharesLostWithout(booking: Booking, apartments: any[], aptCosts: any[], costs: any[]): number {
-  if (booking.kind !== "expense" || alreadyThere(booking.assignment, [], costs, booking.id).length > 0) return 0;
+  if (booking.kind !== "expense" || isRefund(booking)
+    || alreadyThere(booking.assignment, [], costs, booking.id).some(c => !isRefund(c))) return 0;
   const { propertyId, expenseLine, year } = booking.assignment;
   const own = new Set(apartments.filter((a: any) => refId(a["property-id"]) === propertyId).map((a: any) => String(entityId(a))));
   return new Set(aptCosts

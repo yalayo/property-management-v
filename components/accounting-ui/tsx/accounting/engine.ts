@@ -173,8 +173,13 @@ export function deriveJournal(data: AccountingData, maxYear: number): JournalLin
   // ── Betriebskosten der Immobilie ──────────────────────────────────────────
   for (const c of data.allCosts) {
     const y = Number(c.year);
+    const value = num(c.value);
+    // Eine Rückzahlung (negativ) mindert das Aufwandskonto ihrer Ausgabe: Bank an Aufwand.
+    const paid = value < 0 && data.allCosts.find(e => num(e.value) >= 0 && e.line === c.line
+      && Number(e.year) === y && e["property-id"] === c["property-id"]);
+    const expense = expenseAccountFor(c.line, (paid || c).name);
     push({ id: `cost-${c.id}`, date: `${y}-12-31`, description: `${c.name ?? c.line ?? "Kosten"} ${y}`,
-           debit: expenseAccountFor(c.line, c.name), credit: "1800", amount: num(c.value),
+           debit: value < 0 ? "1800" : expense, credit: value < 0 ? expense : "1800", amount: Math.abs(value),
            sourceType: "cost", propertyId: c["property-id"] ? String(c["property-id"]) : undefined });
   }
 

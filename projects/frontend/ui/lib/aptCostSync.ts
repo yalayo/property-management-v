@@ -18,7 +18,7 @@
 // 2023, or a Wohnfläche edit made while viewing 2023). Marks expire after a
 // few minutes; they only need to survive until the store reloads.
 
-import { costFor, keyForMethod, lineMethodFor, methodForKey } from "./costKey";
+import { costFor, countedCosts, keyForMethod, lineMethodFor, methodForKey, propertyCostTotal } from "./costKey";
 import { apartmentPersonDays, propertyPersonDays, tenantPersonDays, type PropertyPersonDays } from "./personDays";
 
 type Tenant = any;
@@ -108,20 +108,6 @@ export type AptCostUpdate = {
   /** Change-specific key used to de-duplicate dispatches. */
   key: string;
 };
-
-/** Effective property cost total for a line/year: exact → latest past → earliest future. */
-function propertyCostTotal(propertyCosts: any[], lineKey: string, year: number): number | null {
-  const candidates = propertyCosts.filter((c: any) => c.line === lineKey);
-  if (candidates.length === 0) return null;
-  const exact = candidates.find((c: any) => Number(c.year) === year);
-  if (exact) return Number(exact.value);
-  const past = [...candidates]
-    .filter((c: any) => Number(c.year) < year)
-    .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0];
-  if (past) return Number(past.value);
-  const future = [...candidates].sort((a: any, b: any) => Number(a.year) - Number(b.year))[0];
-  return future ? Number(future.value) : null;
-}
 
 type Split = { verteiler: number; anteil: number };
 
@@ -369,9 +355,22 @@ export function costAllocation(input: AptCostSyncInput) {
     return { ...result, recalculated: recalculated.size, fixed: fixed.size, missing: [...missing] };
   };
 
-  /** The plan as extra fields for the create/update command of a cost. */
-  const commandFields = (change: CostChange) => {
-    const { allocations, removed } = plan(change);
+  /** What counts for a line and year once `change` is saved; `id` is the cost it replaces. */
+  const totalAfter = ({ propertyId, line, year, value }: CostChange, id?: string): number | null => {
+    const changed = { "property-id": propertyId, line, year, value };
+    const there = allCosts.filter((c: any) =>
+      String(c["property-id"]) === String(propertyId) && c.line === line && Number(c.year) === Number(year));
+    const after = there.some((c: any) => String(c.id) === id)
+      ? there.map((c: any) => String(c.id) === id ? { ...c, value } : c) : [...there, changed];
+    return countedCosts(after)[0]?.value ?? null;
+  };
+
+  /** The plan as extra fields for the create/update command of a cost; `id` is
+   *  the cost being changed, if there is one already. */
+  const commandFields = (change: CostChange, id?: string) => {
+    const total = totalAfter(change, id);
+    if (total == null) return { allocations: [], removedAllocations: [] };
+    const { allocations, removed } = plan({ ...change, value: Number(total) });
     return { allocations, removedAllocations: removed };
   };
 

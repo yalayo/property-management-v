@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Checkbox } from "../ui/checkbox";
 import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
-import { lineMethodFor } from "../../lib/costKey";
+import { countedCosts, isRefund, lineMethodFor } from "../../lib/costKey";
 import { propertyPersonDays } from "../../lib/personDays";
 import { isRentPayment, paymentsInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import AddPropertyDialog from "./AddPropertyDialog";
@@ -218,7 +218,7 @@ function computeTasks(
 
     // Still needed below to pick the apartment cost-allocation task type, even
     // when the billing checks themselves are suppressed.
-    const hasPropertyCosts = allCosts.some(c => String(c["property-id"]) === propId && Number(c.year) === year);
+    const hasPropertyCosts = allCosts.some(c => !isRefund(c) && String(c["property-id"]) === propId && Number(c.year) === year);
 
     // Property-level billing checks — only meaningful with at least one let unit
     if (propertyRented) {
@@ -232,7 +232,7 @@ function computeTasks(
       .filter((c: any) => String(c["property-id"]) === propId)
       .map((c: any) => c["expense-type-key"]);
     for (const key of mandatoryKeysForProperty) {
-      const hasValue = allCosts.some(c => String(c["property-id"]) === propId && Number(c.year) === year && c.line === key);
+      const hasValue = allCosts.some(c => !isRefund(c) && String(c["property-id"]) === propId && Number(c.year) === year && c.line === key);
       const et = expenseTypeByKey.get(key);
       check(hasValue, {
         id: `nk-${propId}-mandatory-${key}-${year}`,
@@ -301,7 +301,7 @@ function computeTasks(
       const allCostsCovered = hasPropertyCosts
         ? (() => {
             const propLines = allCosts
-              .filter(c => String(c["property-id"]) === propId && Number(c.year) === year)
+              .filter(c => !isRefund(c) && String(c["property-id"]) === propId && Number(c.year) === year)
               .map(c => String(c.line));
             const aptLines = new Set(
               allAptCosts
@@ -511,7 +511,7 @@ function PropertyCostsModal({ task, targetYear, expenseTypes, allCosts, allManda
   );
 
   const yearCosts = useMemo(
-    () => allCosts.filter(c => String(c["property-id"]) === task.propertyId && Number(c.year) === targetYear),
+    () => allCosts.filter(c => !isRefund(c) && String(c["property-id"]) === task.propertyId && Number(c.year) === targetYear),
     [allCosts, task.propertyId, targetYear]
   );
   const entryFor = (key: string) => yearCosts.find(c => c.line === key) ?? null;
@@ -675,7 +675,7 @@ function AptAllocationModal({ task, targetYear, allCosts, allAptCosts, propertie
       .map(c => String(c.line))
   );
   const costsOfProperty = allCosts.filter(c => String(c["property-id"]) === task.propertyId);
-  const propertyCosts = costsOfProperty
+  const propertyCosts = countedCosts(costsOfProperty)
     .filter(c => Number(c.year) === targetYear)
     .filter(c => !savedAptLines.has(String(c.line)));
   const property  = properties.find(p => String(p.id) === task.propertyId);

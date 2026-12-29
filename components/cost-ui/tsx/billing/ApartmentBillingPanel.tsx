@@ -7,7 +7,7 @@ import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
-import { lineMethodFor } from "../../lib/costKey";
+import { costLinesUntil, isRefund, lineMethodFor } from "../../lib/costKey";
 import { tenantPersonDays } from "../../lib/personDays";
 import { prepaymentInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
@@ -170,9 +170,7 @@ export default function ApartmentBillingPanel({
   // this apartment has explicitly skipped for this year (see ApartmentView.tsx's
   // Kosten tab): a skipped line doesn't show here or in the PDF, and doesn't count.
   const activeCostLines = useMemo(() => {
-    const keys = new Set<string>();
-    propertyCosts.forEach((c: any) => { if (Number(c.year) <= year) keys.add(c.line); });
-    return [...keys].filter(key => !isLineSkipped(aptCosts, key, year));
+    return costLinesUntil(propertyCosts, year).filter(key => !isLineSkipped(aptCosts, key, year));
   }, [propertyCosts, year, aptCosts]);
 
   // Paid months (rent payments) for this year
@@ -253,7 +251,7 @@ export default function ApartmentBillingPanel({
         .filter(o => String(o["apartment-id"]) === aptId && String(o["tenant-id"]) === tenantId)
         .map(o => Number(o.year));
       const priorYears = [...new Set([
-        ...propertyCosts.map((c: any) => Number(c.year)),
+        ...propertyCosts.filter(c => !isRefund(c)).map((c: any) => Number(c.year)),
         ...markerYears,
       ])]
         // A marker (manual or system) only applies to a year this tenant actually

@@ -845,6 +845,9 @@ const resources = {
       schluessel: "Key",
       anteil: "Share",
       fixedValue: "Enter fixed amount",
+      refund: "Refund, deducted",
+      refundWithoutCost: "Refund, not deducted yet: no cost entered for this year",
+      notCounted: "Further expense, not used in the statement",
       costKey: {
         label: "Split between the apartments by",
         mixed: "Different per apartment",
@@ -1057,6 +1060,7 @@ const resources = {
         origin: {
           total: "The whole building cost {{total}} for this.",
           receipt: "Receipt: {{receipt}}",
+          refunded: "A refund of {{amount}} has already been deducted.",
           carriedOver: "No amount has been entered for {{year}} yet. That is why the amount from {{costYear}} is used.",
         },
         why: {
@@ -1355,6 +1359,13 @@ const resources = {
       sharesRemoved_other: "The saved shares of {{count}} apartments for “{{type}}” {{year}} are removed as well.",
       becomesIncome: "Is then recorded as income of {{amount}}.",
       becomesExpense: "Is then recorded as an expense of {{amount}}.",
+      becomesRefund: "Is then recorded as a refund of {{amount}}.",
+      becomesPayout: "Is then recorded as a payout of {{amount}}.",
+      refund: "Refund",
+      refundLowers: "Refund: the cost of “{{type}}” {{year}} goes from {{before}} to {{after}}.",
+      refundConsumed: "This cost is split by consumption: please adjust the apartments' amounts yourself.",
+      refundWithoutExpense: "Refund: no expense is recorded for “{{type}}” {{year}} yet. The operating cost statement deducts the refund once there is one.",
+      refundAsExpense: "This refund was recorded as an additional expense. Click “Change” and then “Save” to deduct it from the costs.",
       rentExists: "A payment is already recorded for {{month}}: {{amount}}.",
       rentMarkedNotPaid: "{{month}} is marked as not paid. The mark is replaced by this payment.",
       replaceExisting: "Replace it",
@@ -2874,6 +2885,9 @@ const resources = {
       schluessel: "Schlüssel",
       anteil: "Anteil",
       fixedValue: "Fixbetrag eingeben",
+      refund: "Rückzahlung, abgezogen",
+      refundWithoutCost: "Rückzahlung, noch nicht abgezogen: keine Kosten für dieses Jahr eingetragen",
+      notCounted: "Weitere Ausgabe, zählt nicht in der Abrechnung",
       costKey: {
         label: "Verteilen nach",
         mixed: "Je Wohnung verschieden",
@@ -3086,6 +3100,7 @@ const resources = {
         origin: {
           total: "Das ganze Haus hat dafür {{total}} gekostet.",
           receipt: "Beleg: {{receipt}}",
+          refunded: "Eine Rückzahlung von {{amount}} ist schon abgezogen.",
           carriedOver: "Für {{year}} ist noch kein Betrag eingetragen. Deshalb wird der Betrag aus {{costYear}} verwendet.",
         },
         why: {
@@ -3384,6 +3399,13 @@ const resources = {
       sharesRemoved_other: "Die gespeicherten Anteile von {{count}} Wohnungen für „{{type}}“ {{year}} werden ebenfalls entfernt.",
       becomesIncome: "Wird dann als Einnahme von {{amount}} erfasst.",
       becomesExpense: "Wird dann als Ausgabe von {{amount}} erfasst.",
+      becomesRefund: "Wird dann als Rückzahlung von {{amount}} erfasst.",
+      becomesPayout: "Wird dann als Auszahlung von {{amount}} erfasst.",
+      refund: "Rückzahlung",
+      refundLowers: "Rückzahlung: Die Kosten für „{{type}}“ {{year}} sinken von {{before}} auf {{after}}.",
+      refundConsumed: "Diese Kosten werden nach Verbrauch verteilt: Bitte passen Sie die Beträge der Wohnungen selbst an.",
+      refundWithoutExpense: "Rückzahlung: Für „{{type}}“ {{year}} ist noch keine Ausgabe erfasst. Die Nebenkostenabrechnung zieht die Rückzahlung ab, sobald es eine gibt.",
+      refundAsExpense: "Diese Rückzahlung wurde als zusätzliche Ausgabe erfasst. Klicken Sie auf „Ändern“ und dann auf „Speichern“, um sie von den Kosten abzuziehen.",
       rentExists: "Für {{month}} ist bereits eine Zahlung erfasst: {{amount}}.",
       rentMarkedNotPaid: "{{month}} ist als nicht bezahlt markiert. Die Markierung wird durch diese Zahlung ersetzt.",
       replaceExisting: "Vorhandene ersetzen",

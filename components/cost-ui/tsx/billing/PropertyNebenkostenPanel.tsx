@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { expenseTypeName } from "../../lib/expenseTypeName";
-import { COST_KEYS, costFor, keyForMethod } from "../../lib/costKey";
+import { COST_KEYS, costFor, countedCosts, isRefund, keyForMethod } from "../../lib/costKey";
 import type { AptCostUpdate, CostAllocation } from "../../lib/aptCostSync";
 import PersonDaysSummary from "./PersonDaysSummary";
 
@@ -96,11 +96,16 @@ export default function PropertyNebenkostenPanel({
 
   const costLines: CostLine[] = expenseTypes;
   const yearCostEntries = costs.filter((c: any) => Number(c.year) === year);
-  const savedKeys = yearCostEntries.map((c: any) => c.line as string);
-  const entryFor = (key: string) => yearCostEntries.find((c: any) => c.line === key) ?? null;
+  const expenses = yearCostEntries.filter((c: any) => !isRefund(c));
+  const savedKeys = [...new Set(expenses.map((c: any) => c.line as string))];
+  const entryFor = (key: string) => expenses.find((c: any) => c.line === key) ?? null;
+  /** What else is recorded for a line: refunds, and expenses the statement does not use. */
+  const furtherFor = (key: string) => yearCostEntries.filter((c: any) => c.line === key && c !== entryFor(key));
+  const total = countedCosts(yearCostEntries).reduce((sum: number, c: any) => sum + (Number(c.value) || 0), 0);
+  const looseRefunds = yearCostEntries.filter((c: any) => isRefund(c) && !savedKeys.includes(c.line));
   const prevEntryFor = (key: string) =>
     [...costs]
-      .filter((c: any) => c.line === key && Number(c.year) < year)
+      .filter((c: any) => c.line === key && Number(c.year) < year && !isRefund(c))
       .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0] ?? null;
 
   // null: the apartments currently use different keys.
@@ -194,6 +199,18 @@ export default function PropertyNebenkostenPanel({
   };
 
   if (costLines.length === 0) return null;
+
+  const furtherRow = (c: any, note: string) => (
+    <div key={c.id} className="flex items-center gap-3 pt-1 pl-4 text-xs text-muted-foreground">
+      <span className="flex-1 min-w-0 truncate" title={c.name}>{note}{c.name && ` · ${c.name}`}</span>
+      <span className="tabular-nums text-right w-28 text-sm">{isRefund(c) ? "−" : ""}€{formatEur(Math.abs(Number(c.value)))}</span>
+      <span className="w-7 shrink-0" />
+      <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" title={tCommon("delete")} aria-label={tCommon("delete")}
+        disabled={costsSaving || isReadOnly} onClick={() => { onDeleteCost?.(c.id); toast({ title: tCommon("deleted") }); }}>
+        <Trash2 className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  );
 
   const outdated = costAllocation?.outdatedPersons(String(property.id), year);
 
@@ -326,11 +343,7 @@ export default function PropertyNebenkostenPanel({
             </Popover>
           )}
 
-          {activeLines.length > 0 && (() => {
-            const savedTotal = activeLines.reduce((sum, line) => {
-              const entry = entryFor(line.key);
-              return sum + (entry ? Number(entry.value) : 0);
-            }, 0);
+          {activeLines.length + looseRefunds.length > 0 && (() => {
             return (
               <Card>
                 <CardContent className="p-0">
@@ -409,6 +422,7 @@ export default function PropertyNebenkostenPanel({
                           </>
                         ) : null}
                       </div>
+                      {entry && furtherFor(line.key).map((c: any) => furtherRow(c, t(isRefund(c) ? "refund" : "notCounted")))}
                       {keyChange && (() => {
                         const { schluessel, plan, blocked } = keyChange;
                         const consumed = schluessel === "Verbraucht";
@@ -429,9 +443,18 @@ export default function PropertyNebenkostenPanel({
                       </div>
                     );
                   })}
+                  {looseRefunds.map((c: any) => {
+                    const type = costLines.find(l => l.key === c.line);
+                    return (
+                      <div key={c.id} className="px-4 py-3 text-sm border-b last:border-b-0">
+                        <span className="font-medium">{type ? expenseTypeName(type, i18n.language) : c.line}</span>
+                        {furtherRow(c, t("refundWithoutCost"))}
+                      </div>
+                    );
+                  })}
                   <div className="flex items-center gap-3 px-4 py-3 text-sm border-t bg-muted/40">
                     <span className="flex-1 font-semibold">{tCommon("total", { defaultValue: "Total" })}</span>
-                    <span className="tabular-nums text-right w-28 font-semibold">€{formatEur(savedTotal)}</span>
+                    <span className="tabular-nums text-right w-28 font-semibold">€{formatEur(total)}</span>
                     <span className="w-[3.5rem]" />
                   </div>
                 </CardContent>

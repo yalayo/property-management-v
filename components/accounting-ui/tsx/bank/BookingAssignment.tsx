@@ -11,10 +11,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { formatDate } from "../../lib/date";
-import { entityId, findByRef, tenantName } from "../../lib/occupancy";
+import { countedCosts, isRefund, lineMethodFor } from "../../lib/costKey";
+import { entityId, findByRef, refId, tenantName } from "../../lib/occupancy";
 import { checkRent, type RentSplit } from "../../lib/rentPayments";
 import {
-  alreadyThere, apartmentOptions, isComplete, occupantsAt, ownSplit, sameAssignment, sharesLostWithout,
+  alreadyThere, amountAs, apartmentOptions, isComplete, occupantsAt, ownSplit, sameAssignment, sharesLostWithout,
   type Assignment, type Booking, type Category,
 } from "../../lib/bookings";
 
@@ -172,11 +173,39 @@ export const parseEuro = (text: string): number => {
 
 export type SaveChoice = { replaces?: string; split?: RentSplit };
 
+/** What a refund is deducted from, before it is saved. */
+function RefundNote({ target, amount, context, bookingId }: { target: Assignment; amount: number; context: BookingContext; bookingId?: string }) {
+  const { t, i18n } = useTranslation("bank");
+  const others = context.costs.filter((c: any) => refId(c["property-id"]) === target.propertyId && String(entityId(c)) !== bookingId);
+  const line = target.expenseLine;
+  const cost = countedCosts(others.filter((c: any) => c.line === line && Number(c.year) === target.year))[0];
+  const type = lineName(context, line, i18n.language);
+  if (!cost) return <Warning text={t("refundWithoutExpense", { type, year: target.year })} />;
+  const before = Number(cost.value), after = Math.round((before - amount) * 100) / 100;
+  const consumed = lineMethodFor(others, line, target.year, context.expenseTypes.find(et => et.key === line)?.["distribution-method"]) === "consumed";
+  return (
+    <p className="text-xs text-muted-foreground">
+      {t("refundLowers", { type, year: target.year, before: signedEuro(before), after: signedEuro(after) })}
+      {consumed && ` ${t("refundConsumed")}`}
+    </p>
+  );
+}
+
+const signedEuro = (v: number) => `${v < 0 ? "−" : ""}${formatAmount(v)}`;
+
+function Warning({ text }: { text: string }) {
+  return (
+    <p className="flex items-start gap-1.5 text-xs text-amber-700">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px" /><span>{text}</span>
+    </p>
+  );
+}
+
 /** Points out what is already recorded at the chosen place, divides a rent into
  *  Kaltmiete and prepayment, and only lets a rent that differs from the agreed
  *  one be saved once the user has agreed. */
 export function SaveAssignment({ target, value, booking, context, disabled, unchanged, onSave, children }: {
-  target: Assignment; value: number; booking?: Booking; context: BookingContext;
+  target: Assignment; /** Money in, or out if negative. */ value: number; booking?: Booking; context: BookingContext;
   disabled?: boolean; unchanged?: boolean; onSave: (choice: SaveChoice) => void; children?: React.ReactNode;
 }) {
   const { t, i18n } = useTranslation("bank");
@@ -187,7 +216,10 @@ export function SaveAssignment({ target, value, booking, context, disabled, unch
   const [agreedTo, setAgreedTo] = useState<string | null>(null);
 
   const line = { ...target, expenseLine: target.expenseLine || DEFAULT_LINE };
-  const existing = alreadyThere(line, context.rentPayments, context.costs, booking?.id);
+  const isExpense = target.category === "expense";
+  const isMoneyBack = isExpense && value > 0;
+  const existing = isMoneyBack ? []
+    : alreadyThere(line, context.rentPayments, context.costs, booking?.id).filter(e => !isExpense || !isRefund(e));
   const isRent = target.category === "miete" && isComplete(target);
   const notPaid = isRent && existing.length === 1 && existing[0]["not-paid"];
   const asks = isRent && existing.length === 1 && !notPaid;
@@ -219,14 +251,11 @@ export function SaveAssignment({ target, value, booking, context, disabled, unch
 
   const month = `${monthLabel(target.month, i18n.language, "long")} ${target.year}`;
   const signed = (v: number) => `${v < 0 ? "−" : "+"}${formatAmount(v)}`;
-  const warning = (text: string) => (
-    <p className="flex items-start gap-1.5 text-xs text-amber-700">
-      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px" /><span>{text}</span>
-    </p>
-  );
+  const warning = (text: string) => <Warning text={text} />;
 
   return (
-    <div className={cn("space-y-2", existing.length > 0 || isRent ? "w-full" : "ml-auto")}>
+    <div className={cn("space-y-2", existing.length > 0 || isRent || (isMoneyBack && isComplete(target)) ? "w-full" : "ml-auto")}>
+      {isMoneyBack && isComplete(target) && <RefundNote target={line} amount={value} context={context} bookingId={booking?.id} />}
       {existing.length > 0 && warning(target.category === "expense"
         ? t("expenseExists", { type: lineName(context, line.expenseLine, i18n.language), year: target.year, amount: existing.map(e => formatAmount(Number(e.value))).join(" + ") })
         : t(notPaid ? "rentMarkedNotPaid" : "rentExists", { month, amount: existing.map(e => formatAmount(Number(e.value))).join(" + ") }))}
@@ -312,8 +341,9 @@ function useTargetText() {
 }
 
 /** Where a saved booking is assigned, with the means to correct it. */
-export default function BookingAssignment({ booking, context, readOnly, onReassign, onUnassign }: {
-  booking: Booking; context: BookingContext; readOnly?: boolean;
+export default function BookingAssignment({ booking, entryAmount, context, readOnly, onReassign, onUnassign }: {
+  booking: Booking; /** The bank entry it was made from, if that is kept. */ entryAmount?: number;
+  context: BookingContext; readOnly?: boolean;
   onReassign?: (data: any) => Promise<unknown> | void;
   onUnassign?: (kind: Booking["kind"], id: string) => Promise<unknown> | void;
 }) {
@@ -328,8 +358,13 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
 
   const lostShares = mode === "view" ? 0 : sharesLostWithout(booking, context.apartments, context.aptCosts, context.costs);
   const from = booking.assignment;
-  const unchanged = sameAssignment(draft, from);
-  const leaves = mode === "remove" || !unchanged;
+  const stays = sameAssignment(draft, from);
+  const leaves = mode === "remove" || !stays;
+  const amount = amountAs(draft.category, booking, entryAmount);
+  const moneyInDraft = draft.category === "expense" ? -amount : amount;
+  // Imported before refunds were told apart from expenses.
+  const wrongWay = booking.kind === "expense" && amountAs("expense", booking, entryAmount) !== booking.value;
+  const unchanged = stays && !wrongWay;
   const kindChanges = (draft.category === "expense") !== (booking.kind === "expense");
 
   const run = async (action: () => Promise<unknown> | void, done: string) => {
@@ -358,7 +393,7 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
     // An expense entered by hand is named after its type; the text from the bank stays.
     const named = booking.kind === "expense" && booking.description === lineName(context, from.expenseLine, i18n.language);
     return run(() => onReassign?.({
-      id: booking.id, to: "expense", propertyId: draft.propertyId, line, year: draft.year, value: booking.value,
+      id: booking.id, to: "expense", propertyId: draft.propertyId, line, year: draft.year, value: amount,
       ...(named ? { name: lineName(context, line, i18n.language) } : {}),
     }), t("reassigned"));
   };
@@ -369,6 +404,7 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
         <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate" title={targetText(from, context)}>
           {targetText(from, context)}
+          {booking.kind === "expense" && isRefund(booking) && <span className="text-green-700"> · {t("refund")}</span>}
           {from.category === "miete" && (division
             ? <span className="text-muted-foreground"> · {t("divided", { kalt: formatAmount(division.kaltmiete), nk: formatAmount(division.nebenkostenWarm) })}</span>
             : <span className="text-amber-700"> · {t("notDivided")}</span>)}
@@ -391,6 +427,8 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
         )}
       </div>
 
+      {wrongWay && mode === "view" && <Warning text={t("refundAsExpense")} />}
+
       {mode !== "view" && (
         <div className="rounded-md border bg-muted/30 p-3 space-y-2">
           {mode === "edit" ? (
@@ -401,7 +439,8 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
               </div>
               {kindChanges && (
                 <p className="text-xs text-muted-foreground">
-                  {t(draft.category === "expense" ? "becomesExpense" : "becomesIncome", { amount: formatAmount(booking.value) })}
+                  {t(draft.category === "expense" ? (moneyInDraft > 0 ? "becomesRefund" : "becomesExpense")
+                    : moneyInDraft < 0 ? "becomesPayout" : "becomesIncome", { amount: formatAmount(amount) })}
                 </p>
               )}
             </>
@@ -416,7 +455,7 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
             </p>
           )}
           {mode === "edit" ? (
-            <SaveAssignment target={draft} value={booking.value} booking={booking} context={context} disabled={busy} unchanged={unchanged} onSave={save}>
+            <SaveAssignment target={draft} value={moneyInDraft} booking={booking} context={context} disabled={busy} unchanged={unchanged} onSave={save}>
               <Button variant="ghost" size="sm" className="h-7 px-3 text-xs" disabled={busy} onClick={() => setMode("view")}>
                 {tCom("cancel")}
               </Button>

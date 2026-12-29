@@ -58,6 +58,7 @@ export function originTexts(line: ExplainedLine, year: number, { t, has }: Texts
   return [
     ...(has(`what.${line.key}`) ? [t(`what.${line.key}`)] : []),
     ...(line.total != null ? [t("origin.total", { total: eur(line.total) })] : []),
+    ...(line.refunded > 0 ? [t("origin.refunded", { amount: eur(line.refunded) })] : []),
     ...(line.receipt ? [t("origin.receipt", { receipt: line.receipt })] : []),
     ...(line.costYear != null && line.costYear !== year
       ? [t("origin.carriedOver", { year, costYear: line.costYear })] : []),

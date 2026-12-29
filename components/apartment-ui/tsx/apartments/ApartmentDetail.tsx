@@ -11,7 +11,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { expenseTypeName } from "../../lib/expenseTypeName";
-import { costFor } from "../../lib/costKey";
+import { costFor, propertyCostTotal } from "../../lib/costKey";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
@@ -198,19 +198,7 @@ export default function ApartmentDetail({
     return allCosts.filter((c: any) => String(c["property-id"]) === String(apartment["property-id"]));
   }, [allCosts, apartment?.["property-id"]]);
 
-  const getPropertyCostTotal = (lineKey: string): number | null => {
-    const candidates = propertyCosts.filter((c: any) => c.line === lineKey);
-    if (candidates.length === 0) return null;
-    const exact = candidates.find((c: any) => Number(c.year) === year);
-    if (exact) return Number(exact.value);
-    const past = [...candidates]
-      .filter((c: any) => Number(c.year) < year)
-      .sort((a: any, b: any) => Number(b.year) - Number(a.year))[0];
-    if (past) return Number(past.value);
-    const future = [...candidates]
-      .sort((a: any, b: any) => Number(a.year) - Number(b.year))[0];
-    return future ? Number(future.value) : null;
-  };
+  const getPropertyCostTotal = (lineKey: string) => propertyCostTotal(propertyCosts, lineKey, year);
 
   const calculateShare = (lineKey: string, verteilerStr: string, anteilStr: string): string => {
     const propTotal = getPropertyCostTotal(lineKey);

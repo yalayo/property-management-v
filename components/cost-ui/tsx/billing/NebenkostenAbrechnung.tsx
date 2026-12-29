@@ -9,7 +9,7 @@ import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
 import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
-import { lineMethodFor } from "../../lib/costKey";
+import { costLinesUntil, isRefund, lineMethodFor } from "../../lib/costKey";
 import { tenantPersonDays } from "../../lib/personDays";
 import { prepaymentInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import {
@@ -183,13 +183,9 @@ export default function NebenkostenAbrechnung({
 
   // Active cost lines for selected property: unique keys that have been entered (any year ≤ selected)
   const activeCostLines = useMemo(() => {
-    const keys = new Set<string>();
-    propertyCosts.forEach((c: any) => {
-      if (Number(c.year) <= year) keys.add(c.line);
-    });
     // A line the selected apartment has explicitly skipped for this year doesn't
     // show here or in the PDF, and doesn't count toward any total.
-    return [...keys].filter(key => !isLineSkipped(aptCosts, key, year));
+    return costLinesUntil(propertyCosts, year).filter(key => !isLineSkipped(aptCosts, key, year));
   }, [propertyCosts, year, aptCosts]);
 
   // Holds an aptId/tenantId to pre-select after the property-change effect resets that state —
@@ -371,7 +367,7 @@ export default function NebenkostenAbrechnung({
         .filter(o => String(o["apartment-id"]) === selectedAptId && String(o["tenant-id"]) === tenantId)
         .map(o => Number(o.year));
       const priorYears = [...new Set([
-        ...propertyCosts.map((c: any) => Number(c.year)),
+        ...propertyCosts.filter((c: any) => !isRefund(c)).map((c: any) => Number(c.year)),
         ...markerYears,
       ])]
         // A marker (manual or system) only applies to a year this tenant actually
