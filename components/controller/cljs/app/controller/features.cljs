@@ -166,6 +166,7 @@
    :create-property-cashflow-entry    "section-controlling"
    :delete-property-cashflow-entry    "section-controlling"
    ;; section-bank
+   :reassign-booking               "section-bank"
    :create-bank-account            "section-bank"
    :update-bank-account            "section-bank"
    :delete-bank-account            "section-bank"
@@ -211,7 +212,7 @@
   (merge
    (zipmap [:create-cost :update-cost :delete-cost
             :create-apartment-cost :update-apartment-cost :delete-apartment-cost
-            :create-rent-payment :update-rent-payment :delete-rent-payment
+            :create-rent-payment :update-rent-payment :delete-rent-payment :reassign-booking
             :create-garage-payment :delete-garage-payment
             :create-residents-count-change :delete-residents-count-change
             :upsert-tenant-miete :delete-tenant-miete

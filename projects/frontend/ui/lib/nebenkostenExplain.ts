@@ -10,6 +10,7 @@ import {
   tenantDisplayName,
 } from "./nebenkostenCalc";
 import type { TenantLine } from "./nebenkostenCalc";
+import { prepaymentInMonth, recordedRentMonths } from "./rentPayments";
 
 export type Basis =
   | "area" | "persons" | "units" | "mea"  // split by a key
@@ -277,12 +278,12 @@ export function buildNkExplanation(input: ExplanationInput): { model: NkExplanat
 
   const payments = rentPayments.filter((r: any) =>
     Number(r.year) === year && String(r["apartment-id"]) === idOf(apartment));
+  const recordedMonths = recordedRentMonths(payments, year);
   const prepayments = tenantActiveMonthsFor(tenant, year).map(month => {
-    const payment = payments.find((r: any) => Number(r.month) === month);
     return {
       month,
-      recorded: !!payment,
-      amount: payment && !payment["not-paid"] ? Number(payment["nebenkosten-warm"] ?? 0) : 0,
+      recorded: recordedMonths.has(month),
+      amount: prepaymentInMonth(payments, year, month),
     };
   });
 

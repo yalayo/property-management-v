@@ -9,6 +9,7 @@ import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { lineMethodFor } from "../../lib/costKey";
 import { tenantPersonDays } from "../../lib/personDays";
+import { prepaymentInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import { generateBillingPdf, downloadPdf } from "./pdfGenerator";
 import type { CostLineItem } from "./pdfGenerator";
 import NebenkostenErklaerung from "./NebenkostenErklaerung";
@@ -176,7 +177,7 @@ export default function ApartmentBillingPanel({
 
   // Paid months (rent payments) for this year
   const paidMonths = useMemo(
-    () => new Set(rentPayments.filter((r: any) => Number(r.year) === year).map((r: any) => Number(r.month))),
+    () => recordedRentMonths(rentPayments, year),
     [rentPayments, year]
   );
 
@@ -207,11 +208,7 @@ export default function ApartmentBillingPanel({
       const proratedTotal = costBreakdown.reduce((sum, { share }) => sum + share, 0);
       const prepayment = months
         .filter(m => paidMonths.has(m))
-        .reduce((sum, m) => {
-          const pmt = rentPayments.find((r: any) => Number(r.year) === year && Number(r.month) === m);
-          if (pmt?.["not-paid"]) return sum;
-          return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
-        }, 0);
+        .reduce((sum, m) => sum + prepaymentInMonth(rentPayments, year, m), 0);
       const net = proratedTotal - prepayment;
       const canGenerate = hasIban && missingCostLines.length === 0 && missingMonths.length === 0;
       return { tenant, days, ratio, months, missingMonths, costBreakdown, proratedTotal, prepayment, net, canGenerate };

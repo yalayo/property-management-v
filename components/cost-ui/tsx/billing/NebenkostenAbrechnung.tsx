@@ -11,6 +11,7 @@ import { formatDate } from "../../lib/date";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { lineMethodFor } from "../../lib/costKey";
 import { tenantPersonDays } from "../../lib/personDays";
+import { prepaymentInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import {
   isLeapYear, tenantDaysInYear, tenantActiveMonthsFor, effectiveCostVal as effectiveCostValue, isLineSkipped, resolveTenantLine,
   calcLineShare, displayVerteilerFor, displaySchluesselFor, displayAnteilFor,
@@ -290,11 +291,7 @@ export default function NebenkostenAbrechnung({
 
   // Rent payment months present in the selected year for the selected apartment
   const paidMonths = useMemo(
-    () => new Set(
-      rentPayments
-        .filter((r: any) => Number(r.year) === year && (!selectedAptId || String(r["apartment-id"]) === selectedAptId))
-        .map((r: any) => Number(r.month))
-    ),
+    () => recordedRentMonths(rentPayments, year, selectedAptId || undefined),
     [rentPayments, year, selectedAptId]
   );
 
@@ -346,11 +343,7 @@ export default function NebenkostenAbrechnung({
 
       const prepayment = months
         .filter(m => paidMonths.has(m))
-        .reduce((sum, m) => {
-          const pmt = rentPayments.find((r: any) => Number(r.year) === year && Number(r.month) === m);
-          if (pmt?.["not-paid"]) return sum;
-          return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
-        }, 0);
+        .reduce((sum, m) => sum + prepaymentInMonth(rentPayments, year, m, selectedAptId || undefined), 0);
       const net = proratedTotal - prepayment;
 
       const canGenerate = hasIban && missingCostLines.length === 0 && missingMonths.length === 0;

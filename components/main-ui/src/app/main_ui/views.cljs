@@ -388,7 +388,7 @@
                                                                                     (some? (:nebenkostenWarm d))  (assoc :nebenkosten-warm (:nebenkostenWarm d))
                                                                                     (some? (:notPaid d))          (assoc :not-paid (:notPaid d)))])))
                                                :on-delete-rent-payment      (fn [id]
-                                                                              (re-frame/dispatch [::rent-events/delete-rent-payment id]))
+                                                                              (rent-events/booking-command+ :delete-rent-payment {:id id}))
                                                :tenant-mieten               (clj->js tenant-mieten)
                                                :miete-saving?               miete-saving?
                                                :on-upsert-tenant-miete      (fn [data]
@@ -516,31 +516,64 @@
            :onAssignPayment    (when can-create?
                                  (fn [data]
                                    (let [d (js->clj data :keywordize-keys true)]
-                                     (re-frame/dispatch
-                                      [::rent-events/create-rent-payment
-                                       (cond-> {:apartment-id  (:apartmentId d)
-                                                :year          (:year d)
-                                                :month         (:month d)
-                                                :value         (:value d)
-                                                :date          (:date d)
-                                                :description   (:description d)
-                                                :payment-type  (:type d)
-                                                :source-file   (:sourceFile d)
-                                                :recorded-at   (:recordedAt d)}
-                                         (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d)))]))))
+                                     (rent-events/booking-command+
+                                      :create-rent-payment
+                                      (cond-> {:apartment-id  (:apartmentId d)
+                                               :year          (:year d)
+                                               :month         (:month d)
+                                               :value         (:value d)
+                                               :date          (:date d)
+                                               :description   (:description d)
+                                               :payment-type  (:type d)
+                                               :source-file   (:sourceFile d)
+                                               :recorded-at   (:recordedAt d)}
+                                        (:kaltmiete d)       (assoc :kaltmiete (:kaltmiete d)
+                                                                    :nebenkosten-warm (:nebenkostenWarm d))
+                                        (:replaces d)        (assoc :replaces (:replaces d))
+                                        (:bankAccountId d)   (assoc :bank-account-id (:bankAccountId d)))))))
            :onRecordExpense    (when can-create?
                                  (fn [data]
                                    (let [d (js->clj data :keywordize-keys true)]
-                                     (re-frame/dispatch
-                                      [::cost-events/create-cost
-                                       (cond-> {:property-id (:propertyId d)
-                                                :line        (or (not-empty (:expenseLine d)) "sonstige")
-                                                :name        (:description d)
-                                                :year        (:year d)
-                                                :value       (:value d)
-                                                :source-file (:sourceFile d)
-                                                :recorded-at (:recordedAt d)}
-                                         (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d)))]))))
+                                     (rent-events/booking-command+
+                                      :create-cost
+                                      (cond-> {:property-id         (:propertyId d)
+                                               :line                (or (not-empty (:expenseLine d)) "sonstige")
+                                               :name                (:description d)
+                                               :year                (:year d)
+                                               :value               (:value d)
+                                               :date                (:date d)
+                                               :source-file         (:sourceFile d)
+                                               :recorded-at         (:recordedAt d)
+                                               :allocations         (:allocations d)
+                                               :removed-allocations (:removedAllocations d)}
+                                        (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d)))))))
+           :onReassignBooking  (when can-create?
+                                 (fn [data]
+                                   (let [d (js->clj data :keywordize-keys true)]
+                                     (rent-events/booking-command+
+                                      :reassign-booking
+                                      (if (= "rent" (:to d))
+                                        {:id               (:id d)
+                                         :to               "rent"
+                                         :apartment-id     (:apartmentId d)
+                                         :year             (:year d)
+                                         :month            (:month d)
+                                         :payment-type     (:paymentType d)
+                                         :kaltmiete        (:kaltmiete d)
+                                         :nebenkosten-warm (:nebenkostenWarm d)
+                                         :replaces         (:replaces d)}
+                                        {:id                  (:id d)
+                                         :to                  "expense"
+                                         :property-id         (:propertyId d)
+                                         :line                (:line d)
+                                         :year                (:year d)
+                                         :name                (:name d)
+                                         :allocations         (:allocations d)
+                                         :removed-allocations (:removedAllocations d)})))))
+           :onUnassignBooking  (when can-create?
+                                 (fn [kind id]
+                                   (rent-events/booking-command+
+                                    (if (= "rent" kind) :delete-rent-payment :delete-cost) {:id id})))
            :tenantsView        (r/as-element [tenant-ui/component {:apartments     all-apartments
                                                                        :properties     properties
                                                                        :garages        all-garages

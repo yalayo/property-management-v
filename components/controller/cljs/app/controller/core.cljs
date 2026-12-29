@@ -1575,21 +1575,26 @@
   as :cost/schluessel; without it the expense type's method applies."
   #{"Wohnfläche" "Anzahl Personen" "Wohneinheiten" "MEA" "Verbraucht"})
 
+(defn- shares-of-cost!
+  "The apartments' stored shares of a property's cost line in one year."
+  [storage org-id {:keys [property-id line year]}]
+  (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id property-id]]})
+             ac-eids  ((:q storage) {:where [['?e :apartment-cost/line            line]
+                                             ['?e :apartment-cost/year            year]
+                                             ['?e :apartment-cost/organization-id org-id]]})
+             entries  (pull-many+ storage (vec ac-eids) '[*])]
+            (let [apt-ids (into #{} (map str) apt-eids)]
+              (filterv #(contains? apt-ids (str (:apartment-cost/apartment-id %))) entries))))
+
 (defn- allocation-changes!
   "What a changed property cost means for the apartments' stored shares of that
   line and year: {:txns [...] :removed [eid ...]}. The client computes the
   shares (`allocations`, `removed-allocations`); a stored share it did not
   mention is recomputed here from its own Verteiler/Anteil. Only entries of
   this property are ever touched, whatever ids the client sends."
-  [storage org-id {:keys [property-id line year value]} {:keys [allocations removed-allocations]}]
-  (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id property-id]]})
-             ac-eids  ((:q storage) {:where [['?e :apartment-cost/line            line]
-                                             ['?e :apartment-cost/year            year]
-                                             ['?e :apartment-cost/organization-id org-id]]})
-             entries  (pull-many+ storage (vec ac-eids) '[*])]
-            (let [apt-ids  (into #{} (map str) apt-eids)
-                  entries  (filter #(contains? apt-ids (str (:apartment-cost/apartment-id %))) entries)
-                  removed? (into #{} (map str) removed-allocations)
+  [storage org-id {:keys [value] :as cost} {:keys [allocations removed-allocations]}]
+  (js-await [entries (shares-of-cost! storage org-id cost)]
+            (let [removed? (into #{} (map str) removed-allocations)
                   by-id    (into {} (map (juxt (comp str :id) identity)) allocations)]
               {:removed (into [] (comp (map :db/id) (filter #(removed? (str %)))) entries)
                :txns
@@ -1612,6 +1617,28 @@
 (defn- excise-all! [storage eids]
   (js/Promise.all (into-array (map (fn [eid] ((:excise! storage) eid nil)) eids))))
 
+(defn- cost-place [cost]
+  {:property-id (:cost/property-id cost) :line (:cost/line cost) :year (:cost/year cost)})
+
+(defn- costs-at!
+  "The costs recorded for one property, line and year, oldest first."
+  [storage org-id {:keys [property-id] :as place}]
+  (js-await [eids  ((:find-by-attr storage) :cost/property-id property-id)
+             costs (pull-many+ storage (vec eids) '[*])]
+            (filterv #(and (= org-id (:cost/organization-id %)) (= place (cost-place %))) costs)))
+
+(defn- shares-without-cost!
+  "What taking `cost` away from its place means for the apartments' shares
+  there, in the shape of allocation-changes!. They have nothing left to divide
+  and go too, unless another cost of that line and year remains: then they are
+  recalculated for that one."
+  [storage org-id cost]
+  (js-await [costs (costs-at! storage org-id (cost-place cost))]
+            (if-let [remaining (first (remove #(= (:db/id cost) (:db/id %)) costs))]
+              (allocation-changes! storage org-id (assoc (cost-place cost) :value (:cost/value remaining)) nil)
+              (js-await [shares (shares-of-cost! storage org-id (cost-place cost))]
+                        {:txns [] :removed (mapv :db/id shares)}))))
+
 (defn- earlier-cost-key!
   "The key of the latest earlier cost for the same property and line, so that a
   new year keeps being split the same way."
@@ -1629,11 +1656,12 @@
 (defn- handle-create-cost! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [property-id line name year value source-file recorded-at bank-account-id schluessel]} data]
+      (let [{:keys [property-id line name year value date source-file recorded-at bank-account-id schluessel]} data]
         (if (and (some? schluessel) (not (contains? cost-keys schluessel)))
           {:error :invalid-schluessel}
           (js-await [cost-key (or schluessel (earlier-cost-key! storage org-id property-id line year))
-                     {:keys [txns removed]} (allocation-changes! storage org-id data data)
+                     already  (costs-at! storage org-id (select-keys data [:property-id :line :year]))
+                     {:keys [txns removed]} (when (empty? already) (allocation-changes! storage org-id data data))
                      {:keys [tx-id entity-ids]}
                      ((:transact! storage)
                       [(cond-> {:db/type              "cost"
@@ -1644,6 +1672,7 @@
                                 :cost/year             year
                                 :cost/value            value}
                          (some? cost-key)        (assoc :cost/schluessel cost-key)
+                         (some? date)            (assoc :cost/date date)
                          (some? source-file)     (assoc :cost/source-file source-file)
                          (some? recorded-at)     (assoc :cost/recorded-at recorded-at)
                          (some? bank-account-id) (assoc :cost/bank-account-id bank-account-id))]
@@ -1688,29 +1717,12 @@
         (js-await [entity ((:pull storage) eid '*)]
                   (if (not= (:cost/organization-id entity) org-id)
                     {:error :not-found}
-                    ;; Once the property-level cost line is gone, every per-apartment
-                    ;; allocation derived from it (verteiler/anteil/value computed
-                    ;; against it, whether an apartment-level base entry or a
-                    ;; tenant-specific override) is stale data with nothing left to
-                    ;; back it — excise it too, scoped to this property's apartments
-                    ;; and this exact line/year, so the Nebenkosten share folded into
-                    ;; Objekt-Controlling's expenses (apartment-annual-nk-share above)
-                    ;; and every other reader of apartment-cost drop it automatically.
-                    (let [property-id (:cost/property-id entity)
-                          line        (:cost/line entity)
-                          year        (:cost/year entity)]
-                      (js-await [apt-eids   ((:q storage) {:where [['?e :apartment/property-id property-id]]})
-                                 ac-eids    ((:q storage) {:where [['?e :apartment-cost/line            line]
-                                                                    ['?e :apartment-cost/year            year]
-                                                                    ['?e :apartment-cost/organization-id org-id]]})
-                                 ac-entries (pull-many+ storage (vec ac-eids) '[*])]
-                                (let [apt-id-set (into #{} (map str) apt-eids)
-                                      stale      (filter #(contains? apt-id-set (str (:apartment-cost/apartment-id %)))
-                                                          ac-entries)]
-                                  (js-await [_ ((:excise! storage) eid nil)
-                                             _ (js/Promise.all
-                                                (into-array (map (fn [c] ((:excise! storage) (:db/id c) nil)) stale)))]
-                                            {:ok true :removed-apartment-costs (count stale)}))))))))))
+                    ;; The apartments' shares go with it, so that every reader of
+                    ;; apartment-cost (e.g. apartment-annual-nk-share above) drops them.
+                    (js-await [{:keys [txns removed]} (shares-without-cost! storage org-id entity)
+                               _ (when (seq txns) ((:transact! storage) txns nil))
+                               _ (excise-all! storage (cons eid removed))]
+                              {:ok true :removed-apartment-costs (count removed)})))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Rent-payment handlers
@@ -1725,33 +1737,53 @@
                    rents (pull-many+ storage (vec eids) '[*])]
                   {:rent-payments rents})))))
 
-(defn- handle-create-rent-payment! [storage data user]
+(defn- same-month-payment!
+  "Whether `eid` is a payment of exactly this apartment and month, which a new
+  one may take the place of."
+  [storage org-id eid {:keys [apartment-id year month]}]
+  (js-await [old ((:pull storage) eid '*)]
+            (= [org-id apartment-id year month]
+               ((juxt :rent-payment/organization-id :rent-payment/apartment-id
+                      :rent-payment/year :rent-payment/month) old))))
+
+(defn- create-rent-payment! [storage org-id data user]
+  (let [{:keys [apartment-id year month value kaltmiete nebenkosten-warm date description
+                payment-type source-file recorded-at bank-account-id not-paid replaces]} data]
+    (js-await [{:keys [tx-id entity-ids]}
+               ((:transact! storage)
+                [(cond-> {:db/type                      "rent-payment"
+                           :rent-payment/organization-id  org-id
+                           :rent-payment/apartment-id     apartment-id
+                           :rent-payment/year             year
+                           :rent-payment/month            month
+                           :rent-payment/value            value
+                           :rent-payment/date             date
+                           :rent-payment/description      description}
+                   (some? kaltmiete)        (assoc :rent-payment/kaltmiete kaltmiete)
+                   (some? nebenkosten-warm) (assoc :rent-payment/nebenkosten-warm nebenkosten-warm)
+                   (some? payment-type)     (assoc :rent-payment/payment-type payment-type)
+                   (some? source-file)      (assoc :rent-payment/source-file source-file)
+                   (some? recorded-at)      (assoc :rent-payment/recorded-at recorded-at)
+                   (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id)
+                   (some? not-paid)         (assoc :rent-payment/not-paid not-paid))] nil)
+               _ (when replaces ((:excise! storage) replaces nil))]
+              (js-await [fire-result (if apartment-id
+                                       (observe-nk-readiness! storage user apartment-id year)
+                                       (js/Promise.resolve nil))]
+                (cond-> {:tx-id tx-id :rent-payment-id (first entity-ids)}
+                  fire-result (assoc :fire [fire-result]))))))
+
+(defn- handle-create-rent-payment!
+  "`:replaces` names a payment of the same month that this one takes the place
+  of, e.g. one entered by hand before the bank statement was imported."
+  [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [apartment-id year month value kaltmiete nebenkosten-warm date description
-                    payment-type source-file recorded-at bank-account-id not-paid]} data]
-        (js-await [{:keys [tx-id entity-ids]}
-                   ((:transact! storage)
-                    [(cond-> {:db/type                      "rent-payment"
-                               :rent-payment/organization-id  org-id
-                               :rent-payment/apartment-id     apartment-id
-                               :rent-payment/year             year
-                               :rent-payment/month            month
-                               :rent-payment/value            value
-                               :rent-payment/date             date
-                               :rent-payment/description      description}
-                       (some? kaltmiete)        (assoc :rent-payment/kaltmiete kaltmiete)
-                       (some? nebenkosten-warm) (assoc :rent-payment/nebenkosten-warm nebenkosten-warm)
-                       (some? payment-type)     (assoc :rent-payment/payment-type payment-type)
-                       (some? source-file)      (assoc :rent-payment/source-file source-file)
-                       (some? recorded-at)      (assoc :rent-payment/recorded-at recorded-at)
-                       (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id)
-                       (some? not-paid)         (assoc :rent-payment/not-paid not-paid))] nil)]
-                  (js-await [fire-result (if apartment-id
-                                           (observe-nk-readiness! storage user apartment-id year)
-                                           (js/Promise.resolve nil))]
-                    (cond-> {:tx-id tx-id :rent-payment-id (first entity-ids)}
-                      fire-result (assoc :fire [fire-result]))))))))
+      (js-await [ok? (or (nil? (:replaces data))
+                         (same-month-payment! storage org-id (:replaces data) data))]
+                (if ok?
+                  (create-rent-payment! storage org-id data user)
+                  {:error :invalid-replacement})))))
 
 (defn- handle-update-rent-payment! [storage data user]
   (with-org user
@@ -1769,6 +1801,17 @@
                                    (some? (:not-paid data))         (assoc :rent-payment/not-paid (:not-paid data)))] nil)]
                               {:tx-id tx-id})))))))
 
+(defn- observe-readiness-of!
+  "observe-nk-readiness! for the apartments and years of these rent payments."
+  [storage user payments]
+  (js-await [results (js/Promise.all
+                      (into-array
+                       (map (fn [[apartment-id year]] (observe-nk-readiness! storage user apartment-id year))
+                            (distinct (keep (fn [{:rent-payment/keys [apartment-id year]}]
+                                              (when apartment-id [apartment-id year]))
+                                            payments)))))]
+            (vec (remove nil? (array-seq results)))))
+
 (defn- handle-delete-rent-payment! [storage data user]
   (with-org user
     (fn [org-id]
@@ -1776,8 +1819,115 @@
         (js-await [entity ((:pull storage) eid '*)]
                   (if (not= (:rent-payment/organization-id entity) org-id)
                     {:error :not-found}
-                    (js-await [_ ((:excise! storage) eid nil)]
-                              {:ok true})))))))
+                    (js-await [_    ((:excise! storage) eid nil)
+                               fire (observe-readiness-of! storage user [entity])]
+                              (cond-> {:ok true} (seq fire) (assoc :fire fire)))))))))
+
+;; ---------------------------------------------------------------------------
+;; Reassigning a booking (a rent payment or a property cost)
+;; ---------------------------------------------------------------------------
+
+(defn- valid-target!
+  [storage org-id {:keys [to apartment-id month property-id line year]}]
+  (case to
+    "rent"    (js-await [apt ((:pull storage) apartment-id '*)]
+                        (and (int? year) (int? month) (<= 1 month 12)
+                             (= org-id (:apartment/organization-id apt))))
+    "expense" (js-await [property ((:pull storage) property-id '*)]
+                        (and (int? year) (string? line) (not (str/blank? line))
+                             (= org-id (:property/organization-id property))))
+    (js/Promise.resolve false)))
+
+(defn- booking-source
+  "Where a booking came from, under the names both kinds share."
+  [entity]
+  (if (:rent-payment/organization-id entity)
+    (let [{:rent-payment/keys [value date description source-file recorded-at bank-account-id]} entity]
+      {:value value :date date :text description
+       :source-file source-file :recorded-at recorded-at :bank-account-id bank-account-id})
+    (let [{:cost/keys [value date name source-file recorded-at bank-account-id]} entity]
+      {:value value :date date :text name
+       :source-file source-file :recorded-at recorded-at :bank-account-id bank-account-id})))
+
+(defn- handle-reassign-booking!
+  "Moves a rent payment or a property cost that was assigned wrongly: to
+  another apartment/month (`:to` \"rent\") or another property/line/year (`:to`
+  \"expense\"), also from one kind to the other. Amount, date, text and the bank
+  statement it came from stay. The apartments' shares follow at both ends;
+  a cost already recorded at the new place keeps the shares there."
+  [storage {eid :id :keys [to apartment-id year month payment-type kaltmiete nebenkosten-warm
+                           replaces property-id line name] :as data} user]
+  (with-org user
+    (fn [org-id]
+      (js-await [entity ((:pull storage) eid '*)
+                 rent?  (= org-id (:rent-payment/organization-id entity))
+                 cost?  (= org-id (:cost/organization-id entity))
+                 valid? (when (or rent? cost?) (valid-target! storage org-id data))
+                 replaceable? (or (nil? replaces)
+                                  (and valid? (= to "rent") (not= replaces eid)
+                                       (same-month-payment! storage org-id replaces data)))]
+        (cond
+          (not (or rent? cost?)) {:error :not-found}
+          (not valid?)           {:error :invalid-target}
+          (not replaceable?)     {:error :invalid-replacement}
+
+          (= to "rent")
+          (js-await [left (if cost? (shares-without-cost! storage org-id entity) (js/Promise.resolve nil))
+                     payment (merge {:rent-payment/apartment-id     apartment-id
+                                     :rent-payment/year             year
+                                     :rent-payment/month            month
+                                     :rent-payment/payment-type     (or payment-type "miete")
+                                     :rent-payment/kaltmiete        kaltmiete
+                                     :rent-payment/nebenkosten-warm nebenkosten-warm}
+                                    (if rent?
+                                      {:db/id eid}
+                                      (let [{:keys [value date text source-file recorded-at bank-account-id]} (booking-source entity)]
+                                        (cond-> {:db/type                      "rent-payment"
+                                                 :rent-payment/organization-id org-id
+                                                 :rent-payment/value           value
+                                                 :rent-payment/date            date
+                                                 :rent-payment/description     text}
+                                          source-file     (assoc :rent-payment/source-file source-file)
+                                          recorded-at     (assoc :rent-payment/recorded-at recorded-at)
+                                          bank-account-id (assoc :rent-payment/bank-account-id bank-account-id)))))
+                     {:keys [tx-id]} ((:transact! storage) (into [payment] (:txns left)) nil)
+                     _ (excise-all! storage (cond->> (:removed left)
+                                              cost?    (cons eid)
+                                              replaces (cons replaces)))
+                     fire (observe-readiness-of! storage user [entity payment])]
+            (cond-> {:tx-id tx-id} (seq fire) (assoc :fire fire)))
+
+          :else
+          (let [place  {:property-id property-id :line line :year year}
+                moved? (or rent? (not= place (cost-place entity)))]
+            (if-not moved?
+              {:ok true}
+              (js-await [{:keys [value date text source-file recorded-at bank-account-id]} (booking-source entity)
+                         value   (js/Math.abs value)
+                         already (costs-at! storage org-id place)
+                         left    (if cost? (shares-without-cost! storage org-id entity) (js/Promise.resolve nil))
+                         arrived (if (seq already)
+                                   (js/Promise.resolve nil)
+                                   (allocation-changes! storage org-id (assoc place :value value) data))
+                         cost-key (earlier-cost-key! storage org-id property-id line year)
+                         cost    (merge {:cost/property-id property-id :cost/line line :cost/year year
+                                         :cost/schluessel  cost-key}
+                                        (if cost?
+                                          (cond-> {:db/id eid} name (assoc :cost/name name))
+                                          (cond-> {:db/type              "cost"
+                                                   :cost/organization-id org-id
+                                                   :cost/name            (or text line)
+                                                   :cost/value           value}
+                                            date            (assoc :cost/date date)
+                                            source-file     (assoc :cost/source-file source-file)
+                                            recorded-at     (assoc :cost/recorded-at recorded-at)
+                                            bank-account-id (assoc :cost/bank-account-id bank-account-id))))
+                         {:keys [tx-id]} ((:transact! storage)
+                                          (-> [cost] (into (:txns left)) (into (:txns arrived))) nil)
+                         _ (excise-all! storage (cond->> (concat (:removed left) (:removed arrived))
+                                                  rent? (cons eid)))
+                         fire (observe-readiness-of! storage user [entity])]
+                (cond-> {:tx-id tx-id} (seq fire) (assoc :fire fire))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Apartment-cost handlers
@@ -4390,6 +4540,7 @@
     :create-rent-payment             (handle-create-rent-payment! storage data user)
     :update-rent-payment             (handle-update-rent-payment! storage data user)
     :delete-rent-payment             (handle-delete-rent-payment! storage data user)
+    :reassign-booking                (handle-reassign-booking! storage data user)
     :get-apartment-costs             (handle-get-apartment-costs! storage data user)
     :create-apartment-cost           (handle-create-apartment-cost! storage data user)
     :update-apartment-cost           (handle-update-apartment-cost! storage data user)

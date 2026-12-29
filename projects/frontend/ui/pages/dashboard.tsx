@@ -473,6 +473,12 @@ export default function Dashboard(props) {
     updates.forEach(u => props.onUpdateAptCost?.({ id: u.id, value: u.value, verteiler: u.verteiler, anteil: u.anteil }));
 
   const addCost = (data: any) => props.onAddCost?.({ ...data, ...costAllocation.commandFields(data) });
+  const recordExpense = (data: any) => props.onRecordExpense?.({
+    ...data, ...costAllocation.commandFields({ ...data, line: data.expenseLine }),
+  });
+  const reassignBooking = (data: any) => props.onReassignBooking?.(data.to !== "expense" ? data : {
+    ...data, ...costAllocation.commandFields({ ...data, value: Math.abs(data.value) }),
+  });
   const updateCost = (data: any) => {
     const cost = (props.allCosts ?? []).find((c: any) => c.id === data.id);
     props.onUpdateCost?.(cost ? {
@@ -974,11 +980,15 @@ export default function Dashboard(props) {
               expenseTypes={props.expenseTypes}
               allRentPayments={props.allRentPayments}
               allCosts={props.allCosts}
+              allAptCosts={props.allAptCosts}
+              tenantMieten={props.tenantMieten}
               bankAccounts={props.bankAccounts}
               isSaving={props.rentSaving}
               isReadOnly={props.isReadOnly}
               onAssignPayment={props.onAssignPayment}
-              onRecordExpense={props.onRecordExpense}
+              onRecordExpense={recordExpense}
+              onReassignBooking={props.onReassignBooking && reassignBooking}
+              onUnassignBooking={props.onUnassignBooking}
               onSaveBankAccount={props.onSaveBankAccount}
               onUpdateBankAccount={props.onUpdateBankAccount}
               onDeleteBankAccount={props.onDeleteBankAccount}

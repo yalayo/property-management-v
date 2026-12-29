@@ -14,6 +14,7 @@ import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { lineMethodFor } from "../../lib/costKey";
 import { propertyPersonDays } from "../../lib/personDays";
+import { isRentPayment, paymentsInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import AddPropertyDialog from "./AddPropertyDialog";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -285,9 +286,7 @@ function computeTasks(
           if (m <= maxPaidMonth) activeMonths.add(m);
         }
       }
-      const paidMonths = new Set<number>(
-        allRentPayments.filter(p => String(p["apartment-id"]) === aptId && Number(p.year) === year).map(p => Number(p.month))
-      );
+      const paidMonths = recordedRentMonths(allRentPayments, year, aptId);
       const missingMonths = [...activeMonths].filter(m => !paidMonths.has(m)).sort((a, b) => a - b);
       if (activeMonths.size > 0) {
         check(missingMonths.length === 0, {
@@ -1131,10 +1130,9 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
     return Array.from(s).sort((a, b) => a - b);
   }, [aptTenants, year, maxElapsedMonth]);
 
-  const entryFor = (m: number) =>
-    allRentPayments.find(p => String(p["apartment-id"]) === task.aptId && Number(p.year) === year && Number(p.month) === m) ?? null;
+  const paymentsOf = (m: number) => paymentsInMonth(allRentPayments, year, m, task.aptId).filter(isRentPayment);
 
-  const emptyMonths = useMemo(() => months.filter(m => !entryFor(m)), [months, allRentPayments]);
+  const emptyMonths = useMemo(() => months.filter(m => paymentsOf(m).length === 0), [months, allRentPayments]);
 
   const activeTenant = useMemo(() => {
     const yearStart = new Date(year, 0, 1);
@@ -1154,7 +1152,7 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
   const [inputs, setInputs] = useState<Record<number, { kalt: string; nk: string }>>(() =>
     Object.fromEntries(emptyMonths.map(m => [m, { kalt: "", nk: "" }]))
   );
-  const [editingMonth, setEditingMonth] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<{ kalt: string; nk: string }>({ kalt: "", nk: "" });
 
   const getKalt  = (m: number) => { const v = parseFloat(inputs[m]?.kalt ?? ""); return isNaN(v) ? 0 : v; };
@@ -1173,18 +1171,18 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
   const fmtEur = (v: number) => "€ " + v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   function startEdit(entry: any) {
-    setEditingMonth(Number(entry.month));
+    setEditingId(String(entry.id));
     setEditValues({
       kalt: entry.kaltmiete != null ? String(entry.kaltmiete) : (entry.value != null ? String(entry.value) : ""),
       nk:   entry["nebenkosten-warm"] != null ? String(entry["nebenkosten-warm"]) : "",
     });
   }
-  function cancelEdit() { setEditingMonth(null); }
+  function cancelEdit() { setEditingId(null); }
   function commitEdit(entry: any) {
     const kalt = parseFloat(editValues.kalt.replace(",", ".")) || 0;
     const nk   = parseFloat(editValues.nk.replace(",", ".")) || 0;
     onUpdate?.({ id: entry.id, value: kalt + nk, kaltmiete: kalt, nebenkostenWarm: nk });
-    setEditingMonth(null);
+    setEditingId(null);
   }
 
   return (
@@ -1217,17 +1215,15 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
             </tr>
           </thead>
           <tbody>
-            {months.map(m => {
-              const entry = entryFor(m);
-
+            {months.flatMap(m => { const paid = paymentsOf(m); return (paid.length ? paid : [null]).map(entry => ({ m, entry })); }).map(({ m, entry }) => {
               // ── Already recorded ───────────────────────────────────────
               if (entry) {
-                if (editingMonth === m) {
+                if (editingId === String(entry.id)) {
                   const kalt  = parseFloat(editValues.kalt.replace(",", ".")) || 0;
                   const nk    = parseFloat(editValues.nk.replace(",", ".")) || 0;
                   const total = kalt + nk;
                   return (
-                    <tr key={m} className="border-b last:border-b-0">
+                    <tr key={entry.id} className="border-b last:border-b-0">
                       <td className="py-2.5 pr-3 font-medium">{MONTH_FULL[m - 1]}</td>
                       <td className="py-2.5 px-2">
                         <Input autoFocus type="number" min="0" step="0.01" className="h-7 w-28 text-right text-sm ml-auto block"
@@ -1252,7 +1248,7 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
 
                 if (entry["not-paid"]) {
                   return (
-                    <tr key={m} className="border-b last:border-b-0">
+                    <tr key={entry.id} className="border-b last:border-b-0">
                       <td className="py-2.5 pr-3 font-medium">{MONTH_FULL[m - 1]}</td>
                       <td colSpan={2} className="py-2.5 px-2 text-right">
                         <span className="inline-flex items-center gap-1 text-amber-700 text-xs font-medium">
@@ -1275,7 +1271,7 @@ function RentPaymentsModal({ task, year, tenants, allRentPayments, onClose, onSa
                 const hasBreakdown = entry.kaltmiete != null || entry["nebenkosten-warm"] != null;
                 const total = Number(entry.value ?? (Number(entry.kaltmiete ?? 0) + Number(entry["nebenkosten-warm"] ?? 0)));
                 return (
-                  <tr key={m} className="border-b last:border-b-0">
+                  <tr key={entry.id} className="border-b last:border-b-0">
                     <td className="py-2.5 pr-3 font-medium">{MONTH_FULL[m - 1]}</td>
                     <td className="py-2.5 px-2 text-right tabular-nums">{hasBreakdown ? fmtEur(Number(entry.kaltmiete ?? 0)) : "—"}</td>
                     <td className="py-2.5 px-2 text-right tabular-nums">{hasBreakdown ? fmtEur(Number(entry["nebenkosten-warm"] ?? 0)) : "—"}</td>

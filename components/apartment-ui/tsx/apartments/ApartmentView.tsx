@@ -29,6 +29,7 @@ import { generateContractPdf } from "../contracts/contractPdfGenerator";
 import { buildContractTokens, substitutePlaceholders } from "../../lib/contractTokens";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { costFor, keyForMethod, lineMethodFor, withCostMethods } from "../../lib/costKey";
+import { isRentPayment, paymentsInMonth } from "../../lib/rentPayments";
 
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const SCHLUESSEL_OPTIONS = ["Wohnfläche", "Verbraucht", "Anzahl Personen", "MEA", "Wohneinheiten"];
@@ -141,7 +142,7 @@ type Props = {
   onLoadRentPayments?: (apartmentId: string) => void;
   onAddRentPayment?: (data: { apartmentId: string; year: number; month: number; value: number; kaltmiete?: number; nebenkostenWarm?: number; notPaid?: boolean }) => void;
   onUpdateRentPayment?: (data: { id: string; value: number; kaltmiete?: number; nebenkostenWarm?: number; notPaid?: boolean }) => void;
-  onDeleteRentPayment?: (id: string) => void;
+  onDeleteRentPayment?: (id: string) => void | Promise<unknown>;
   isSaving?: boolean;
   tenantsSaving?: boolean;
   isReadOnly?: boolean;
@@ -419,7 +420,9 @@ export default function ApartmentView({
   const [dataTenantTab, setDataTenantTab] = useState<string | null>(null);
 
   // ── Rent-tab state ───────────────────────────────────────────────────────
-  const [rentInput, setRentInput] = useState<Record<number, { kaltmiete: string; nebenkostenWarm: string } | null>>({});
+  const [deletingRent, setDeletingRent] = useState<string | null>(null);
+  // By payment id, or by month for a new payment
+  const [rentInput, setRentInput] = useState<Record<string, { kaltmiete: string; nebenkostenWarm: string } | null>>({});
 
   // ── Costs-tab state ──────────────────────────────────────────────────────
   const [costInput,   setCostInput]  = useState<Record<string, CostEditFields | null>>({});
@@ -897,14 +900,14 @@ export default function ApartmentView({
   };
 
   // ── Rent helpers ───────────────────────────────────────────────────────────
-  const rentEntryFor = (month: number) =>
-    rentPayments.find((r: any) => Number(r.month) === month && Number(r.year) === year) ?? null;
+  const rentsOf = (month: number, inYear = year) => paymentsInMonth(rentPayments, inYear, month).filter(isRentPayment);
 
   const openRentEdit = (month: number, entry?: any) => {
+    const key = String(entry?.id ?? month);
     const storedKalt = entry?.kaltmiete;
     const storedNk   = entry?.["nebenkosten-warm"];
     if (storedKalt != null) {
-      setRentInput(prev => ({ ...prev, [month]: {
+      setRentInput(prev => ({ ...prev, [key]: {
         kaltmiete: Number(storedKalt).toFixed(2),
         nebenkostenWarm: storedNk != null ? Number(storedNk).toFixed(2) : "",
       }}));
@@ -918,42 +921,51 @@ export default function ApartmentView({
         : parseFloat(String(dataSelectedTenant?.["nebenkosten-warm"] ?? 0).replace(",", ".")) || 0;
       const initialTotal = Number(entry.value);
       if ((tenantKalt + tenantNk).toFixed(2) === initialTotal.toFixed(2)) {
-        setRentInput(prev => ({ ...prev, [month]: { kaltmiete: tenantKalt.toFixed(2), nebenkostenWarm: tenantNk.toFixed(2) } }));
+        setRentInput(prev => ({ ...prev, [key]: { kaltmiete: tenantKalt.toFixed(2), nebenkostenWarm: tenantNk.toFixed(2) } }));
       } else {
-        setRentInput(prev => ({ ...prev, [month]: { kaltmiete: initialTotal.toFixed(2), nebenkostenWarm: "" } }));
+        setRentInput(prev => ({ ...prev, [key]: { kaltmiete: initialTotal.toFixed(2), nebenkostenWarm: "" } }));
       }
     } else {
-      setRentInput(prev => ({ ...prev, [month]: { kaltmiete: "", nebenkostenWarm: "" } }));
+      setRentInput(prev => ({ ...prev, [key]: { kaltmiete: "", nebenkostenWarm: "" } }));
     }
   };
 
-  const closeRentEdit = (month: number) =>
-    setRentInput(prev => { const n = { ...prev }; delete n[month]; return n; });
+  const closeRentEdit = (key: string) =>
+    setRentInput(prev => { const n = { ...prev }; delete n[key]; return n; });
 
-  const commitRent = (month: number) => {
-    const fields = rentInput[month];
+  const commitRent = (month: number, existing?: any) => {
+    const key = String(existing?.id ?? month);
+    const fields = rentInput[key];
     if (fields == null) return;
     const kalt = parseFloat(fields.kaltmiete.replace(",", ".")) || 0;
     const nk   = parseFloat(fields.nebenkostenWarm.replace(",", ".")) || 0;
     const value = kalt + nk;
     if (value <= 0) return;
-    const existing = rentEntryFor(month);
     if (existing) {
       onUpdateRentPayment?.({ id: existing.id, value, kaltmiete: kalt, nebenkostenWarm: nk });
     } else {
       onAddRentPayment?.({ apartmentId: String(apartment.id), year, month, value, kaltmiete: kalt, nebenkostenWarm: nk });
     }
-    closeRentEdit(month);
+    closeRentEdit(key);
   };
 
-  const prevRentMonthsToCopy = MONTHS.filter(m => {
-    const prev = rentPayments.find((r: any) => Number(r.month) === m && Number(r.year) === year - 1);
-    return prev && !rentEntryFor(m);
-  });
+  const deleteRent = async (entry: any) => {
+    setDeletingRent(String(entry.id));
+    try {
+      await onDeleteRentPayment?.(entry.id);
+      toast({ title: tCommon("deleted"), duration: 2000 });
+    } catch {
+      toast({ title: tCosts("rent.deleteFailed"), variant: "destructive" });
+    } finally {
+      setDeletingRent(null);
+    }
+  };
+
+  const prevRentMonthsToCopy = MONTHS.filter(m => rentsOf(m, year - 1).length > 0 && rentsOf(m).length === 0);
 
   const copyPrevYearRent = () => {
     prevRentMonthsToCopy.forEach(month => {
-      const prev = rentPayments.find((r: any) => Number(r.month) === month && Number(r.year) === year - 1);
+      const prev = rentsOf(month, year - 1)[0];
       if (prev) onAddRentPayment?.({
         apartmentId: String(apartment.id), year, month, value: Number(prev.value),
         ...(prev.kaltmiete != null && { kaltmiete: Number(prev.kaltmiete) }),
@@ -965,7 +977,7 @@ export default function ApartmentView({
   // Every visible month for the selected tenant that has no rent-payment yet —
   // fed into registerAllRent, the bulk counterpart of each row's single
   // "fill from tenant" action (the UserCheck icon in RentRow).
-  const missingRentMonths = visibleMonths.filter(m => !rentEntryFor(m));
+  const missingRentMonths = visibleMonths.filter(m => rentsOf(m).length === 0);
 
   const monthName = (m: number) =>
     new Intl.DateTimeFormat(i18n.language, { month: "long" }).format(new Date(2024, m - 1, 1));
@@ -1363,9 +1375,11 @@ export default function ApartmentView({
     );
   };
 
-  const RentRow = ({ month }: { month: number }) => {
-    const entry      = rentEntryFor(month);
-    const fields     = rentInput[month];
+  // One line per payment, so that every one of them can be seen, edited and
+  // deleted; `entry` is null for a month without any.
+  const RentRow = ({ month, entry, position }: { month: number; entry: any | null; position?: string }) => {
+    const key        = String(entry?.id ?? month);
+    const fields     = rentInput[key];
     const isEditing  = fields != null;
     const yearMiete  = dataSelectedTenant ? mieteForTenantYear(dataSelectedTenant.id) : undefined;
     const tenantKalt = yearMiete?.kaltmiete != null
@@ -1385,13 +1399,13 @@ export default function ApartmentView({
           <span className="font-medium capitalize shrink-0">{monthName(month)}</span>
           <Input autoFocus type="text" inputMode="decimal" placeholder={tCosts("rent.kaltmiete")}
             value={fields!.kaltmiete}
-            onChange={e => setRentInput(prev => ({ ...prev, [month]: { ...prev[month]!, kaltmiete: e.target.value } }))}
-            onKeyDown={e => { if (e.key === "Enter") commitRent(month); if (e.key === "Escape") closeRentEdit(month); }}
+            onChange={e => setRentInput(prev => ({ ...prev, [key]: { ...prev[key]!, kaltmiete: e.target.value } }))}
+            onKeyDown={e => { if (e.key === "Enter") commitRent(month, entry); if (e.key === "Escape") closeRentEdit(key); }}
             className="h-7 text-sm text-right flex-1 min-w-0" />
           <Input type="text" inputMode="decimal" placeholder={tCosts("rent.nebenkostenWarm")}
             value={fields!.nebenkostenWarm}
-            onChange={e => setRentInput(prev => ({ ...prev, [month]: { ...prev[month]!, nebenkostenWarm: e.target.value } }))}
-            onKeyDown={e => { if (e.key === "Enter") commitRent(month); if (e.key === "Escape") closeRentEdit(month); }}
+            onChange={e => setRentInput(prev => ({ ...prev, [key]: { ...prev[key]!, nebenkostenWarm: e.target.value } }))}
+            onKeyDown={e => { if (e.key === "Enter") commitRent(month, entry); if (e.key === "Escape") closeRentEdit(key); }}
             className="h-7 text-sm text-right flex-1 min-w-0" />
           {total > 0 && (
             <span className="text-xs tabular-nums text-muted-foreground shrink-0 whitespace-nowrap">
@@ -1400,21 +1414,22 @@ export default function ApartmentView({
           )}
           {hasTenant && (
             <Button variant="outline" size="sm" className="h-7 px-2 text-xs shrink-0"
-              onClick={() => setRentInput(prev => ({ ...prev, [month]: { kaltmiete: tenantKalt > 0 ? tenantKalt.toFixed(2) : "", nebenkostenWarm: tenantNk > 0 ? tenantNk.toFixed(2) : "" } }))}>
+              onClick={() => setRentInput(prev => ({ ...prev, [key]: { kaltmiete: tenantKalt > 0 ? tenantKalt.toFixed(2) : "", nebenkostenWarm: tenantNk > 0 ? tenantNk.toFixed(2) : "" } }))}>
               {tCosts("fillFromTenant")}
             </Button>
           )}
-          <Button size="sm" className="h-7 px-3 shrink-0" disabled={rentSaving || total <= 0} onClick={() => commitRent(month)}>{tCosts("save")}</Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 shrink-0" onClick={() => closeRentEdit(month)}>{tCosts("cancel")}</Button>
+          <Button size="sm" className="h-7 px-3 shrink-0" disabled={rentSaving || total <= 0} onClick={() => commitRent(month, entry)}>{tCosts("save")}</Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 shrink-0" onClick={() => closeRentEdit(key)}>{tCosts("cancel")}</Button>
         </div>
       );
     }
 
     // Reconciliation: compute expected rent to compare with bank amount
+    const settlement = entry != null && !isRentPayment(entry);
     const reconciled = !!entry?.["source-file"];
     const bankValue  = reconciled ? Number(entry.value) : null;
     const expectedValue = hasTenant ? tenantKalt + tenantNk : null;
-    const amountsMatch  = reconciled && expectedValue != null
+    const amountsMatch  = reconciled && !settlement && expectedValue != null
       ? Math.abs((bankValue ?? 0) - expectedValue) < 0.01
       : true;
     const reconTooltip  = reconciled
@@ -1425,7 +1440,11 @@ export default function ApartmentView({
 
     return (
       <div className="flex items-center gap-3 px-4 py-3 text-sm border-b last:border-b-0">
-        <span className="flex-1 font-medium capitalize">{monthName(month)}</span>
+        <span className="flex-1 min-w-0 font-medium">
+          <span className="capitalize">{monthName(month)}</span>
+          {settlement && <span className="ml-2 text-xs font-normal text-muted-foreground">{tCosts("rent.settlement")}</span>}
+          {position && <span className="ml-2 text-xs font-normal text-amber-700">{position}</span>}
+        </span>
         {entry ? (
           entry["not-paid"] ? (
             <>
@@ -1435,7 +1454,7 @@ export default function ApartmentView({
               </span>
               <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive"
                 title={tCosts("unmarkNotPaid")}
-                disabled={rentSaving} onClick={() => { onDeleteRentPayment?.(entry.id); toast({ title: tCommon("deleted"), duration: 2000 }); }}>
+                disabled={rentSaving || deletingRent != null} onClick={() => deleteRent(entry)}>
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </>
@@ -1454,7 +1473,8 @@ export default function ApartmentView({
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
               <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                disabled={rentSaving} onClick={() => { onDeleteRentPayment?.(entry.id); toast({ title: tCommon("deleted"), duration: 2000 }); }}>
+                title={tCommon("delete")}
+                disabled={rentSaving || deletingRent != null} onClick={() => deleteRent(entry)}>
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </>
@@ -2282,14 +2302,28 @@ export default function ApartmentView({
                 ) : (
                   <Card className="overflow-hidden">
                     <CardContent className="p-0 max-h-[480px] overflow-y-auto">
-                      {visibleMonths.map(m => <React.Fragment key={m}>{RentRow({ month: m })}</React.Fragment>)}
+                      {visibleMonths.map(m => {
+                        const rents = rentsOf(m);
+                        const settlements = paymentsInMonth(rentPayments, year, m).filter(p => !isRentPayment(p));
+                        return (
+                          <React.Fragment key={m}>
+                            {rents.length === 0 && RentRow({ month: m, entry: null })}
+                            {[...rents, ...settlements].map((entry, i) => (
+                              <React.Fragment key={entry.id}>
+                                {RentRow({ month: m, entry, position: rents.length > 1 && i < rents.length
+                                  ? tCosts("rent.position", { index: i + 1, count: rents.length }) : undefined })}
+                              </React.Fragment>
+                            ))}
+                          </React.Fragment>
+                        );
+                      })}
                     </CardContent>
                     {(() => {
                       let total = 0, paidCount = 0;
                       for (const m of visibleMonths) {
-                        const entry = rentEntryFor(m);
-                        if (!entry || entry["not-paid"]) continue;
-                        total += Number(entry.value) || 0;
+                        const paid = rentsOf(m).filter(p => !p["not-paid"]);
+                        if (paid.length === 0) continue;
+                        total += paid.reduce((sum, p) => sum + (Number(p.value) || 0), 0);
                         paidCount++;
                       }
                       if (paidCount === 0) return null;

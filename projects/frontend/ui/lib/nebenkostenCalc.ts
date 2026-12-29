@@ -8,6 +8,7 @@
 // was computed one way here and another way there).
 
 import { costFor, lineMethodFor } from "./costKey";
+import { prepaymentInMonth } from "./rentPayments";
 
 export function isLeapYear(y: number): boolean {
   return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -199,18 +200,8 @@ export function computeTenantYearNet(opts: {
     prorated += resolveTenantLine({ key, tenant, apartment, tenants, year, propertyCosts, aptCosts, method: lineMethod(key) }).share;
   }
 
-  const paidInY = new Set(
-    rentPayments
-      .filter((r: any) => Number(r.year) === year && (!aptId || String(r["apartment-id"]) === aptId))
-      .map((r: any) => Number(r.month))
-  );
   const prepayment = tenantActiveMonthsFor(tenant, year)
-    .filter(m => paidInY.has(m))
-    .reduce((sum, m) => {
-      const pmt = rentPayments.find((r: any) => Number(r.year) === year && Number(r.month) === m);
-      if (pmt?.["not-paid"]) return sum;
-      return sum + Number(pmt?.["nebenkosten-warm"] ?? 0);
-    }, 0);
+    .reduce((sum, m) => sum + prepaymentInMonth(rentPayments, year, m, aptId || undefined), 0);
   return prorated - prepayment;
 }
 

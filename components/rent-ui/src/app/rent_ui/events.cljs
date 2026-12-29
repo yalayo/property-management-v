@@ -71,6 +71,36 @@
  (fn [db _]
    (assoc-in db [:rent-payments :saving?] false)))
 
+;; ── Bookings: rent payments and property costs ───────────────────────────────
+
+(re-frame/reg-fx ::settle (fn [[f response]] (f (clj->js response))))
+
+(re-frame/reg-event-fx
+ ::booking-command
+ (fn [{:keys [db]} [_ command data on-done on-error]]
+   {:db       (assoc-in db [:rent-payments :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               command
+               data
+               [::booking-command-answered on-done]
+               [::booking-command-answered on-error]]}))
+
+;; Also after an error: a write that timed out may have been carried out.
+(re-frame/reg-event-fx
+ ::booking-command-answered
+ (fn [_ [_ settle response]]
+   {:dispatch-n [[::rent-payment-mutated]
+                 [:app.cost-ui.events/cost-mutated]]
+    ::settle    [settle response]}))
+
+(defn booking-command+
+  "Runs a command that changes rent payments or property costs and reloads
+  both. The JS Promise it returns tells the screen whether it worked."
+  [command data]
+  (js/Promise.
+   (fn [resolve reject]
+     (re-frame/dispatch [::booking-command command data resolve reject]))))
+
 (re-frame/reg-event-fx
  ::create-rent-payments-batch
  (fn [{:keys [db]} [_ payments apartment-id]]

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { occupancyOf, tenancyStatus } from "../../lib/occupancy";
+import { recordedRentMonths } from "../../lib/rentPayments";
 
 const MONTH_NAMES_DE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
@@ -129,9 +130,7 @@ export default function DashboardSummary(props) {
   // Any rent payment at all for the month — manual entries included, unlike
   // kontoauszugCount above which only counts bank-statement-matched ones.
   const recordedCount = activeApts.filter((apt: any) =>
-    allRentPayments.some((p: any) =>
-      String(p["apartment-id"]) === String(apt.id) && Number(p.month) === prevMonth && Number(p.year) === prevYear
-    )
+    recordedRentMonths(allRentPayments, prevYear, String(apt.id)).has(prevMonth)
   ).length;
 
   const totalUnits    = apartments.length;

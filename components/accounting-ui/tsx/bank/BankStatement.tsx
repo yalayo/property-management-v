@@ -1,17 +1,17 @@
-import React, { useState, useCallback, useRef, useMemo } from "react";
+import React, { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Upload, Landmark, Check, ChevronsUpDown, AlertTriangle, History, ChevronDown, ChevronUp, PlusCircle, Pencil, Trash2 } from "lucide-react";
+import { Upload, Landmark, Check, AlertTriangle, History, ChevronDown, ChevronUp, PlusCircle, Pencil, Trash2 } from "lucide-react";
 import { useToast } from "../../hooks/use-toast";
 import { Button } from "../ui/button";
 import { Card, CardContent } from "../ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
-import { expenseTypeName } from "../../lib/expenseTypeName";
+import { bookingsOf, matchBookings, splitFor, type Assignment, type BankTransaction, type Booking, type Category } from "../../lib/bookings";
+import BookingAssignment, {
+  AssignmentFields, CategoryPills, DEFAULT_LINE, SaveAssignment, formatAmount, useCategoryOptions, type BookingContext,
+} from "./BookingAssignment";
 
 // ── PDF.js CDN ────────────────────────────────────────────────────────────────
 
@@ -281,15 +281,8 @@ async function extractPdf(file: File): Promise<{ transactions: Transaction[]; me
 
 // ── Domain types ──────────────────────────────────────────────────────────────
 
-interface Transaction {
-  date: string; description: string; amount: number; year: number; month: number;
-}
-
-type TxCategory  = "miete" | "nebenkosten" | "expense" | "skip";
-interface RowState {
-  category: TxCategory; aptId: string; propertyId: string;
-  year: number; month: number; expenseLine: string;
-}
+type Transaction = BankTransaction;
+type RowState    = Omit<Assignment, "category"> & { category: Category | "skip" };
 
 type Apartment   = { id: number | string; code: string };
 type Property    = { id: number | string; name: string };
@@ -311,10 +304,12 @@ type BankAccount = {
 type Props = {
   apartments?:      Apartment[];
   tenants?:         Tenant[];
+  tenantMieten?:    any[];
   properties?:      Property[];
   expenseTypes?:    ExpenseType[];
   allRentPayments?: any[];
   allCosts?:        any[];
+  allAptCosts?:     any[];
   bankAccounts?:    BankAccount[];
   isSaving?:        boolean;
   isReadOnly?:      boolean;
@@ -322,14 +317,17 @@ type Props = {
     type: "miete" | "nebenkosten";
     apartmentId: string; year: number; month: number; value: number;
     date: string; description: string; sourceFile: string; recordedAt: string;
+    kaltmiete?: number; nebenkostenWarm?: number; replaces?: string;
     bankAccountId?: string;
-  }) => void;
+  }) => Promise<unknown> | void;
   onRecordExpense?: (data: {
     type: "expense";
     propertyId: string; year: number; value: number;
     date: string; description: string; expenseLine: string; sourceFile: string; recordedAt: string;
     bankAccountId?: string;
-  }) => void;
+  }) => Promise<unknown> | void;
+  onReassignBooking?: (data: any) => Promise<unknown> | void;
+  onUnassignBooking?: (kind: Booking["kind"], id: string) => Promise<unknown> | void;
   onSaveBankAccount?: (data: {
     iban: string; owner: string; bankName: string; description: string;
   }) => void;
@@ -359,18 +357,7 @@ interface FintsStepResult {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const MONTH_LABELS = ["Jan","Feb","Mär","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez"];
-const NOW_YEAR     = new Date().getFullYear();
-const YEARS        = Array.from({ length: 8 }, (_, i) => NOW_YEAR - 5 + i);
-
-function fmtAbs(v: number) {
-  return Math.abs(v).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function tenantDisplayName(t: Tenant): string {
-  if (t["first-name"]) return [t["first-name"], t["last-name"]].filter(Boolean).join(" ");
-  return t.name ?? "";
-}
+const NOW_YEAR = new Date().getFullYear();
 
 function baIban(ba: BankAccount): string {
   return ((ba["bank-account/iban"] ?? ba.iban) ?? "").replace(/\s/g, "");
@@ -385,15 +372,19 @@ function baId(ba: BankAccount): string {
 export default function BankStatement({
   apartments      = [],
   tenants         = [],
+  tenantMieten    = [],
   properties      = [],
   expenseTypes    = [],
   allRentPayments = [],
   allCosts        = [],
+  allAptCosts     = [],
   bankAccounts    = [],
   isSaving,
   isReadOnly      = false,
   onAssignPayment,
   onRecordExpense,
+  onReassignBooking,
+  onUnassignBooking,
   onSaveBankAccount,
   onUpdateBankAccount,
   onDeleteBankAccount,
@@ -401,7 +392,7 @@ export default function BankStatement({
   onFintsSubmitTan,
   onFintsSelectAccount,
 }: Props) {
-  const { t, i18n } = useTranslation("bank");
+  const { t } = useTranslation("bank");
   const { t: tCom } = useTranslation("common");
   const { toast }   = useToast();
   const fileRef     = useRef<HTMLInputElement>(null);
@@ -411,9 +402,10 @@ export default function BankStatement({
   const [parsing, setParsing]           = useState(false);
   const [error, setError]               = useState<string | null>(null);
   const [rowStates, setRowStates]       = useState<Record<number, RowState>>({});
-  const [savedRows, setSavedRows]       = useState<Record<number, boolean>>({});
-  const [aptPickerOpen, setAptPickerOpen] = useState<Record<number, boolean>>({});
+  const [rowStatus, setRowStatus]       = useState<Record<number, "saving" | "saved" | "skipped">>({});
   const [historyOpen, setHistoryOpen]   = useState(false);
+  const [openFiles, setOpenFiles]       = useState<Set<string>>(new Set());
+  const [openAccounts, setOpenAccounts] = useState<Set<string>>(new Set());
 
   // ── FinTS (live bank connection) ──────────────────────────────────────────
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -457,123 +449,49 @@ export default function BankStatement({
     return bankAccounts.find(ba => baIban(ba) === norm) ?? null;
   }, [detectedMeta, bankAccounts]);
 
-  // ── Current tenant per apartment ─────────────────────────────────────────
+  // ── Saved bookings ────────────────────────────────────────────────────────
 
-  const currentTenantForApt = useMemo<Record<string, string>>(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    const map: Record<string, string> = {};
-    for (const tn of tenants) {
-      const start = tn["start-date"] ?? ""; const end = tn["end-date"] ?? "";
-      if (start && start > today) continue;
-      if (end   && end   < today) continue;
-      const raw = tn["apartment-id"];
-      if (raw == null) continue;
-      const aptIdStr = typeof raw === "object"
-        ? String((raw as any).id ?? (raw as any)["db/id"] ?? "")
-        : String(raw);
-      if (!aptIdStr || aptIdStr === "null" || aptIdStr === "undefined") continue;
-      if (!map[aptIdStr]) map[aptIdStr] = tenantDisplayName(tn);
-    }
-    return map;
-  }, [tenants]);
+  const context = useMemo<BookingContext>(() => ({
+    apartments, tenants, tenantMieten, properties, expenseTypes,
+    rentPayments: allRentPayments, costs: allCosts, aptCosts: allAptCosts,
+  }), [apartments, tenants, tenantMieten, properties, expenseTypes, allRentPayments, allCosts, allAptCosts]);
 
-  // ── Apartment combobox options ─────────────────────────────────────────────
+  const bookings = useMemo(() => bookingsOf(allRentPayments, allCosts)
+    .sort((a, b) => (b.date || String(b.assignment.year)).localeCompare(a.date || String(a.assignment.year))),
+  [allRentPayments, allCosts]);
 
-  const aptOptions = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return apartments
-      .map(apt => {
-        const rawId   = (apt as any).id ?? (apt as any)["db/id"];
-        const aptId   = String(rawId ?? "");
-        const tnName  = currentTenantForApt[aptId] ?? null;
-        const occupied = !!(apt as any).occupied
-          || tenants.some(tn => {
-            const raw = tn["apartment-id"];
-            if (raw == null) return false;
-            const tid = typeof raw === "object"
-              ? String((raw as any).id ?? (raw as any)["db/id"] ?? "")
-              : String(raw);
-            if (tid !== aptId) return false;
-            const s = tn["start-date"] ?? ""; const e = tn["end-date"] ?? "";
-            return (!s || s <= today) && (!e || e >= today);
-          });
-        return { id: aptId, code: apt.code, tenantName: tnName, occupied,
-                 label: tnName ? `${apt.code} – ${tnName}` : apt.code };
-      })
-      .filter(opt => !!opt.id && opt.occupied);
-  }, [apartments, tenants, currentTenantForApt]);
+  const savedAs = useMemo(() => matchBookings(transactions, bookings, fileName), [transactions, bookings, fileName]);
 
-  // ── Duplicate detection ───────────────────────────────────────────────────
-
-  const importedFileNames = useMemo<Set<string>>(() => {
-    const s = new Set<string>();
-    for (const rp of allRentPayments) { const sf = rp["source-file"] ?? rp.sourceFile; if (sf) s.add(sf); }
-    for (const c  of allCosts)        { const sf = c["source-file"]  ?? c.sourceFile;  if (sf) s.add(sf); }
-    return s;
-  }, [allRentPayments, allCosts]);
-
-  const fileAlreadyImported = fileName ? importedFileNames.has(fileName) : false;
-
-  const isDuplicateTx = useCallback((tx: Transaction): boolean => {
-    if (!fileName) return false;
-    const rentMatch = allRentPayments.some(rp => {
-      const sf = rp["source-file"] ?? rp.sourceFile;
-      return sf === fileName && rp.date === tx.date
-        && Math.abs(Number(rp.value) - Math.abs(tx.amount)) < 0.01;
+  // Once the saved booking has arrived it speaks for itself, also after it is removed again.
+  useEffect(() => {
+    setRowStatus(prev => {
+      const next = Object.fromEntries(Object.entries(prev).filter(([i]) => !savedAs.has(Number(i))));
+      return Object.keys(next).length === Object.keys(prev).length ? prev : next;
     });
-    if (rentMatch) return true;
-    return allCosts.some(c => {
-      const sf = c["source-file"] ?? c.sourceFile;
-      return sf === fileName && Number(c.year) === tx.year
-        && Math.abs(Number(c.value) - Math.abs(tx.amount)) < 0.01;
-    });
-  }, [fileName, allRentPayments, allCosts]);
-
-  // ── Import history ─────────────────────────────────────────────────────────
+  }, [savedAs]);
 
   const historyByFile = useMemo(() => {
-    const map: Record<string, { type: string; date?: string; description?: string; value: number }[]> = {};
-    for (const rp of allRentPayments) {
-      const sf = rp["source-file"] ?? rp.sourceFile;
-      if (!sf) continue;
-      if (!map[sf]) map[sf] = [];
-      map[sf].push({ type: "rent", date: rp.date, description: rp.description, value: Number(rp.value) });
-    }
-    for (const c of allCosts) {
-      const sf = c["source-file"] ?? c.sourceFile;
-      if (!sf) continue;
-      if (!map[sf]) map[sf] = [];
-      map[sf].push({ type: "expense", date: c.date, description: c.name, value: Number(c.value) });
-    }
+    const map = new Map<string, Booking[]>();
+    for (const b of bookings) if (b.sourceFile) map.set(b.sourceFile, [...(map.get(b.sourceFile) ?? []), b]);
     return map;
-  }, [allRentPayments, allCosts]);
+  }, [bookings]);
 
-  // ── Transactions per bank account ─────────────────────────────────────────
+  const toggle = (set: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) =>
+    set(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
 
-  type BaTx = { date: string; description: string; amount: number; type: "rent" | "expense" };
-
-  const txsByBankAccount = useMemo<Record<string, BaTx[]>>(() => {
-    const map: Record<string, BaTx[]> = {};
-    for (const ba of bankAccounts) {
-      const id = baId(ba);
-      if (id) map[id] = [];
-    }
-    const baRef = (item: any): string =>
-      String(item["bank-account-id"] ?? item["bank-account/id"] ?? item.bankAccountId ?? "");
-    for (const rp of allRentPayments) {
-      const ref = baRef(rp);
-      if (ref && map[ref] !== undefined)
-        map[ref].push({ date: rp.date ?? "", description: rp.description ?? "", amount: Math.abs(Number(rp.value)), type: "rent" });
-    }
-    for (const c of allCosts) {
-      const ref = baRef(c);
-      if (ref && map[ref] !== undefined)
-        map[ref].push({ date: c.date ?? String(c.year ?? ""), description: c.name ?? c.description ?? "", amount: Math.abs(Number(c.value)), type: "expense" });
-    }
-    for (const id in map)
-      map[id] = map[id].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-    return map;
-  }, [bankAccounts, allRentPayments, allCosts]);
+  const renderBooking = (b: Booking) => (
+    <div key={`${b.kind}-${b.id}`} className="py-2 space-y-1">
+      <div className="flex items-center gap-2 text-xs">
+        <span className="text-muted-foreground tabular-nums shrink-0 w-20">{b.date ? formatDate(b.date) : b.assignment.year}</span>
+        <span className="truncate flex-1 min-w-0" title={b.description}>{b.description || "—"}</span>
+        <span className={cn("tabular-nums shrink-0 font-medium", b.kind === "rent" && b.value >= 0 ? "text-green-700" : "text-red-600")}>
+          {b.kind === "rent" && b.value >= 0 ? "+" : "−"}{formatAmount(b.value)}
+        </span>
+      </div>
+      <BookingAssignment booking={b} context={context} readOnly={isReadOnly}
+        onReassign={onReassignBooking} onUnassign={onUnassignBooking} />
+    </div>
+  );
 
   // ── Row state helpers ─────────────────────────────────────────────────────
 
@@ -591,7 +509,7 @@ export default function BankStatement({
   const handleFile = useCallback(async (file: File) => {
     if (file.type !== "application/pdf") { setError(t("invalidFile")); return; }
     setError(null); setParsing(true);
-    setTransactions([]); setRowStates({}); setSavedRows({}); setAptPickerOpen({});
+    setTransactions([]); setRowStates({}); setRowStatus({});
     setDetectedMeta(null); setAccSaved(false); setAccBannerOpen(false);
     setFileName(file.name);
     try {
@@ -641,7 +559,7 @@ export default function BankStatement({
     if (result.done) {
       const fname = `fints:${fintsBlz}:${fintsFromDate}_${fintsToDate}`;
       setTransactions(result.transactions ?? []);
-      setRowStates({}); setSavedRows({}); setAptPickerOpen({});
+      setRowStates({}); setRowStatus({});
       setDetectedMeta(null); setAccSaved(false); setAccBannerOpen(false);
       setFileName(fname);
       if ((result.transactions ?? []).length === 0) setError(t("noTransactions"));
@@ -709,53 +627,45 @@ export default function BankStatement({
 
   const bankAccountId = matchedBankAccount ? baId(matchedBankAccount) : undefined;
 
-  const handleSave = (idx: number, tx: Transaction) => {
+  const handleSave = async (idx: number, tx: Transaction, replaces?: string) => {
     const row = getRow(idx);
-    if (row.category === "skip") { setSavedRows(p => ({ ...p, [idx]: true })); return; }
-    const recordedAt = new Date().toISOString();
-    if (row.category === "expense") {
-      if (!row.propertyId) return;
-      onRecordExpense?.({
-        type: "expense", propertyId: row.propertyId, year: row.year,
-        value: Math.abs(tx.amount), date: tx.date, description: tx.description,
-        expenseLine: row.expenseLine || "sonstige", sourceFile: fileName, recordedAt,
-        ...(bankAccountId ? { bankAccountId } : {}),
-      });
-    } else {
-      if (!row.aptId) return;
-      onAssignPayment?.({
-        type: row.category, apartmentId: row.aptId, year: row.year, month: row.month,
-        value: tx.amount, date: tx.date, description: tx.description,
-        sourceFile: fileName, recordedAt,
-        ...(bankAccountId ? { bankAccountId } : {}),
-      });
+    if (row.category === "skip") return;
+    const target: Assignment = { ...row, category: row.category };
+    const setStatus = (status?: "saving" | "saved") =>
+      setRowStatus(({ [idx]: _, ...rest }) => status ? { ...rest, [idx]: status } : rest);
+    const source = {
+      date: tx.date, description: tx.description, sourceFile: fileName, recordedAt: new Date().toISOString(),
+      ...(bankAccountId ? { bankAccountId } : {}),
+    };
+    setStatus("saving");
+    try {
+      if (target.category === "expense") {
+        await onRecordExpense?.({
+          type: "expense", propertyId: target.propertyId, year: target.year,
+          value: Math.abs(tx.amount), expenseLine: target.expenseLine || DEFAULT_LINE, ...source,
+        });
+      } else {
+        await onAssignPayment?.({
+          type: target.category, apartmentId: target.aptId, year: target.year, month: target.month,
+          value: tx.amount, ...splitFor(tx.amount, target, tenants, tenantMieten), ...(replaces ? { replaces } : {}), ...source,
+        });
+      }
+      setStatus("saved");
+      toast({ title: tCom("saved") });
+    } catch {
+      setStatus();
+      toast({ title: t("saveFailed"), variant: "destructive" });
     }
-    setSavedRows(p => ({ ...p, [idx]: true }));
-    toast({ title: tCom("saved") });
-  };
-
-  const canSave = (idx: number) => {
-    const row = getRow(idx);
-    if (row.category === "skip")    return true;
-    if (row.category === "expense") return !!row.propertyId;
-    return !!row.aptId;
   };
 
   const reset = () => {
-    setTransactions([]); setError(null); setRowStates({}); setSavedRows({});
-    setAptPickerOpen({}); setFileName("");
+    setTransactions([]); setError(null); setRowStates({}); setRowStatus({}); setFileName("");
     setDetectedMeta(null); setAccSaved(false); setAccBannerOpen(false);
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  const CATS: { id: TxCategory; label: string }[] = [
-    { id: "miete",       label: t("typeMiete",       { defaultValue: "Miete" }) },
-    { id: "nebenkosten", label: t("typeNebenkosten",  { defaultValue: "NK" }) },
-    { id: "expense",     label: t("typeExpense",      { defaultValue: "Ausgabe" }) },
-    { id: "skip",        label: t("typeSkip",         { defaultValue: "—" }) },
-  ];
-
-  const hasHistory = Object.keys(historyByFile).length > 0;
+  const categories: { id: RowState["category"]; label: string }[] =
+    [...useCategoryOptions(), { id: "skip", label: t("typeSkip") }];
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -960,24 +870,22 @@ export default function BankStatement({
             </Card>
           )}
 
-          {fileAlreadyImported && (
+          {savedAs.size > 0 && (
             <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{t("alreadyImported", { defaultValue: "Dieses Dokument wurde bereits teilweise importiert. Bereits gespeicherte Buchungen sind deaktiviert." })}</span>
+              <span>{t("alreadyImported", { count: savedAs.size })}</span>
             </div>
           )}
 
           <div className="space-y-2">
             {transactions.map((tx, idx) => {
               const row        = getRow(idx);
-              const saved      = !!savedRows[idx];
+              const status     = rowStatus[idx];
               const debit      = tx.amount < 0;
-              const isDupe     = isDuplicateTx(tx);
-              const pickerOpen = !!aptPickerOpen[idx];
-              const selectedApt = aptOptions.find(a => a.id === row.aptId);
+              const booking    = savedAs.get(idx);
 
               return (
-                <Card key={idx} className={cn("overflow-hidden", (saved || isDupe) && "opacity-50")}>
+                <Card key={idx} className={cn("overflow-hidden", (booking || status) && "bg-muted/30")}>
                   <CardContent className="px-4 pt-3 pb-3 space-y-2.5">
 
                     {/* Header */}
@@ -988,164 +896,45 @@ export default function BankStatement({
                       </div>
                       <p className={cn("text-sm font-semibold tabular-nums shrink-0",
                         debit ? "text-red-600" : "text-green-700")}>
-                        {debit ? "−" : "+"}&#8364; {fmtAbs(tx.amount)}
+                        {debit ? "−" : "+"}{formatAmount(tx.amount)}
                       </p>
                     </div>
 
-                    {isDupe ? (
-                      <p className="text-xs text-amber-600 flex items-center gap-1">
-                        <Check className="h-3 w-3" />
-                        {t("alreadySaved", { defaultValue: "Bereits importiert" })}
-                      </p>
-                    ) : saved ? (
-                      <div className="flex items-center gap-1.5 text-xs text-green-600 font-medium">
-                        <Check className="h-3.5 w-3.5" />
-                        {row.category === "skip"
-                          ? t("typeSkip", { defaultValue: "Übersprungen" })
-                          : tCom("saved")}
+                    {booking ? (
+                      <div className="space-y-1.5">
+                        <p className="text-xs text-green-700 flex items-center gap-1">
+                          <Check className="h-3 w-3" />{t("alreadySaved")}
+                        </p>
+                        <BookingAssignment key={`${booking.kind}-${booking.id}`} booking={booking} context={context} readOnly={isReadOnly}
+                          onReassign={onReassignBooking} onUnassign={onUnassignBooking} />
+                      </div>
+                    ) : status ? (
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+                        {status !== "saving" && <Check className="h-3.5 w-3.5" />}
+                        <span className="flex-1">{t(status === "saving" ? "savingRow" : status === "skipped" ? "skipped" : "assigned")}</span>
+                        {status === "skipped" && (
+                          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs"
+                            onClick={() => setRowStatus(({ [idx]: _, ...rest }) => rest)}>
+                            {t("reassign")}
+                          </Button>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-2">
 
-                        {/* Category pills */}
-                        <div className="flex flex-wrap gap-1">
-                          {CATS.map(cat => (
-                            <button key={cat.id} type="button"
-                              onClick={() => patchRow(idx, { category: cat.id })}
-                              className={cn(
-                                "px-2.5 py-0.5 text-xs rounded-full border transition-colors",
-                                row.category === cat.id
-                                  ? "bg-primary text-primary-foreground border-primary"
-                                  : "bg-background text-muted-foreground border-input hover:border-primary hover:text-foreground"
-                              )}>
-                              {cat.label}
-                            </button>
-                          ))}
-                        </div>
+                        <CategoryPills options={categories} value={row.category} onChange={category => patchRow(idx, { category })} />
 
-                        {row.category !== "skip" && (
+                        {row.category !== "skip" ? (
                           <div className="flex flex-wrap items-center gap-2">
-
-                            {/* Apartment combobox */}
-                            {(row.category === "miete" || row.category === "nebenkosten") && (
-                              <Popover open={pickerOpen}
-                                onOpenChange={v => setAptPickerOpen(p => ({ ...p, [idx]: v }))}>
-                                <PopoverTrigger asChild>
-                                  <Button variant="outline" role="combobox" aria-expanded={pickerOpen}
-                                    className="h-7 text-xs w-52 justify-between font-normal px-2">
-                                    <span className={cn("truncate", !selectedApt && "text-muted-foreground")}>
-                                      {selectedApt ? selectedApt.label : t("selectApt")}
-                                    </span>
-                                    <ChevronsUpDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
-                                  </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-64 p-0" align="start">
-                                  <Command>
-                                    <CommandInput
-                                      placeholder={t("searchApt", { defaultValue: "Wohnung suchen…" })}
-                                      className="h-8 text-xs" />
-                                    <CommandList>
-                                      <CommandEmpty className="text-xs py-2 text-center text-muted-foreground">
-                                        {t("noAptFound", { defaultValue: "Keine Wohnung gefunden." })}
-                                      </CommandEmpty>
-                                      <CommandGroup>
-                                        {aptOptions.map(opt => (
-                                          <CommandItem key={opt.id} value={opt.label}
-                                            onSelect={() => {
-                                              patchRow(idx, { aptId: opt.id });
-                                              setAptPickerOpen(p => ({ ...p, [idx]: false }));
-                                            }}
-                                            className="text-xs">
-                                            <Check className={cn("mr-2 h-3 w-3 shrink-0",
-                                              row.aptId === opt.id ? "opacity-100" : "opacity-0")} />
-                                            <span className="truncate">
-                                              <span className="font-medium">{opt.code}</span>
-                                              {opt.tenantName && (
-                                                <span className="text-muted-foreground"> – {opt.tenantName}</span>
-                                              )}
-                                            </span>
-                                          </CommandItem>
-                                        ))}
-                                      </CommandGroup>
-                                    </CommandList>
-                                  </Command>
-                                </PopoverContent>
-                              </Popover>
-                            )}
-
-                            {/* Property selector (expense) */}
-                            {row.category === "expense" && (
-                              <Select value={row.propertyId}
-                                onValueChange={v => patchRow(idx, { propertyId: v })}>
-                                <SelectTrigger className="h-7 text-xs w-44">
-                                  <SelectValue placeholder={t("selectProperty", { defaultValue: "Immobilie" })} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {properties.map(p => (
-                                    <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
-
-                            {/* Month (miete only) */}
-                            {row.category === "miete" && (
-                              <Select value={String(row.month)}
-                                onValueChange={v => patchRow(idx, { month: parseInt(v, 10) })}>
-                                <SelectTrigger className="h-7 text-xs w-20">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {MONTH_LABELS.map((m, i) => (
-                                    <SelectItem key={i + 1} value={String(i + 1)}>{m}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
-
-                            {/* Year */}
-                            <Select value={String(row.year)}
-                              onValueChange={v => patchRow(idx, { year: parseInt(v, 10) })}>
-                              <SelectTrigger className="h-7 text-xs w-20">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {YEARS.map(y => (
-                                  <SelectItem key={y} value={String(y)}>{y}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-
-                            {/* Expense type */}
-                            {row.category === "expense" && expenseTypes.length > 0 && (
-                              <Select value={row.expenseLine}
-                                onValueChange={v => patchRow(idx, { expenseLine: v })}>
-                                <SelectTrigger className="h-7 text-xs w-36">
-                                  <SelectValue placeholder={t("expenseType", { defaultValue: "Kostenart" })} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {expenseTypes.map(et => (
-                                    <SelectItem key={et.key} value={et.key}>
-                                      {expenseTypeName(et, i18n.language)}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
-
-                            <Button size="sm" className="h-7 px-3 text-xs ml-auto"
-                              disabled={!canSave(idx) || isSaving || isReadOnly}
-                              onClick={() => handleSave(idx, tx)}>
-                              {tCom("save")}
-                            </Button>
+                            <AssignmentFields value={row as Assignment} context={context} onChange={patch => patchRow(idx, patch)} />
+                            <SaveAssignment target={row as Assignment} context={context} disabled={isSaving || isReadOnly}
+                              onSave={replaces => handleSave(idx, tx, replaces)} />
                           </div>
-                        )}
-
-                        {row.category === "skip" && (
+                        ) : (
                           <div className="flex justify-end">
                             <Button size="sm" variant="ghost" className="h-7 px-3 text-xs"
-                              onClick={() => setSavedRows(p => ({ ...p, [idx]: true }))}>
-                              {t("typeSkip", { defaultValue: "Überspringen" })}
+                              onClick={() => setRowStatus(p => ({ ...p, [idx]: "skipped" }))}>
+                              {t("typeSkip")}
                             </Button>
                           </div>
                         )}
@@ -1224,7 +1013,8 @@ export default function BankStatement({
             const iban  = baIban(ba);
             const owner = ba["bank-account/owner"] ?? (ba as any).owner ?? "";
             const bank  = ba["bank-account/bank-name"] ?? (ba as any)["bank-name"] ?? "";
-            const txs   = txsByBankAccount[id] ?? [];
+            const txs   = id ? bookings.filter(b => b.bankAccountId === id) : [];
+            const shown = openAccounts.has(id) ? txs : txs.slice(0, 6);
             const isEditing  = editingBaId === id;
             const isDeleting = deletingBaId === id;
 
@@ -1271,7 +1061,7 @@ export default function BankStatement({
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <span className="text-xs text-muted-foreground tabular-nums mr-1">
-                            {txs.length > 0 ? `${txs.length} Buchung${txs.length !== 1 ? "en" : ""}` : "—"}
+                            {txs.length > 0 ? t("bookings", { count: txs.length }) : "—"}
                           </span>
                           {!isReadOnly && (
                             <>
@@ -1308,15 +1098,13 @@ export default function BankStatement({
                       {/* Recent transactions */}
                       {txs.length > 0 ? (
                         <div className="divide-y border-t">
-                          {txs.map((tx, j) => (
-                            <div key={j} className="flex items-center gap-2 py-1 text-xs">
-                              <span className="text-muted-foreground tabular-nums shrink-0 w-24">{formatDate(tx.date)}</span>
-                              <span className="truncate flex-1 min-w-0 text-foreground">{tx.description}</span>
-                              <span className={cn("tabular-nums shrink-0 font-medium", tx.type === "rent" ? "text-green-700" : "text-red-600")}>
-                                {tx.type === "rent" ? "+" : "−"}&#8364;&nbsp;{fmtAbs(tx.amount)}
-                              </span>
-                            </div>
-                          ))}
+                          {shown.map(renderBooking)}
+                          {txs.length > 6 && (
+                            <button type="button" className="w-full pt-2 text-xs text-muted-foreground hover:text-foreground"
+                              onClick={() => toggle(setOpenAccounts, id)}>
+                              {openAccounts.has(id) ? t("showLess") : t("showAll", { count: txs.length })}
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <p className="text-xs text-muted-foreground italic border-t pt-2">
@@ -1332,16 +1120,15 @@ export default function BankStatement({
         </div>
 
       {/* Import history */}
-      {hasHistory && (
+      {historyByFile.size > 0 && (
         <div className="border rounded-lg overflow-hidden">
           <button type="button" onClick={() => setHistoryOpen(v => !v)}
             className="w-full flex items-center justify-between px-4 py-3 bg-muted/40 hover:bg-muted/60 transition-colors text-sm font-medium">
             <span className="flex items-center gap-2">
               <History className="h-4 w-4 text-muted-foreground" />
-              {t("importHistory", { defaultValue: "Importverlauf" })}
+              {t("importHistory")}
               <span className="text-xs text-muted-foreground font-normal">
-                ({Object.keys(historyByFile).length}{" "}
-                {t("files", { defaultValue: "Dateien" })})
+                ({t("files", { count: historyByFile.size })})
               </span>
             </span>
             {historyOpen
@@ -1351,18 +1138,26 @@ export default function BankStatement({
 
           {historyOpen && (
             <div className="divide-y">
-              {Object.entries(historyByFile).map(([file, entries]) => (
-                <div key={file} className="px-4 py-3 space-y-1">
-                  <p className="text-xs font-mono text-foreground truncate">{file}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {entries.length}{" "}{t("entries", { defaultValue: "Buchungen" })}
-                    {" · "}
-                    {entries.filter(e => e.type === "rent").length}{" "}{t("typeMiete", { defaultValue: "Miete" })}
-                    {", "}
-                    {entries.filter(e => e.type === "expense").length}{" "}{t("typeExpense", { defaultValue: "Ausgaben" })}
-                  </p>
-                </div>
-              ))}
+              {[...historyByFile].map(([file, entries]) => {
+                const rents = entries.filter(b => b.kind === "rent").length;
+                return (
+                  <div key={file} className="px-4 py-3">
+                    <button type="button" aria-expanded={openFiles.has(file)} onClick={() => toggle(setOpenFiles, file)}
+                      className="w-full flex items-center justify-between gap-2 text-left">
+                      <span className="min-w-0">
+                        <span className="block text-xs font-mono truncate">{file}</span>
+                        <span className="block text-xs text-muted-foreground mt-1">
+                          {t("historyCounts", { count: entries.length, rents, expenses: entries.length - rents })}
+                        </span>
+                      </span>
+                      {openFiles.has(file)
+                        ? <ChevronUp   className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        : <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />}
+                    </button>
+                    {openFiles.has(file) && <div className="mt-2 border-t divide-y">{entries.map(renderBooking)}</div>}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

@@ -6,6 +6,7 @@ import { Card, CardContent } from "../ui/card";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import ApartmentBillingPanel from "./ApartmentBillingPanel";
+import { recordedRentMonths } from "../../lib/rentPayments";
 
 // ── Date helpers (kept local/duplicated from NebenkostenAbrechnung.tsx on
 // purpose: they're small, stable date-range calculations, and the list view
@@ -173,11 +174,7 @@ export default function PropertyAbrechnungenPanel({
       aptTenantsInYear.forEach((tenant: any) => {
         const tenantId = String(tenant.id ?? tenant["db/id"]);
         const months = tenantActiveMonthsFor(tenant, year);
-        const paidMonths = new Set(
-          rentPayments
-            .filter((r: any) => Number(r.year) === year && String(r["apartment-id"]) === aptId)
-            .map((r: any) => Number(r.month))
-        );
+        const paidMonths = recordedRentMonths(rentPayments, year, aptId);
         if (months.some(m => !paidMonths.has(m))) anyMissingRent = true;
 
         const missingCostLines = activeCostLines.filter(key => {
