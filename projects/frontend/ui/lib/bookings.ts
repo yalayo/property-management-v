@@ -16,6 +16,8 @@ export type Booking = {
   kind: "rent" | "expense";
   sourceFile: string;
   bankAccountId: string;
+  /** The entry of a kept bank statement it was made from. */
+  transactionId: string;
   date: string;
   description: string;
   value: number;
@@ -28,7 +30,7 @@ export type BankTransaction = { date: string; description: string; amount: numbe
 export function bookingsOf(rentPayments: any[], costs: any[]): Booking[] {
   const common = (e: any) => ({
     id: String(entityId(e)), sourceFile: String(e["source-file"] ?? ""),
-    bankAccountId: refId(e["bank-account-id"]) ?? "", date: String(e.date ?? ""), value: Number(e.value) || 0, entry: e,
+    bankAccountId: refId(e["bank-account-id"]) ?? "", transactionId: refId(e["bank-transaction-id"]) ?? "", date: String(e.date ?? ""), value: Number(e.value) || 0, entry: e,
   });
   const month = (e: any) => Number(e.month) || Number(String(e.date ?? "").slice(5, 7)) || 1;
   return [
@@ -46,36 +48,7 @@ export function bookingsOf(rentPayments: any[], costs: any[]): Booking[] {
         year: Number(e.year), month: month(e), expenseLine: String(e.line ?? ""),
       },
     })),
-  ].filter(b => b.sourceFile || b.bankAccountId);
-}
-
-/** Two live fetches from the same bank can overlap, whatever period each asked for. */
-function sameSource(a: string, b: string): boolean {
-  const bank = (s: string) => /^fints:[^:]*:/.exec(s)?.[0];
-  return a === b || (!!bank(a) && bank(a) === bank(b));
-}
-
-/** Which transactions are already saved, by their index. Every booking accounts for one
- *  transaction only, so equal amounts on the same day stay separate. */
-export function matchBookings(transactions: BankTransaction[], bookings: Booking[], fileName: string): Map<number, Booking> {
-  const result = new Map<number, Booking>();
-  if (!fileName) return result;
-  const free = new Set(bookings.filter(b => sameSource(b.sourceFile, fileName)));
-  const claim = (fits: (b: Booking, tx: BankTransaction) => boolean) =>
-    transactions.forEach((tx, i) => {
-      if (result.has(i)) return;
-      for (const b of free) {
-        if (Math.abs(Math.abs(b.value) - Math.abs(tx.amount)) < 0.01 && b.description === tx.description && fits(b, tx)) {
-          result.set(i, b);
-          free.delete(b);
-          return;
-        }
-      }
-    });
-  claim((b, tx) => b.date === tx.date);
-  // Expenses saved before their date was kept.
-  claim((b, tx) => !b.date && b.kind === "expense" && b.assignment.year === tx.year);
-  return result;
+  ].filter(b => b.sourceFile || b.bankAccountId || b.transactionId);
 }
 
 export function isComplete(a: Assignment): boolean {

@@ -83,8 +83,8 @@ export const HELP_TOPICS: HelpTopic[] = [
     id: "bank",
     title: { en: "Kontoauszug (Bank statements)", de: "Kontoauszug" },
     body: {
-      en: "Connect a bank account (FinTS/HBCI) under \"Kontoauszug\" to pull real transactions and match them to rent payments or costs instead of typing every entry by hand. Credentials are never stored — each session re-authenticates with your bank.",
-      de: "Verbinden Sie unter „Kontoauszug\" ein Bankkonto (FinTS/HBCI), um echte Kontobewegungen abzurufen und diese Mietzahlungen oder Kosten zuzuordnen, statt jeden Eintrag von Hand zu tippen. Zugangsdaten werden nicht gespeichert — jede Sitzung meldet sich erneut bei Ihrer Bank an.",
+      en: "Connect a bank account (FinTS/HBCI) under \"Kontoauszug\" to pull real transactions and match them to rent payments or costs instead of typing every entry by hand. Credentials are never stored — each session re-authenticates with your bank. PDF statements work too. Every statement is kept with its entries, so importing it again adds nothing twice. The balance check compares the bank's closing balance with your accounting and names what is missing.",
+      de: "Verbinden Sie unter „Kontoauszug\" ein Bankkonto (FinTS/HBCI), um echte Kontobewegungen abzurufen und diese Mietzahlungen oder Kosten zuzuordnen, statt jeden Eintrag von Hand zu tippen. Zugangsdaten werden nicht gespeichert — jede Sitzung meldet sich erneut bei Ihrer Bank an. Auch PDF-Kontoauszüge lassen sich einlesen. Jeder Auszug bleibt mit seinen Buchungen gespeichert, ein erneuter Import legt also nichts doppelt an. Der Abgleich vergleicht den Endsaldo der Bank mit Ihrer Buchhaltung und nennt, was fehlt.",
     },
   },
   {

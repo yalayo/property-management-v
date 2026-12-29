@@ -24,23 +24,32 @@
 (defn- ->transaction
   "Normalizes one FinTS statement entry into the shape the existing bank
   statement reconciliation UI expects (see BankStatement.tsx `Transaction`:
-  {date, description, amount, year, month}).
-
-  NOTE: lib-fints's exact statement-entry field names were taken from its
-  README's summary table, not verified against a live response — if real
-  statements come back with different field names, this is the one place to
-  fix."
+  {date, description, amount, year, month}). Field names as in lib-fints's
+  dist/types/statement.d.ts; not yet tried against a live bank."
   [^js line]
-  (let [^js amount-obj (.-amount line)
-        amount     (if (and amount-obj (object? amount-obj)) (.-value amount-obj) amount-obj)
-        date-str   (some-> (or (.-date line) (.-bookingDate line) (.-valueDate line)) str)
-        date       (when (and date-str (>= (count date-str) 10)) (subs date-str 0 10))
-        [y m]      (when date (str/split date #"-"))]
-    {:date        date
-     :description (or (.-purpose line) (.-description line) (.-remittanceInfo line) "")
-     :amount      (js/parseFloat amount)
-     :year        (when y (js/parseInt y 10))
-     :month       (when m (js/parseInt m 10))}))
+  (let [^js date (or (.-entryDate line) (.-valueDate line))
+        year     (.getFullYear date)
+        month    (inc (.getMonth date))
+        pad      #(.padStart (str %) 2 "0")
+        texts    (remove str/blank? [(.-remoteName line) (.-purpose line)])]
+    {:date        (str year "-" (pad month) "-" (pad (.getDate date)))
+     :description (str/trim (if (seq texts)
+                              (str/join " " texts)
+                              (str (or (.-bookingText line) (.-additionalInformation line)))))
+     :amount      (.-amount line)
+     :year        year
+     :month       month}))
+
+(defn statements->result
+  "All entries of an account's statements (usually one per booking day), and
+  the balances before the first and after the last of them."
+  [^js statements iban]
+  (let [all (array-seq statements)]
+    {:done            true
+     :iban            iban
+     :transactions    (into [] (mapcat (fn [^js s] (map ->transaction (array-seq (.-transactions s))))) all)
+     :opening-balance (some-> ^js (first all) .-openingBalance .-value)
+     :closing-balance (some-> ^js (last all) .-closingBalance .-value)}))
 
 (defn- account-info [^js acc]
   {:iban (or (.-iban acc) (.-accountNumber acc))
@@ -120,9 +129,8 @@
                   result)
 
         "statements"
-        (let [lines (or (.-statements resp) (.-transactions resp) #js [])]
-          {:done         true
-           :transactions (mapv ->transaction (array-seq lines))})))))
+        (statements->result (or (.-statements resp) #js [])
+                            (some-> ^js (.-selectedAccount this) .-iban))))))
 
 ;; ── Durable Object ──────────────────────────────────────────────────────────
 

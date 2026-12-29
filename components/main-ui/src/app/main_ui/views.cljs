@@ -174,6 +174,7 @@
         inbox-selected       @(re-frame/subscribe [::subs/inbox-selected])
         inbox-detail-loading? @(re-frame/subscribe [::subs/inbox-detail-loading?])
         bank-accounts        @(re-frame/subscribe [::cost-subs/bank-accounts])
+        bank-statements      @(re-frame/subscribe [::cost-subs/bank-statements])
         bank-accounts-loading? @(re-frame/subscribe [::cost-subs/bank-accounts-loading?])
         bank-accounts-saving?  @(re-frame/subscribe [::cost-subs/bank-accounts-saving?])
         nk-settlements       @(re-frame/subscribe [::cost-subs/nebenkosten-settlements])
@@ -272,6 +273,7 @@
                                  (re-frame/dispatch [::apartment-events/load-garages])
                                  (re-frame/dispatch [::tax-events/load-tax-data])
                                  (re-frame/dispatch [::cost-events/load-bank-accounts])
+                                 (re-frame/dispatch [::cost-events/load-bank-statements])
                                  (re-frame/dispatch [::tenant-events/load-residents-count-changes])
                                  (re-frame/dispatch [::cost-events/load-nebenkosten-settlements])
                                  (re-frame/dispatch [::cost-events/load-nk-outstandings])
@@ -489,6 +491,42 @@
                                                                                    [::rent-events/assign-contract-template tenant-id template-id])))}])
            :rentSaving         rent-saving?
            :bankAccounts       (clj->js bank-accounts)
+           :bankStatements     (clj->js (:bank-statements bank-statements))
+           :bankTransactions   (clj->js (:bank-transactions bank-statements))
+           :onRegisterStatement (when can-create?
+                                  (fn [data]
+                                    (let [d (js->clj data :keywordize-keys true)]
+                                      (rent-events/booking-command+
+                                       :register-bank-statement
+                                       {:source          (:source d)
+                                        :file-name       (:fileName d)
+                                        :file-hash       (:fileHash d)
+                                        :iban            (:iban d)
+                                        :bank-name       (:bankName d)
+                                        :owner           (:owner d)
+                                        :period-from     (:from d)
+                                        :period-to       (:to d)
+                                        :year            (:year d)
+                                        :month           (:month d)
+                                        :opening-balance (:opening d)
+                                        :closing-balance (:closing d)
+                                        :transactions    (mapv #(select-keys % [:date :amount :description])
+                                                               (:transactions d))}))))
+           :onCorrectStatement (when can-create?
+                                 (fn [data]
+                                   (let [d (js->clj data :keywordize-keys true)]
+                                     (rent-events/booking-command+
+                                      :update-bank-statement
+                                      {:id              (:id d)
+                                       :opening-balance (:opening d)
+                                       :closing-balance (:closing d)
+                                       :year            (:year d)
+                                       :month           (:month d)}))))
+           :onDeleteStatement  (when can-create?
+                                 (fn [id] (rent-events/booking-command+ :delete-bank-statement {:id id})))
+           :onIgnoreTransaction (when can-create?
+                                  (fn [id ignored]
+                                    (rent-events/booking-command+ :ignore-bank-transaction {:id id :ignored ignored})))
            :onSaveBankAccount  (when can-create?
                                  (fn [data]
                                    (let [d (js->clj data :keywordize-keys true)]
@@ -530,7 +568,8 @@
                                         (:kaltmiete d)       (assoc :kaltmiete (:kaltmiete d)
                                                                     :nebenkosten-warm (:nebenkostenWarm d))
                                         (:replaces d)        (assoc :replaces (:replaces d))
-                                        (:bankAccountId d)   (assoc :bank-account-id (:bankAccountId d)))))))
+                                        (:bankAccountId d)   (assoc :bank-account-id (:bankAccountId d))
+                                        (:bankTransactionId d) (assoc :bank-transaction-id (:bankTransactionId d)))))))
            :onRecordExpense    (when can-create?
                                  (fn [data]
                                    (let [d (js->clj data :keywordize-keys true)]
@@ -546,7 +585,8 @@
                                                :recorded-at         (:recordedAt d)
                                                :allocations         (:allocations d)
                                                :removed-allocations (:removedAllocations d)}
-                                        (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d)))))))
+                                        (:bankAccountId d) (assoc :bank-account-id (:bankAccountId d))
+                                        (:bankTransactionId d) (assoc :bank-transaction-id (:bankTransactionId d)))))))
            :onReassignBooking  (when can-create?
                                  (fn [data]
                                    (let [d (js->clj data :keywordize-keys true)]

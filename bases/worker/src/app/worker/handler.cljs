@@ -154,6 +154,7 @@
    :contract-template            :get-all-contract-templates
    :contract-template-paragraph  :get-all-contract-template-paragraphs
    :bank-account          :get-bank-accounts
+   :bank-statement        :get-bank-statements
    :org-mailbox           :get-org-mailbox
    :persons-change        :get-all-residents-count-changes
    :nk-settlement         :get-all-nebenkosten-settlements

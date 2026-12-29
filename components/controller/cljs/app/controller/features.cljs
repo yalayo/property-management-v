@@ -170,6 +170,10 @@
    :create-bank-account            "section-bank"
    :update-bank-account            "section-bank"
    :delete-bank-account            "section-bank"
+   :register-bank-statement        "section-bank"
+   :update-bank-statement          "section-bank"
+   :delete-bank-statement          "section-bank"
+   :ignore-bank-transaction        "section-bank"
    ;; section-weg (German WEG/condominium-association management — see FIRE.md)
    :create-owner                   "section-weg"
    :update-owner                   "section-weg"
@@ -234,7 +238,10 @@
             :create-contract-template-paragraph :update-contract-template-paragraph
             :delete-contract-template-paragraph]
            (repeat #{"tenants"}))
-   (zipmap [:create-bank-account :update-bank-account :delete-bank-account] (repeat #{"bank"}))
+   (zipmap [:create-bank-account :update-bank-account :delete-bank-account
+            :get-bank-statements :register-bank-statement :update-bank-statement
+            :delete-bank-statement :ignore-bank-transaction]
+           (repeat #{"bank"}))
    {:create-expense-type (conj day-to-day "expenses")
     :sync-push           #{"properties"}}
    (zipmap [:update-expense-type :delete-expense-type] (repeat #{"expenses"}))

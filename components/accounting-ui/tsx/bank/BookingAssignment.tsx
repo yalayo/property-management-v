@@ -32,7 +32,7 @@ export function formatAmount(v: number): string {
   return `€ ${Math.abs(v).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-const monthLabel = (month: number, language: string, width: "short" | "long" = "short") =>
+export const monthLabel = (month: number, language: string, width: "short" | "long" = "short") =>
   new Intl.DateTimeFormat(language, { month: width }).format(new Date(2024, month - 1, 1));
 
 export function CategoryPills<T extends string>({ options, value, onChange }: {
@@ -165,7 +165,7 @@ export function AssignmentFields({ value, onChange, context }: {
   );
 }
 
-const parseEuro = (text: string): number => {
+export const parseEuro = (text: string): number => {
   const n = text.trim();
   return /^\d[\d.]*(,\d*)?$/.test(n) ? Number(n.includes(",") ? n.replace(/\./g, "").replace(",", ".") : n) : NaN;
 };
@@ -406,7 +406,8 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
               )}
             </>
           ) : (
-            <p className="text-xs">{t(booking.kind === "rent" ? "unassignRentHint" : "unassignExpenseHint")}</p>
+            <p className="text-xs">{t(booking.kind === "rent" ? "unassignRentHint" : "unassignExpenseHint")}{" "}
+              {t(booking.transactionId ? "unassignKept" : "unassignImportAgain")}</p>
           )}
           {leaves && lostShares > 0 && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700">

@@ -98,6 +98,11 @@
    (get-in db [:bank-accounts :list] [])))
 
 (re-frame/reg-sub
+ ::bank-statements
+ (fn [db _]
+   (merge {:bank-statements [] :bank-transactions []} (:bank-statements db))))
+
+(re-frame/reg-sub
  ::bank-accounts-loading?
  (fn [db _]
    (get-in db [:bank-accounts :loading?] false)))

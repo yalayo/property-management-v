@@ -1,6 +1,7 @@
 (ns app.controller.core
   (:require ["jsonwebtoken" :as jwt]
             [app.worker.async :refer [js-await]]
+            [app.controller.bank-statements :as bank-statements]
             [app.controller.features :as features]
             [app.controller.passwords :as passwords]
             [app.controller.revalidation :as revalidation]
@@ -77,7 +78,7 @@
     :create-garage        :assign-tenant-to-garage  :create-garage-payment
     :upsert-property-tax-config
     :create-property-loan :create-property-maintenance
-    :create-bank-account  :sync-push})
+    :create-bank-account  :register-bank-statement  :sync-push})
 
 (defn- fetch-account [storage email]
   (js-await [eids ((:find-by-attr storage) :account/email email)]
@@ -1653,33 +1654,44 @@
                  last
                  :cost/schluessel)))
 
+(defn- unless-booked
+  "Runs `f` unless the bank transaction it books is unknown or already in the
+  accounting."
+  [storage org-id bank-transaction-id f]
+  (js-await [error (bank-statements/booking-error+ storage org-id bank-transaction-id)]
+            (if error {:error error} (f))))
+
 (defn- handle-create-cost! [storage data user]
   (with-org user
     (fn [org-id]
-      (let [{:keys [property-id line name year value date source-file recorded-at bank-account-id schluessel]} data]
+      (let [{:keys [property-id line name year value date source-file recorded-at bank-account-id
+                    bank-transaction-id schluessel]} data]
         (if (and (some? schluessel) (not (contains? cost-keys schluessel)))
           {:error :invalid-schluessel}
-          (js-await [cost-key (or schluessel (earlier-cost-key! storage org-id property-id line year))
-                     already  (costs-at! storage org-id (select-keys data [:property-id :line :year]))
-                     {:keys [txns removed]} (when (empty? already) (allocation-changes! storage org-id data data))
-                     {:keys [tx-id entity-ids]}
-                     ((:transact! storage)
-                      [(cond-> {:db/type              "cost"
-                                :cost/organization-id  org-id
-                                :cost/property-id      property-id
-                                :cost/line             line
-                                :cost/name             name
-                                :cost/year             year
-                                :cost/value            value}
-                         (some? cost-key)        (assoc :cost/schluessel cost-key)
-                         (some? date)            (assoc :cost/date date)
-                         (some? source-file)     (assoc :cost/source-file source-file)
-                         (some? recorded-at)     (assoc :cost/recorded-at recorded-at)
-                         (some? bank-account-id) (assoc :cost/bank-account-id bank-account-id))]
-                      nil)
-                     _ (when (seq txns) ((:transact! storage) txns nil))
-                     _ (excise-all! storage removed)]
-                    {:tx-id tx-id :cost-id (first entity-ids)}))))))
+          (unless-booked storage org-id bank-transaction-id
+            (fn []
+              (js-await [cost-key (or schluessel (earlier-cost-key! storage org-id property-id line year))
+                         already  (costs-at! storage org-id (select-keys data [:property-id :line :year]))
+                         {:keys [txns removed]} (when (empty? already) (allocation-changes! storage org-id data data))
+                         {:keys [tx-id entity-ids]}
+                         ((:transact! storage)
+                          [(cond-> {:db/type              "cost"
+                                    :cost/organization-id  org-id
+                                    :cost/property-id      property-id
+                                    :cost/line             line
+                                    :cost/name             name
+                                    :cost/year             year
+                                    :cost/value            value}
+                             (some? cost-key)        (assoc :cost/schluessel cost-key)
+                             (some? date)            (assoc :cost/date date)
+                             (some? source-file)     (assoc :cost/source-file source-file)
+                             (some? recorded-at)     (assoc :cost/recorded-at recorded-at)
+                             (some? bank-account-id) (assoc :cost/bank-account-id bank-account-id)
+                             (some? bank-transaction-id) (assoc :cost/bank-transaction-id bank-transaction-id))]
+                          nil)
+                         _ (when (seq txns) ((:transact! storage) txns nil))
+                         _ (excise-all! storage removed)]
+                        {:tx-id tx-id :cost-id (first entity-ids)}))))))))
 
 (defn- handle-update-cost! [storage data user]
   (with-org user
@@ -1748,7 +1760,7 @@
 
 (defn- create-rent-payment! [storage org-id data user]
   (let [{:keys [apartment-id year month value kaltmiete nebenkosten-warm date description
-                payment-type source-file recorded-at bank-account-id not-paid replaces]} data]
+                payment-type source-file recorded-at bank-account-id bank-transaction-id not-paid replaces]} data]
     (js-await [{:keys [tx-id entity-ids]}
                ((:transact! storage)
                 [(cond-> {:db/type                      "rent-payment"
@@ -1765,6 +1777,7 @@
                    (some? source-file)      (assoc :rent-payment/source-file source-file)
                    (some? recorded-at)      (assoc :rent-payment/recorded-at recorded-at)
                    (some? bank-account-id)  (assoc :rent-payment/bank-account-id bank-account-id)
+                   (some? bank-transaction-id) (assoc :rent-payment/bank-transaction-id bank-transaction-id)
                    (some? not-paid)         (assoc :rent-payment/not-paid not-paid))] nil)
                _ (when replaces ((:excise! storage) replaces nil))]
               (js-await [fire-result (if apartment-id
@@ -1782,7 +1795,8 @@
       (js-await [ok? (or (nil? (:replaces data))
                          (same-month-payment! storage org-id (:replaces data) data))]
                 (if ok?
-                  (create-rent-payment! storage org-id data user)
+                  (unless-booked storage org-id (:bank-transaction-id data)
+                    #(create-rent-payment! storage org-id data user))
                   {:error :invalid-replacement})))))
 
 (defn- handle-update-rent-payment! [storage data user]
@@ -1842,12 +1856,12 @@
   "Where a booking came from, under the names both kinds share."
   [entity]
   (if (:rent-payment/organization-id entity)
-    (let [{:rent-payment/keys [value date description source-file recorded-at bank-account-id]} entity]
-      {:value value :date date :text description
-       :source-file source-file :recorded-at recorded-at :bank-account-id bank-account-id})
-    (let [{:cost/keys [value date name source-file recorded-at bank-account-id]} entity]
-      {:value value :date date :text name
-       :source-file source-file :recorded-at recorded-at :bank-account-id bank-account-id})))
+    (let [{:rent-payment/keys [value date description source-file recorded-at bank-account-id bank-transaction-id]} entity]
+      {:value value :date date :text description :source-file source-file :recorded-at recorded-at
+       :bank-account-id bank-account-id :bank-transaction-id bank-transaction-id})
+    (let [{:cost/keys [value date name source-file recorded-at bank-account-id bank-transaction-id]} entity]
+      {:value value :date date :text name :source-file source-file :recorded-at recorded-at
+       :bank-account-id bank-account-id :bank-transaction-id bank-transaction-id})))
 
 (defn- handle-reassign-booking!
   "Moves a rent payment or a property cost that was assigned wrongly: to
@@ -1881,7 +1895,7 @@
                                      :rent-payment/nebenkosten-warm nebenkosten-warm}
                                     (if rent?
                                       {:db/id eid}
-                                      (let [{:keys [value date text source-file recorded-at bank-account-id]} (booking-source entity)]
+                                      (let [{:keys [value date text source-file recorded-at bank-account-id bank-transaction-id]} (booking-source entity)]
                                         (cond-> {:db/type                      "rent-payment"
                                                  :rent-payment/organization-id org-id
                                                  :rent-payment/value           value
@@ -1889,7 +1903,8 @@
                                                  :rent-payment/description     text}
                                           source-file     (assoc :rent-payment/source-file source-file)
                                           recorded-at     (assoc :rent-payment/recorded-at recorded-at)
-                                          bank-account-id (assoc :rent-payment/bank-account-id bank-account-id)))))
+                                          bank-account-id (assoc :rent-payment/bank-account-id bank-account-id)
+                                          bank-transaction-id (assoc :rent-payment/bank-transaction-id bank-transaction-id)))))
                      {:keys [tx-id]} ((:transact! storage) (into [payment] (:txns left)) nil)
                      _ (excise-all! storage (cond->> (:removed left)
                                               cost?    (cons eid)
@@ -1902,7 +1917,7 @@
                 moved? (or rent? (not= place (cost-place entity)))]
             (if-not moved?
               {:ok true}
-              (js-await [{:keys [value date text source-file recorded-at bank-account-id]} (booking-source entity)
+              (js-await [{:keys [value date text source-file recorded-at bank-account-id bank-transaction-id]} (booking-source entity)
                          value   (js/Math.abs value)
                          already (costs-at! storage org-id place)
                          left    (if cost? (shares-without-cost! storage org-id entity) (js/Promise.resolve nil))
@@ -1921,7 +1936,8 @@
                                             date            (assoc :cost/date date)
                                             source-file     (assoc :cost/source-file source-file)
                                             recorded-at     (assoc :cost/recorded-at recorded-at)
-                                            bank-account-id (assoc :cost/bank-account-id bank-account-id))))
+                                            bank-account-id (assoc :cost/bank-account-id bank-account-id)
+                                            bank-transaction-id (assoc :cost/bank-transaction-id bank-transaction-id))))
                          {:keys [tx-id]} ((:transact! storage)
                                           (-> [cost] (into (:txns left)) (into (:txns arrived))) nil)
                          _ (excise-all! storage (cond->> (concat (:removed left) (:removed arrived))
@@ -4419,6 +4435,25 @@
                               {:ok true})))))))
 
 ;; ---------------------------------------------------------------------------
+;; Bank-statement handlers, see app.controller.bank-statements
+;; ---------------------------------------------------------------------------
+
+(defn- handle-get-bank-statements! [storage user]
+  (with-org user #(bank-statements/all+ storage %)))
+
+(defn- handle-register-bank-statement! [storage data user]
+  (with-org user #(bank-statements/register!+ storage % data)))
+
+(defn- handle-update-bank-statement! [storage data user]
+  (with-org user #(bank-statements/update!+ storage % data)))
+
+(defn- handle-delete-bank-statement! [storage data user]
+  (with-org user #(bank-statements/delete!+ storage % data)))
+
+(defn- handle-ignore-bank-transaction! [storage data user]
+  (with-org user #(bank-statements/ignore-transaction!+ storage % data)))
+
+;; ---------------------------------------------------------------------------
 ;; Admin export / import
 ;; ---------------------------------------------------------------------------
 
@@ -4673,6 +4708,11 @@
     :create-bank-account             (handle-create-bank-account! storage data user)
     :update-bank-account             (handle-update-bank-account! storage data user)
     :delete-bank-account             (handle-delete-bank-account! storage data user)
+    :get-bank-statements             (handle-get-bank-statements! storage user)
+    :register-bank-statement         (handle-register-bank-statement! storage data user)
+    :update-bank-statement           (handle-update-bank-statement! storage data user)
+    :delete-bank-statement           (handle-delete-bank-statement! storage data user)
+    :ignore-bank-transaction         (handle-ignore-bank-transaction! storage data user)
     :get-org-mailbox                 (handle-get-org-mailbox! storage user)
     :find-org-by-mailbox-id          (handle-find-org-by-mailbox-id! storage data)
     :admin-list-leads                (handle-admin-list-leads! storage user)

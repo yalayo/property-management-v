@@ -90,12 +90,13 @@
  ::booking-command-answered
  (fn [_ [_ settle response]]
    {:dispatch-n [[::rent-payment-mutated]
-                 [:app.cost-ui.events/cost-mutated]]
+                 [:app.cost-ui.events/cost-mutated]
+                 [:app.cost-ui.events/load-bank-statements]]
     ::settle    [settle response]}))
 
 (defn booking-command+
-  "Runs a command that changes rent payments or property costs and reloads
-  both. The JS Promise it returns tells the screen whether it worked."
+  "Runs a command that changes rent payments, property costs or bank statements
+  and reloads them. The JS Promise it returns tells the screen whether it worked."
   [command data]
   (js/Promise.
    (fn [resolve reject]

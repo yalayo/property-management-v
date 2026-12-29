@@ -423,6 +423,23 @@
  (fn [db _]
    (assoc-in db [:bank-accounts :saving?] false)))
 
+;; ── Bank statements: what was read from them, see app.controller.bank-statements ──
+
+(re-frame/reg-event-fx
+ ::load-bank-statements
+ (fn [_ _]
+   {:dispatch [:app.core-ui.events/query
+               {:entity :bank-statement}
+               [::bank-statements-loaded]
+               [::bank-statements-error]]}))
+
+(re-frame/reg-event-db
+ ::bank-statements-loaded
+ (fn [db [_ result]]
+   (assoc db :bank-statements (select-keys result [:bank-statements :bank-transactions]))))
+
+(re-frame/reg-event-db ::bank-statements-error (fn [db _] db))
+
 ;; ── Property Controlling (current-month liquidity + Soll/Ist) ───────────
 ;; Deliberately separate from the cost events above — this is a current-
 ;; status view, not derived from the annual `cost` entity. Both lists are

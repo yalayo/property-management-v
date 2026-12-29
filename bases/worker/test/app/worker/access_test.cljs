@@ -196,6 +196,21 @@
                "ftp://bank.de/"]]
     (is (false? (fints/bank-server-url? url)) (str url))))
 
+(deftest bank-statements-are-read-as-the-library-delivers-them
+  (let [day     (fn [d] (js/Date. 2025 0 d))
+        result  (fints/statements->result
+                 (clj->js [{:openingBalance {:value 1000} :closingBalance {:value 1600}
+                            :transactions [{:entryDate (day 3) :valueDate (day 2) :amount 600 :remoteName "Müller" :purpose "Miete"}]}
+                           {:openingBalance {:value 1600} :closingBalance {:value 1590}
+                            :transactions [{:valueDate (day 31) :amount -10 :bookingText "ENTGELT"}]}])
+                 "DE12")]
+    (is (= {:done true :iban "DE12" :opening-balance 1000 :closing-balance 1590
+            :transactions [{:date "2025-01-03" :description "Müller Miete" :amount 600 :year 2025 :month 1}
+                           {:date "2025-01-31" :description "ENTGELT" :amount -10 :year 2025 :month 1}]}
+           result)))
+  (is (= {:done true :iban nil :opening-balance nil :closing-balance nil :transactions []}
+         (fints/statements->result #js [] nil))))
+
 (deftest hmrc-state-and-login-tokens-are-not-interchangeable
   (async done
     (let [state (hmrc/sign-state "org-1" secret)]

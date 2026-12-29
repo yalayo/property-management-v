@@ -1,12 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alreadyThere, apartmentOptions, bookingsOf, matchBookings, occupantsAt, ownSplit, sameAssignment, sharesLostWithout, type Assignment } from "./bookings";
+import { alreadyThere, apartmentOptions, bookingsOf, occupantsAt, ownSplit, sameAssignment, sharesLostWithout, type Assignment } from "./bookings";
 import { checkRent, paymentsInMonth, prepaymentInMonth, recordedRentMonths } from "./rentPayments";
 import { computeTenantYearNet } from "./nebenkostenCalc";
 
 const rent = (o: any) => ({ id: "r", "apartment-id": "a1", year: 2025, month: 10, value: 600, date: "2025-10-02", description: "Miete", "source-file": "okt.pdf", ...o });
 const cost = (o: any) => ({ id: "c", "property-id": "p1", line: "water", year: 2025, value: 50, name: "Stadtwerke", "source-file": "okt.pdf", ...o });
-const tx = (o: any) => ({ date: "2025-10-02", description: "Miete", amount: 600, year: 2025, month: 10, ...o });
 const target = (o: any): Assignment => ({ category: "miete", aptId: "a1", propertyId: "", year: 2025, month: 10, expenseLine: "", ...o });
 
 test("a month keeps all its payments, the rent first", () => {
@@ -24,25 +23,6 @@ test("the prepayment of a month does not depend on which payment comes first", (
     assert.equal(computeTenantYearNet({ tenant, apartment: { id: "a1" }, tenants: [tenant], year: 2025, propertyCosts: [{ line: "x", year: 2025, value: 0 }], aptCosts: [], rentPayments: list, lineMethod: () => "living-area" } as any), -100);
   }
   assert.equal(prepaymentInMonth([{ ...manual, "not-paid": true }], 2025, 10), 0);
-});
-
-test("equal payments on one day are matched one by one", () => {
-  const txs = [tx({ description: "Miete A" }), tx({ description: "Miete B" }), tx({ description: "Miete B" })];
-  const saved = bookingsOf([rent({ description: "Miete B" })], []);
-  assert.deepEqual([...matchBookings(txs, saved, "okt.pdf").keys()], [1]);
-  assert.equal(matchBookings(txs, saved, "nov.pdf").size, 0);
-});
-
-test("expenses are matched with and without a stored date", () => {
-  const txs = [tx({ description: "Stadtwerke", amount: -50, date: "2025-09-01" }), tx({ description: "Stadtwerke", amount: -50 })];
-  assert.deepEqual([...matchBookings(txs, bookingsOf([], [cost({ date: "2025-10-02" })]), "okt.pdf").keys()], [1]);
-  assert.deepEqual([...matchBookings(txs, bookingsOf([], [cost({})]), "okt.pdf").keys()], [0]);
-});
-
-test("live fetches of the same bank recognise each other's bookings", () => {
-  const saved = bookingsOf([rent({ "source-file": "fints:123:2025-01-01_2025-10-31" })], []);
-  assert.equal(matchBookings([tx({})], saved, "fints:123:2025-06-01_2025-12-31").size, 1);
-  assert.equal(matchBookings([tx({})], saved, "fints:999:2025-06-01_2025-12-31").size, 0);
 });
 
 test("what is already recorded at the new place", () => {
