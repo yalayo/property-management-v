@@ -161,6 +161,49 @@
           (is (nil? (:rent-payment/bank-transaction-id hand)) "typed in, not imported")
           (is (= (last ids) (:cost/bank-transaction-id c)) "found by its account although the file was renamed"))))))
 
+(deftest the-account-of-a-statement-is-added-once
+  (async done
+    (run-async done
+      (fn [storage]
+        (let [iban     "DE89 3704 0044 0532 0130 00"
+              own      {:iban iban :own-account true :owner "Max Muster"}
+              accounts (fn [user] (js-await [r (dispatch! storage :get-bank-accounts {} user)]
+                                            (->> (:bank-accounts r) (map (juxt :bank-account/iban :bank-account/owner :bank-account/bank-name)) sort)))
+              before   ["DE12 3456" nil nil]
+              added    ["DE89370400440532013000" "Max Muster" "HVB"]]
+          (js-await [unsure  (register! storage {:file-name "a.pdf" :file-hash "a" :iban iban})
+                     misread (register! storage {:file-name "b.pdf" :file-hash "b" :iban "DE88 3704 0044 0532 0130 00" :own-account true})
+                     none    (register! storage {:file-name "c.pdf" :file-hash "c" :iban nil :own-account true})
+                     at-first (accounts user-1)
+                     first-one (register! storage (assoc own :file-name "d.pdf" :file-hash "d" :period-from "2025-01-02"))
+                     again   (register! storage (assoc own :file-name "d.pdf" :file-hash "d" :period-from "2025-01-02"))
+                     next-month (register! storage (assoc own :file-name "e.pdf" :file-hash "e" :period-to "2025-02-28"))
+                     by-hand (dispatch! storage :create-bank-account {:iban "de89370400440532013000" :owner "X" :bank-name "Y"})
+                     ours    (accounts user-1)
+                     _       (dispatch! storage :register-bank-statement (merge january own) user-2)
+                     theirs  (accounts user-2)
+                     {all :bank-accounts} (dispatch! storage :get-bank-accounts {})
+                     _       (dispatch! storage :delete-bank-account {:id (:db/id (first (filter #(= "Max Muster" (:bank-account/owner %)) all)))})
+                     deleted (accounts user-1)
+                     back    (register! storage (assoc own :file-name "e.pdf" :file-hash "e" :period-to "2025-02-28"))
+                     finally (accounts user-1)]
+            (is (= [false false false true false false true] (map :account-added [unsure misread none first-one again next-month back])))
+            (is (= [before] at-first deleted))
+            (is (= [before added] ours finally))
+            (is (= [added] theirs))
+            (is (= :bank-account-exists (:error by-hand)))))))))
+
+(deftest a-known-file-keeps-the-iban-it-was-read-with
+  (async done
+    (run-async done
+      (fn [storage]
+        (js-await [_     (register! storage {:iban "AT611904300234573201"})
+                   again (register! storage {:iban "DE89370400440532013000" :own-account true})
+                   {:keys [bank-statements bank-transactions]} (kept storage)]
+          (is (= [true 0 false] ((juxt :already-processed :new-transactions :account-added) again)))
+          (is (= ["AT611904300234573201"] (map :bank-statement/iban bank-statements)))
+          (is (= 3 (count bank-transactions))))))))
+
 (deftest balances-can-be-corrected-and-transactions-skipped
   (async done
     (run-async done

@@ -504,6 +504,7 @@
                                         :iban            (:iban d)
                                         :bank-name       (:bankName d)
                                         :owner           (:owner d)
+                                        :own-account     (:ownAccount d)
                                         :period-from     (:from d)
                                         :period-to       (:to d)
                                         :year            (:year d)

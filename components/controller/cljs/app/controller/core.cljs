@@ -4398,15 +4398,18 @@
   (with-org user
     (fn [org-id]
       (let [{:keys [iban owner bank-name description]} data]
-        (js-await [{:keys [tx-id entity-ids]}
-                   ((:transact! storage)
-                    [(cond-> {:db/type                       "bank-account"
-                              :bank-account/organization-id  org-id
-                              :bank-account/iban             iban
-                              :bank-account/owner            owner
-                              :bank-account/bank-name        bank-name}
-                       (some? description) (assoc :bank-account/description description))] nil)]
-                  {:tx-id tx-id :bank-account-id (first entity-ids)})))))
+        (js-await [same (bank-statements/accounts-with-iban+ storage org-id iban)]
+          (if (seq same)
+            {:error :bank-account-exists}
+            (js-await [{:keys [tx-id entity-ids]}
+                       ((:transact! storage)
+                        [(cond-> {:db/type                       "bank-account"
+                                  :bank-account/organization-id  org-id
+                                  :bank-account/iban             iban
+                                  :bank-account/owner            owner
+                                  :bank-account/bank-name        bank-name}
+                           (some? description) (assoc :bank-account/description description))] nil)]
+                      {:tx-id tx-id :bank-account-id (first entity-ids)})))))))
 
 (defn- handle-update-bank-account! [storage data user]
   (with-org user

@@ -9,7 +9,7 @@ import { Label } from "../ui/label";
 import { cn } from "../../lib/utils";
 import { formatDate, formatDateTime } from "../../lib/date";
 import { bookingsOf, type Assignment, type BankTransaction, type Booking, type Category } from "../../lib/bookings";
-import { formatIban, parseStatement, periodOf, type ParsedStatement } from "../../lib/bankParser";
+import { detectBankName, formatIban, parseStatement, periodOf, type ParsedStatement } from "../../lib/bankParser";
 import { statementsOf, type StatementEntry } from "../../lib/bankStatements";
 import BookingAssignment, {
   AssignmentFields, CategoryPills, DEFAULT_LINE, SaveAssignment, formatAmount, useCategoryOptions, type BookingContext, type SaveChoice,
@@ -39,7 +39,7 @@ function loadPdfJs(): Promise<any> {
   return pdfjsPromise;
 }
 
-async function readPdf(file: File): Promise<{ parsed: ParsedStatement; fileHash?: string }> {
+async function readPdf(file: File, knownIbans: string[]): Promise<{ parsed: ParsedStatement; fileHash?: string }> {
   const pdfjsLib = await loadPdfJs();
   const buffer   = await file.arrayBuffer();
   // Before pdf.js takes the buffer over. Not available on a plain http address.
@@ -52,7 +52,7 @@ async function readPdf(file: File): Promise<{ parsed: ParsedStatement; fileHash?
     const content = await (await pdf.getPage(i)).getTextContent();
     for (const item of content.items) if ("str" in item) parts.push((item as any).str);
   }
-  return { parsed: parseStatement(parts), fileHash };
+  return { parsed: parseStatement(parts, knownIbans), fileHash };
 }
 
 // ── Domain types ──────────────────────────────────────────────────────────────
@@ -135,6 +135,7 @@ interface FintsStepResult {
   done?: boolean;
   transactions?: BankTransaction[];
   iban?: string;
+  owner?: string;
   "opening-balance"?: number | null;
   "closing-balance"?: number | null;
 }
@@ -143,14 +144,14 @@ interface FintsStepResult {
 
 type RegisterStatement = {
   source: "pdf" | "fints"; fileName: string; fileHash?: string;
-  iban?: string; bankName?: string; owner?: string;
+  iban?: string; bankName?: string; owner?: string; ownAccount?: boolean;
   from: string; to: string; year: number; month: number;
   opening: number | null; closing: number | null;
   transactions: Pick<BankTransaction, "date" | "amount" | "description">[];
 };
 type RegisterResult = {
   "statement-id": string; "already-processed": boolean; "uploaded-at": string;
-  "known-transactions": number; "new-transactions": number;
+  "known-transactions": number; "new-transactions": number; "account-added": boolean;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -260,6 +261,7 @@ export default function BankStatement({
 
   const statements = useMemo(() => statementsOf(bankStatements, bankTransactions, bookings),
     [bankStatements, bankTransactions, bookings]);
+  const ibanOf     = useMemo(() => new Map(statements.flatMap(s => s.entries.map(e => [e.id, s.iban] as const))), [statements]);
   const statement  = statements.find(s => s.id === openId);
   const entries    = statement?.entries ?? [];
   const isOpen     = (e: StatementEntry) => !e.booking && !e.ignored;
@@ -337,7 +339,7 @@ export default function BankStatement({
     if (file.type !== "application/pdf") { setError(t("invalidFile")); return; }
     setError(null); setParsing(true);
     try {
-      const read = await readPdf(file).catch(() => null);
+      const read = await readPdf(file, bankAccounts.map(baIban)).catch(() => null);
       if (!read) { setError(t("parseError")); return; }
       const { parsed: { transactions, meta, opening, closing, period }, fileHash } = read;
       if (!period) { setError(t("noTransactions")); return; }
@@ -380,7 +382,8 @@ export default function BankStatement({
       const to = fintsToDate < todayStr ? fintsToDate : todayStr;
       if (transactions.length === 0) setError(t("noTransactions"));
       else await register({
-        source: "fints", fileName: `fints:${fintsBlz.trim()}:${fintsFromDate}_${fintsToDate}`, iban: result.iban,
+        source: "fints", fileName: `fints:${fintsBlz.trim()}:${fintsFromDate}_${fintsToDate}`,
+        iban: result.iban, bankName: result.iban && detectBankName(result.iban), owner: result.owner, ownAccount: !!result.iban,
         ...periodOf(fintsFromDate, to), transactions,
         opening: result["opening-balance"] ?? null, closing: result["closing-balance"] ?? null,
       });
@@ -700,8 +703,15 @@ export default function BankStatement({
             </div>
           )}
 
-          {/* An account that is not saved yet */}
-          {accBannerOpen && !matchedBankAccount && (
+          {uploadResult?.["account-added"] && (
+            <div className="flex items-center gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+              <Check className="h-4 w-4 shrink-0" />
+              <span>{t("accountAdded", { iban: formatIban(statement.iban) })}</span>
+            </div>
+          )}
+
+          {/* An account that is not saved: not recognized with certainty, or deleted */}
+          {accBannerOpen && !matchedBankAccount && !uploadResult?.["account-added"] && (
             <Card className="border border-blue-200 bg-blue-50">
               <CardContent className="pt-4 pb-4">
                   <div className="space-y-3">
@@ -713,6 +723,7 @@ export default function BankStatement({
                       </div>
                       <button onClick={() => setAccBannerOpen(false)} className="text-xs text-blue-700 hover:underline">✕</button>
                     </div>
+                    <p className="text-xs text-blue-800">{t("checkOwnAccount")}</p>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <Label className="text-xs text-blue-800">{t("bankAccountOwner", { defaultValue: "Kontoinhaber" })}</Label>
@@ -861,7 +872,9 @@ export default function BankStatement({
                   <Button size="sm" className="h-7 text-xs"
                     disabled={!createIban.trim() || !createOwner.trim()}
                     onClick={() => {
-                      onSaveBankAccount?.({ iban: createIban.replace(/\s/g, ""), owner: createOwner.trim(), bankName: createBank.trim(), description: "" });
+                      const iban = createIban.replace(/\s/g, "").toUpperCase();
+                      if (bankAccounts.some(ba => baIban(ba) === iban)) { toast({ title: t("bankAccountExists") }); return; }
+                      onSaveBankAccount?.({ iban, owner: createOwner.trim(), bankName: createBank.trim(), description: "" });
                       setShowCreateBa(false);
                       setCreateIban(""); setCreateOwner(""); setCreateBank("");
                     }}>
@@ -885,7 +898,7 @@ export default function BankStatement({
             const iban  = baIban(ba);
             const owner = ba["bank-account/owner"] ?? (ba as any).owner ?? "";
             const bank  = ba["bank-account/bank-name"] ?? (ba as any)["bank-name"] ?? "";
-            const txs   = id ? bookings.filter(b => b.bankAccountId === id) : [];
+            const txs   = id ? bookings.filter(b => b.bankAccountId === id || (iban && ibanOf.get(b.transactionId) === iban)) : [];
             const shown = openAccounts.has(id) ? txs : txs.slice(0, 6);
             const isEditing  = editingBaId === id;
             const isDeleting = deletingBaId === id;

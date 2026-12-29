@@ -91,7 +91,8 @@
  (fn [_ [_ settle response]]
    {:dispatch-n [[::rent-payment-mutated]
                  [:app.cost-ui.events/cost-mutated]
-                 [:app.cost-ui.events/load-bank-statements]]
+                 [:app.cost-ui.events/load-bank-statements]
+                 [:app.cost-ui.events/load-bank-accounts]]
     ::settle    [settle response]}))
 
 (defn booking-command+

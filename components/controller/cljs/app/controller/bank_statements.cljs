@@ -75,6 +75,23 @@
                 (not= org-id (:bank-transaction/organization-id transaction)) :unknown-bank-transaction
                 (seq booked)                                                  :already-booked))))
 
+;; ── Accounts ────────────────────────────────────────────────────────────────
+
+(defn- normalize-iban [iban]
+  (not-empty (str/upper-case (str/replace (str iban) #"\s" ""))))
+
+(defn- valid-iban?
+  "Checks the two check digits (ISO 7064, mod 97), so a misread IBAN is noticed."
+  [iban]
+  (and (some? (re-matches #"[A-Z]{2}\d{2}[A-Z0-9]{11,30}" (str iban)))
+       (= 1 (reduce (fn [rest digit] (mod (+ (* 10 rest) (js/parseInt digit 10)) 97)) 0
+                    (mapcat #(str (js/parseInt % 36)) (str (subs iban 4) (subs iban 0 4)))))))
+
+(defn accounts-with-iban+ [storage org-id iban]
+  (js-await [accounts (of-org+ storage org-id "bank-account")]
+            (let [wanted (normalize-iban iban)]
+              (filterv #(and wanted (= wanted (normalize-iban (:bank-account/iban %)))) accounts))))
+
 ;; ── Bookings from before transactions were kept ─────────────────────────────
 
 (defn- booking-info [entity]
@@ -91,14 +108,11 @@
 (defn- missing-links+
   "Connects earlier imports to the transactions they were made from: same day,
   amount and text, and the same file or the same account."
-  [storage org-id {:keys [file-name iban]} transactions]
-  (js-await [rents    (of-org+ storage org-id "rent-payment")
-             costs    (of-org+ storage org-id "cost")
-             accounts (of-org+ storage org-id "bank-account")]
+  [storage org-id file-name accounts transactions]
+  (js-await [rents (of-org+ storage org-id "rent-payment")
+             costs (of-org+ storage org-id "cost")]
             (let [bookings (map booking-info (concat rents costs))
-                  own?     (into #{} (comp (filter #(and iban (= iban (str/replace (str (:bank-account/iban %)) #"\s" ""))))
-                                           (map :db/id))
-                                 accounts)
+                  own?     (into #{} (map :db/id) accounts)
                   taken    (into #{} (keep :transaction-id) bookings)
                   source?  (fn [{:keys [source-file bank-account-id]}]
                              (or (= source-file file-name)
@@ -147,14 +161,12 @@
 
 (defn- without-nils [m] (into {} (filter (comp some? val)) m))
 
-(defn- known-statement+ [storage org-id file-hash content-id]
-  (js-await [same-file (when file-hash
-                         (js-await [eids  ((:find-by-attr storage) :bank-statement/file-hash file-hash)
-                                    found ((:pull-many storage) (vec eids) '[*])]
-                                   (first (filter #(= org-id (:bank-statement/organization-id %)) found))))
-             same-content ((:pull storage) content-id '*)]
-            (or same-file
-                (when (:bank-statement/organization-id same-content) same-content))))
+(defn- same-file+ [storage org-id file-hash]
+  (if (nil? file-hash)
+    (js/Promise.resolve nil)
+    (js-await [eids  ((:find-by-attr storage) :bank-statement/file-hash file-hash)
+               found ((:pull-many storage) (vec eids) '[*])]
+              (first (filter #(= org-id (:bank-statement/organization-id %)) found)))))
 
 (defn- in-use+
   "Which of these transactions the user has already decided about."
@@ -167,22 +179,39 @@
 
 (defn register!+
   "Keeps a statement as it was read. For one that was processed before only the
-  time of the upload is noted, along with anything that was not read last time."
+  time of the upload is noted, along with anything that was not read last time.
+  Its account is added too, unless there is one with that IBAN. `own-account`
+  says that the IBAN is certainly that of the statement's account and not of
+  someone who was paid."
   [storage org-id {:keys [file-name file-hash bank-name owner source period-from period-to year month
-                          opening-balance closing-balance] :as data}]
+                          opening-balance closing-balance own-account] :as data}]
   (if-not (valid? data)
     (js/Promise.resolve {:error :invalid-statement})
-    (let [iban (not-empty (str/upper-case (str/replace (str (:iban data)) #"\s" "")))
-          now  (.toISOString (js/Date.))]
-      (js-await [ids          (transaction-ids+ org-id iban (:transactions data))
+    (let [now (.toISOString (js/Date.))]
+      (js-await [same-file    (same-file+ storage org-id file-hash)
+                 ;; The ids of its transactions contain the IBAN it was kept with.
+                 iban         (js/Promise.resolve
+                               (if same-file (:bank-statement/iban same-file) (normalize-iban (:iban data))))
+                 ids          (transaction-ids+ org-id iban (:transactions data))
                  content-id   (derived-id+ "bank-statement" [org-id iban period-from period-to ids])
-                 known        (known-statement+ storage org-id file-hash content-id)
+                 same-content ((:pull storage) content-id '*)
+                 known        (js/Promise.resolve
+                               (or same-file (when (:bank-statement/organization-id same-content) same-content)))
+                 accounts     (accounts-with-iban+ storage org-id iban)
+                 account-id   (derived-id+ "bank-account" [org-id iban])
+                 new-account  (when (and own-account (= iban (normalize-iban (:iban data))) (empty? accounts) (valid-iban? iban))
+                                {:db/id                        account-id
+                                 :db/type                      "bank-account"
+                                 :bank-account/organization-id org-id
+                                 :bank-account/iban            iban
+                                 :bank-account/owner           (or owner "")
+                                 :bank-account/bank-name       (or bank-name "")})
                  found        ((:pull-many storage) ids '[*])
                  transactions (map #(assoc %1 :id %2) (:transactions data) ids)
                  existing?    (into #{} (comp (filter :bank-transaction/organization-id) (map :db/id)) found)
                  earlier      (:bank-statement/transaction-ids known)
                  dropped      (in-use+ storage (remove (set ids) earlier))
-                 links        (missing-links+ storage org-id {:file-name file-name :iban iban} transactions)
+                 links        (missing-links+ storage org-id file-name accounts transactions)
                  added        (remove #(existing? (:id %)) transactions)
                  balances     (without-nils {:bank-statement/opening-balance opening-balance
                                              :bank-statement/closing-balance closing-balance})
@@ -222,13 +251,15 @@
                                               :bank-transaction/description      description}
                                        iban (assoc :bank-transaction/iban iban))))
                               added)
-                        (into links))
+                        (into links)
+                        (cond-> new-account (conj new-account)))
                     nil)]
                 {:statement-id       (:db/id statement)
                  :already-processed  (some? known)
                  :uploaded-at        (or (:bank-statement/uploaded-at known) now)
                  :known-transactions (count existing?)
-                 :new-transactions   (count added)}))))
+                 :new-transactions   (count added)
+                 :account-added      (some? new-account)}))))
 
 (defn- own+
   "Runs `f` with the entity if it is this organization's."

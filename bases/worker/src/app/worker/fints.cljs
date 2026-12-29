@@ -43,10 +43,11 @@
 (defn statements->result
   "All entries of an account's statements (usually one per booking day), and
   the balances before the first and after the last of them."
-  [^js statements iban]
+  [^js statements ^js account]
   (let [all (array-seq statements)]
     {:done            true
-     :iban            iban
+     :iban            (some-> account .-iban)
+     :owner           (some-> account .-holder1)
      :transactions    (into [] (mapcat (fn [^js s] (map ->transaction (array-seq (.-transactions s))))) all)
      :opening-balance (some-> ^js (first all) .-openingBalance .-value)
      :closing-balance (some-> ^js (last all) .-closingBalance .-value)}))
@@ -130,7 +131,7 @@
 
         "statements"
         (statements->result (or (.-statements resp) #js [])
-                            (some-> ^js (.-selectedAccount this) .-iban))))))
+                            (.-selectedAccount this))))))
 
 ;; ── Durable Object ──────────────────────────────────────────────────────────
 

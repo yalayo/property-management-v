@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseStatement } from "./bankParser";
+import { detectBankName, isValidIban, parseStatement } from "./bankParser";
 
 const HEAD = ["HypoVereinsbank", "IBAN: DE89 3704 0044 0532 0130 00", "Kontoinhaber: Max Muster"];
 const ROWS = [
@@ -57,6 +57,39 @@ test("without a printed period the transactions tell the month", () => {
   // Some other range on the page, not that of the statement
   assert.equal(parseStatement(["Mietzeitraum 01.03.2024 - 31.03.2024", ...row("05.02.2025")]).period!.month, 2);
   assert.equal(parseStatement(["Nichts"]).period, null);
+});
+
+test("the account of the statement is told apart from those of tenants", () => {
+  const own = "DE89 3704 0044 0532 0130 00", tenant = "DE02 1002 0500 0003 2871 00", key = (s: string) => s.replace(/\s/g, "");
+  const withTenant = ["03.01.2025", "03.01.2025", "Miete Müller Sparkasse IBAN:", tenant, "600,00 EUR"];
+  const meta = (parts: string[], known: string[] = []) => { const m = parseStatement(parts, known).meta; return m && [m.iban, m.ownAccount]; };
+  assert.deepEqual(meta(["Konto", own, ...withTenant]), [key(own), true]);
+  assert.deepEqual(meta(["IBAN:", own, "Erstellt am 31.01.2025", ...withTenant]), [key(own), true]);
+  // Not in the head: only an account that is known already is certain.
+  assert.deepEqual(meta([...withTenant, "Neuer Kontostand 1,00", "IBAN:", own]), [key(tenant), false]);
+  assert.deepEqual(meta([...withTenant, "Neuer Kontostand 1,00", "IBAN:", own], [key(own)]), [key(own), true]);
+  assert.deepEqual(meta(["IBAN: DE88 3704 0044 0532 0130 00", ...ROWS]), ["DE88370400440532013000", false], "wrong check digits");
+  // Rows that are only a guess, or none at all, do not make a tenant's IBAN certain.
+  assert.deepEqual(meta(["03.01.2025", "03.01.2025", "Miete Müller IBAN:", tenant, "600,00 EUR", "Seite 1"]), [key(tenant), false]);
+  assert.deepEqual(meta(["Miete Müller IBAN:", tenant]), [key(tenant), false]);
+  assert.equal(meta(ROWS), null);
+  assert.equal(parseStatement(["IBAN:", own, ...withTenant]).meta?.bankName, "Commerzbank", "not the bank of the tenant");
+});
+
+test("the owner ends where the next label starts", () => {
+  const iban = ["IBAN: DE89 3704 0044 0532 0130 00", ...ROWS];
+  for (const next of ["", "BIC COBADEFF", "Kontonummer 532013000", "Girokonto EUR"])
+    assert.equal(parseStatement([`Kontoinhaber: Max Muster-Datumski ${next}`, ...iban]).meta?.owner, "Max Muster-Datumski", next);
+  assert.equal(parseStatement([...iban, "Kontoinhaber: Erika Beispiel"]).meta?.owner, undefined, "not from the transactions");
+});
+
+test("IBANs and banks", () => {
+  for (const iban of ["DE89370400440532013000", "AT611904300234573201", "GB82WEST12345698765432"]) assert.ok(isValidIban(iban), iban);
+  for (const iban of ["", "DE89", "DE98370400440532013000", "de89370400440532013000"]) assert.ok(!isValidIban(iban), iban);
+  assert.equal(detectBankName("DE12120300001234567890"), "DKB");
+  assert.equal(detectBankName("DE12700202701234567890", "HypoVereinsbank Kontoauszug"), "HypoVereinsbank");
+  assert.equal(detectBankName("DE12700501011234567890"), "Sparkasse");
+  assert.equal(detectBankName("AT611904300234573201"), "");
 });
 
 test("written-out month names still work", () => {

@@ -203,12 +203,12 @@
                             :transactions [{:entryDate (day 3) :valueDate (day 2) :amount 600 :remoteName "Müller" :purpose "Miete"}]}
                            {:openingBalance {:value 1600} :closingBalance {:value 1590}
                             :transactions [{:valueDate (day 31) :amount -10 :bookingText "ENTGELT"}]}])
-                 "DE12")]
-    (is (= {:done true :iban "DE12" :opening-balance 1000 :closing-balance 1590
+                 #js {:iban "DE12" :holder1 "Max Muster"})]
+    (is (= {:done true :iban "DE12" :owner "Max Muster" :opening-balance 1000 :closing-balance 1590
             :transactions [{:date "2025-01-03" :description "Müller Miete" :amount 600 :year 2025 :month 1}
                            {:date "2025-01-31" :description "ENTGELT" :amount -10 :year 2025 :month 1}]}
            result)))
-  (is (= {:done true :iban nil :opening-balance nil :closing-balance nil :transactions []}
+  (is (= {:done true :iban nil :owner nil :opening-balance nil :closing-balance nil :transactions []}
          (fints/statements->result #js [] nil))))
 
 (deftest hmrc-state-and-login-tokens-are-not-interchangeable

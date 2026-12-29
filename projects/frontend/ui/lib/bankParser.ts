@@ -131,7 +131,11 @@ function mergeItems(parts: string[]): string[] {
 
 // ── PDF meta (IBAN, bank name, owner) ────────────────────────────────────────
 
-export interface PdfMeta { iban: string; bankName: string; owner?: string; }
+export interface PdfMeta {
+  iban: string; bankName: string; owner?: string;
+  /** Certainly the account of the statement, not one that money went to or came from. */
+  ownAccount: boolean;
+}
 
 // BLZ (chars 4-11 of a German IBAN) → canonical bank name
 const BLZ_TO_BANK: Record<string, string> = {
@@ -154,27 +158,23 @@ const BLZ_TO_BANK: Record<string, string> = {
   "10011001": "N26",
 };
 
-function detectBankFromIban(iban: string): string {
-  if (iban.startsWith("DE") && iban.length === 22) {
-    const blz = iban.slice(4, 12);
-    return BLZ_TO_BANK[blz] ?? "";
-  }
-  return "";
+// The fourth digit of a BLZ is the banking group.
+const BLZ_GROUP: Record<string, string> = {
+  "4": "Commerzbank", "5": "Sparkasse", "6": "Volksbank / Raiffeisenbank", "7": "Deutsche Bank",
+};
+
+/** `text`: what the statement says about itself; the transactions name other banks. */
+export function detectBankName(iban: string, text = ""): string {
+  const blz = iban.startsWith("DE") && iban.length === 22 ? iban.slice(4, 12) : "";
+  return BLZ_TO_BANK[blz] ?? BANK_PATTERNS.find(([rx]) => rx.test(text))?.[1] ?? BLZ_GROUP[blz[3]] ?? "";
 }
 
-function detectBankName(iban: string, text: string): string {
-  const fromIban = detectBankFromIban(iban);
-  if (fromIban) return fromIban;
-  for (const [rx, name] of BANK_PATTERNS) {
-    if (rx.test(text)) return name;
-  }
-  return "";
-}
+const NEXT_LABEL = /\s+(?:IBAN|BIC|BLZ|Bankleitzahl|Konto\S*|Kunden\S*|(?:Privat|Giro|Geschäfts|Spar|Aktiv)konto|Auszug\S*|Datum|Erstellt|Filiale|Seite|Währung)(?!\p{L})/iu;
 
 function detectOwner(text: string): string | undefined {
   // Pattern 1: explicit "Kontoinhaber:" label (HVB and others)
   const labelled = text.match(/Kontoinhaber\s*:?\s*([A-ZÄÖÜ][A-Za-zäöüÄÖÜß ,.\-&]{3,80})/);
-  if (labelled) return labelled[1].trim().slice(0, 100);
+  if (labelled) return labelled[1].split(NEXT_LABEL)[0].trim();
 
   // Pattern 2: <Name> <AccountType> with overlapping search so a rejected match at an
   // earlier position (e.g. "Kontoauszug …Privatkonto") doesn't consume the real match.
@@ -224,15 +224,22 @@ function extractIban(text: string): string | null {
   return null;
 }
 
-function extractMetaFromParts(parts: string[]): PdfMeta | null {
-  const fullText = parts.map(cleanStr).join(" ");
-  const iban = extractIban(fullText);
+/** Whether the two check digits are right (ISO 7064, mod 97). */
+export function isValidIban(iban: string): boolean {
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
+  const digits = [...iban.slice(4) + iban.slice(0, 4)].map(c => parseInt(c, 36)).join("");
+  return [...digits].reduce((rest, d) => (rest * 10 + Number(d)) % 97, 0) === 1;
+}
+
+/** `head` is what stands before the first transaction, `known` are the IBANs of
+ *  the accounts the user has already. */
+function findAccount(head: string, text: string, known: string[]): PdfMeta | null {
+  const inHead = extractIban(head);
+  const knownIn = (s: string) => known.find(k => k && s.replace(/\s/g, "").includes(k));
+  const own = knownIn(head) ?? (inHead && isValidIban(inHead) ? inHead : knownIn(text));
+  const iban = own ?? extractIban(text);
   if (!iban) return null;
-  return {
-    iban,
-    bankName: detectBankName(iban, fullText),
-    owner:    detectOwner(fullText),
-  };
+  return { iban, bankName: detectBankName(iban, head), owner: detectOwner(own ? head : text), ownAccount: !!own };
 }
 
 // ── Balances ─────────────────────────────────────────────────────────────────
@@ -339,12 +346,13 @@ function parseRowWithTrailingText(line: string): BankTransaction | null {
   return row && { ...row, amount };
 }
 
-export function parseStatement(parts: string[]): ParsedStatement {
+export function parseStatement(parts: string[], knownIbans: string[] = []): ParsedStatement {
   const text = parts.map(cleanStr).filter(Boolean).join(" ");
-  const rows = mergeItems(parts)
+  const blocks = mergeItems(parts);
+  const rows = blocks
     // A balance printed below the last transaction does not belong to it.
     .map(row => row.split(BALANCE_LABEL)[0].trim())
-    .map(line => ({ sure: parseLine(line), line }))
+    .map((line, index) => ({ sure: parseLine(line), line, index }))
     .map(r => ({ ...r, guess: r.sure ? null : parseRowWithTrailingText(r.line) }))
     // The date and amount of a balance, separated from their label.
     .filter(r => /[\p{L}\d]/u.test((r.sure ?? r.guess)?.description.replace(/EUR/g, "") ?? ""));
@@ -356,8 +364,9 @@ export function parseStatement(parts: string[]): ParsedStatement {
     const withGuesses = findBalances(text, sum(all));
     if (withGuesses.proven) { transactions = all; balances = withGuesses; }
   }
+  const head = blocks.slice(0, rows[0]?.index ?? 0).join(" ");
   return {
-    transactions, meta: extractMetaFromParts(parts),
+    transactions, meta: findAccount(head, text, knownIbans),
     opening: balances.opening, closing: balances.closing,
     period: findPeriod(text, transactions),
   };
