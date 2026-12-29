@@ -8,9 +8,9 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../lib/date";
-import { bookingsOf, matchBookings, splitFor, type Assignment, type BankTransaction, type Booking, type Category } from "../../lib/bookings";
+import { bookingsOf, matchBookings, type Assignment, type BankTransaction, type Booking, type Category } from "../../lib/bookings";
 import BookingAssignment, {
-  AssignmentFields, CategoryPills, DEFAULT_LINE, SaveAssignment, formatAmount, useCategoryOptions, type BookingContext,
+  AssignmentFields, CategoryPills, DEFAULT_LINE, SaveAssignment, formatAmount, useCategoryOptions, type BookingContext, type SaveChoice,
 } from "./BookingAssignment";
 
 // ── PDF.js CDN ────────────────────────────────────────────────────────────────
@@ -627,7 +627,7 @@ export default function BankStatement({
 
   const bankAccountId = matchedBankAccount ? baId(matchedBankAccount) : undefined;
 
-  const handleSave = async (idx: number, tx: Transaction, replaces?: string) => {
+  const handleSave = async (idx: number, tx: Transaction, { replaces, split }: SaveChoice) => {
     const row = getRow(idx);
     if (row.category === "skip") return;
     const target: Assignment = { ...row, category: row.category };
@@ -647,7 +647,7 @@ export default function BankStatement({
       } else {
         await onAssignPayment?.({
           type: target.category, apartmentId: target.aptId, year: target.year, month: target.month,
-          value: tx.amount, ...splitFor(tx.amount, target, tenants, tenantMieten), ...(replaces ? { replaces } : {}), ...source,
+          value: tx.amount, ...split, ...(replaces ? { replaces } : {}), ...source,
         });
       }
       setStatus("saved");
@@ -927,8 +927,8 @@ export default function BankStatement({
                         {row.category !== "skip" ? (
                           <div className="flex flex-wrap items-center gap-2">
                             <AssignmentFields value={row as Assignment} context={context} onChange={patch => patchRow(idx, patch)} />
-                            <SaveAssignment target={row as Assignment} context={context} disabled={isSaving || isReadOnly}
-                              onSave={replaces => handleSave(idx, tx, replaces)} />
+                            <SaveAssignment target={row as Assignment} value={tx.amount} context={context} disabled={isSaving || isReadOnly}
+                              onSave={choice => handleSave(idx, tx, choice)} />
                           </div>
                         ) : (
                           <div className="flex justify-end">

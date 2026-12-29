@@ -3,15 +3,19 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowRight, Check, ChevronsUpDown, Pencil, Undo2 } from "lucide-react";
 import { useToast } from "../../hooks/use-toast";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
+import { formatDate } from "../../lib/date";
 import { entityId, findByRef, tenantName } from "../../lib/occupancy";
-import { tenantInMonth } from "../../lib/rentPayments";
+import { checkRent, type RentSplit } from "../../lib/rentPayments";
 import {
-  alreadyThere, isComplete, sameAssignment, sharesLostWithout, splitFor, type Assignment, type Booking, type Category,
+  alreadyThere, apartmentOptions, isComplete, occupantsAt, ownSplit, sameAssignment, sharesLostWithout,
+  type Assignment, type Booking, type Category,
 } from "../../lib/bookings";
 
 /** Everything a booking can be assigned to, and what is recorded there already. */
@@ -65,20 +69,17 @@ export function AssignmentFields({ value, onChange, context }: {
 }) {
   const { t, i18n } = useTranslation("bank");
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const { apartments, tenants, properties, expenseTypes } = context;
   const years = YEARS.includes(value.year) ? YEARS : [...YEARS, value.year].sort((a, b) => a - b);
 
-  // Named after whoever lived there in the month the payment is for.
-  const options = useMemo(() => value.category === "expense" ? [] : apartments
-    .filter(apt => entityId(apt) != null)
-    .map(apt => {
-      const id = String(entityId(apt));
-      const tenant = tenantInMonth(tenants, id, value.year, value.month);
-      return { id, code: String(apt.code ?? "—"), tenant: tenant ? tenantName(tenant) : "" };
-    })
-    .sort((a, b) => Number(!!b.tenant) - Number(!!a.tenant) || a.code.localeCompare(b.code, "de", { numeric: true })),
-  [apartments, tenants, value.category, value.year, value.month]);
-  const selected = options.find(o => o.id === value.aptId);
+  const options = useMemo(
+    () => open ? apartmentOptions({ apartments, tenants, properties }, value, query) : [],
+    [open, query, apartments, tenants, properties, value.category, value.year, value.month]);
+  const groups = [...new Set(options.map(o => o.property))];
+  const selected = findByRef(apartments, value.aptId);
+  const selectedText = selected
+    ? [selected.code, occupantsAt(tenants, value.aptId, value).join(", ") || t("vacantThen")].join(" – ") : "";
 
   return (
     <>
@@ -92,33 +93,40 @@ export function AssignmentFields({ value, onChange, context }: {
           </SelectContent>
         </Select>
       ) : (
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={v => { setOpen(v); setQuery(""); }}>
           <PopoverTrigger asChild>
             <Button variant="outline" role="combobox" aria-expanded={open} aria-label={t("selectApt")}
-              className="h-7 text-xs w-52 justify-between font-normal px-2">
+              title={selectedText || undefined} className="h-7 text-xs w-64 justify-between font-normal px-2">
               <span className={cn("truncate", !selected && "text-muted-foreground")}>
-                {selected ? [selected.code, selected.tenant].filter(Boolean).join(" – ") : t("selectApt")}
+                {selectedText || t("selectApt")}
               </span>
               <ChevronsUpDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-64 p-0" align="start">
-            <Command>
-              <CommandInput placeholder={t("searchApt")} className="h-8 text-xs" />
+          <PopoverContent className="w-80 p-0" align="start">
+            <Command shouldFilter={false}>
+              <CommandInput placeholder={t("searchApt")} className="h-8 text-xs" value={query} onValueChange={setQuery} />
               <CommandList>
                 <CommandEmpty className="text-xs py-2 text-center text-muted-foreground">{t("noAptFound")}</CommandEmpty>
-                <CommandGroup>
-                  {options.map(o => (
-                    <CommandItem key={o.id} value={`${o.code} ${o.tenant} ${o.id}`} className="text-xs"
-                      onSelect={() => { onChange({ aptId: o.id }); setOpen(false); }}>
-                      <Check className={cn("mr-2 h-3 w-3 shrink-0", value.aptId === o.id ? "opacity-100" : "opacity-0")} />
-                      <span className="truncate">
-                        <span className="font-medium">{o.code}</span>
-                        <span className="text-muted-foreground"> – {o.tenant || t("vacantThen")}</span>
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
+                {groups.map(property => (
+                  <CommandGroup key={property} heading={property || undefined}>
+                    {options.filter(o => o.property === property).map(o => (
+                      <CommandItem key={o.id} value={o.id} className="text-xs"
+                        onSelect={() => { onChange({ aptId: o.id }); setOpen(false); setQuery(""); }}>
+                        <Check className={cn("mr-2 h-3 w-3 shrink-0", value.aptId === o.id ? "opacity-100" : "opacity-0")} />
+                        <span className="min-w-0">
+                          <span className="font-medium">{o.code}</span>
+                          <span className="text-muted-foreground"> – {o.occupants.join(", ") || t("vacantThen")}</span>
+                          {o.former && (
+                            <span className="block text-muted-foreground">
+                              {t("formerTenant", { name: o.former.name, date: formatDate(o.former.until) })}
+                            </span>
+                          )}
+                        </span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ))}
               </CommandList>
             </Command>
           </PopoverContent>
@@ -157,43 +165,123 @@ export function AssignmentFields({ value, onChange, context }: {
   );
 }
 
-/** Save buttons that first point out what is already recorded at the chosen place. */
-export function SaveAssignment({ target, context, bookingId, disabled, onSave, children }: {
-  target: Assignment; context: BookingContext; bookingId?: string; disabled?: boolean;
-  onSave: (replaces?: string) => void; children?: React.ReactNode;
+const parseEuro = (text: string): number => {
+  const n = text.trim();
+  return /^\d[\d.]*(,\d*)?$/.test(n) ? Number(n.includes(",") ? n.replace(/\./g, "").replace(",", ".") : n) : NaN;
+};
+
+export type SaveChoice = { replaces?: string; split?: RentSplit };
+
+/** Points out what is already recorded at the chosen place, divides a rent into
+ *  Kaltmiete and prepayment, and only lets a rent that differs from the agreed
+ *  one be saved once the user has agreed. */
+export function SaveAssignment({ target, value, booking, context, disabled, unchanged, onSave, children }: {
+  target: Assignment; value: number; booking?: Booking; context: BookingContext;
+  disabled?: boolean; unchanged?: boolean; onSave: (choice: SaveChoice) => void; children?: React.ReactNode;
 }) {
   const { t, i18n } = useTranslation("bank");
   const { t: tCom } = useTranslation("common");
+  // Each answer holds only for what was on screen when it was given.
+  const [choice, setChoice] = useState<{ place: string; replace: boolean } | null>(null);
+  const [nkInput, setNkInput] = useState<{ basis: string; text: string } | null>(null);
+  const [agreedTo, setAgreedTo] = useState<string | null>(null);
+
   const line = { ...target, expenseLine: target.expenseLine || DEFAULT_LINE };
-  const existing = alreadyThere(line, context.rentPayments, context.costs, bookingId);
-  const notPaid = existing.length === 1 && existing[0]["not-paid"];
-  const replaceable = target.category === "miete" && existing.length === 1 && !notPaid ? existing[0] : null;
-  const amounts = existing.map(e => formatAmount(Number(e.value))).join(" + ");
-  const save = (label: string, replaces?: string, primary = true) => (
-    <Button size="sm" variant={primary ? "default" : "outline"} className="h-7 px-3 text-xs"
-      disabled={disabled || !isComplete(target)} onClick={() => onSave(replaces)}>
-      {label}
-    </Button>
+  const existing = alreadyThere(line, context.rentPayments, context.costs, booking?.id);
+  const isRent = target.category === "miete" && isComplete(target);
+  const notPaid = isRent && existing.length === 1 && existing[0]["not-paid"];
+  const asks = isRent && existing.length === 1 && !notPaid;
+  const place = JSON.stringify([target, value, existing.map(e => [entityId(e), e.value])]);
+  const replace = asks && choice?.place === place ? choice.replace : null;
+  const replaces = notPaid || replace ? String(entityId(existing[0])) : undefined;
+
+  const check = isRent && (!asks || replace != null)
+    ? checkRent(value, context.tenants, context.tenantMieten, replaces ? [] : existing,
+        { apartmentId: target.aptId, year: target.year, month: target.month })
+    : null;
+  const basis = `${place}${replace}`;
+  const proposed = check && (ownSplit(booking, target) ?? check.split);
+  const nkText = nkInput?.basis === basis ? nkInput.text
+    : Math.abs(proposed?.nebenkostenWarm ?? 0).toFixed(2).replace(".", ",");
+  const amount = Math.abs(value);
+  const nk = Math.round(parseEuro(nkText) * 100) / 100;
+  const validNk = nk >= 0 && nk <= amount + 0.001;
+  const sign = value < 0 ? -1 : 1;
+  const split = check && validNk
+    ? { kaltmiete: sign * Math.round((amount - nk) * 100) / 100, nebenkostenWarm: sign * nk } : undefined;
+
+  const consent = `${basis}${nkText}`;
+  const differs = check != null && check.status !== "match";
+  const saved = booking && ownSplit(booking, target);
+  const nothingNew = unchanged && (!split
+    || (saved != null && saved.kaltmiete === split.kaltmiete && saved.nebenkostenWarm === split.nebenkostenWarm));
+  const ready = isComplete(target) && (!isRent || !!split) && (!differs || agreedTo === consent) && !nothingNew;
+
+  const month = `${monthLabel(target.month, i18n.language, "long")} ${target.year}`;
+  const signed = (v: number) => `${v < 0 ? "−" : "+"}${formatAmount(v)}`;
+  const warning = (text: string) => (
+    <p className="flex items-start gap-1.5 text-xs text-amber-700">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px" /><span>{text}</span>
+    </p>
   );
 
   return (
-    <div className={cn("space-y-2", existing.length > 0 ? "w-full" : "ml-auto")}>
-      {existing.length > 0 && (
-        <p className="flex items-start gap-1.5 text-xs text-amber-700">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px" />
-          <span>
-            {target.category === "expense"
-              ? t("expenseExists", { type: lineName(context, line.expenseLine, i18n.language), year: target.year, amount: amounts })
-              : t(notPaid ? "rentMarkedNotPaid" : "rentExists", { month: monthLabel(target.month, i18n.language, "long"), year: target.year, amount: amounts })}
-          </span>
-        </p>
+    <div className={cn("space-y-2", existing.length > 0 || isRent ? "w-full" : "ml-auto")}>
+      {existing.length > 0 && warning(target.category === "expense"
+        ? t("expenseExists", { type: lineName(context, line.expenseLine, i18n.language), year: target.year, amount: existing.map(e => formatAmount(Number(e.value))).join(" + ") })
+        : t(notPaid ? "rentMarkedNotPaid" : "rentExists", { month, amount: existing.map(e => formatAmount(Number(e.value))).join(" + ") }))}
+      {asks && (
+        <CategoryPills value={replace == null ? "" : replace ? "replace" : "add"}
+          options={[{ id: "replace", label: t("replaceExisting") }, { id: "add", label: t("saveAdditionally") }]}
+          onChange={id => setChoice({ place, replace: id === "replace" })} />
       )}
+
+      {check && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums">
+            <span>{t("kaltmiete")} <span className="font-medium">{split ? formatAmount(split.kaltmiete) : "—"}</span></span>
+            <span className="text-muted-foreground">+</span>
+            <label className="flex items-center gap-1.5">
+              {t("prepayment")} €
+              <Input inputMode="decimal" value={nkText} aria-invalid={!validNk}
+                onChange={e => setNkInput({ basis, text: e.target.value })}
+                className={cn("h-7 w-20 text-xs text-right", !validNk && "border-destructive")} />
+            </label>
+            <span className="text-muted-foreground">= {formatAmount(amount)}</span>
+            {check.status === "match" && (
+              <span className="flex items-center gap-1 text-green-700">
+                <Check className="h-3 w-3" />{t(check.paid > 0 ? "rentCompletes" : "rentMatches", { name: tenantName(check.tenant) })}
+              </span>
+            )}
+          </div>
+          {differs && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 space-y-2">
+              {check.status === "differs"
+                ? warning([
+                    t("rentDiffers", {
+                      name: tenantName(check.tenant), month, amount: formatAmount(amount), rent: formatAmount(check.rent!.total),
+                      kalt: formatAmount(check.rent!.kalt), nk: formatAmount(check.rent!.nk),
+                    }),
+                    check.paid > 0 && t("rentPaidBefore", { paid: formatAmount(check.paid), open: formatAmount(check.open) }),
+                    t("rentDifference", { amount: signed(amount - check.open) }),
+                  ].filter(Boolean).join(" "))
+                : warning(check.status === "no-rent"
+                    ? t("rentNotSet", { name: tenantName(check.tenant), year: target.year })
+                    : t("rentNoTenant", { month }))}
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <Checkbox checked={agreedTo === consent} disabled={!split} onCheckedChange={v => setAgreedTo(v === true ? consent : null)} />
+                {t("rentAgree")}
+              </label>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-end gap-2">
         {children}
-        {replaceable && save(t("replaceExisting"), String(entityId(replaceable)), false)}
-        {existing.length > 0 && target.category === "miete" && !notPaid
-          ? save(t("saveAdditionally"))
-          : save(tCom("save"), notPaid ? String(entityId(existing[0])) : undefined)}
+        <Button size="sm" className="h-7 px-3 text-xs" disabled={disabled || !ready} onClick={() => onSave({ replaces, split })}>
+          {tCom("save")}
+        </Button>
       </div>
     </div>
   );
@@ -212,12 +300,14 @@ function useTargetText() {
       return [property?.name ?? t("targetGone"), lineName(context, a.expenseLine, i18n.language), a.year].join(" · ");
     }
     const apartment = findByRef(context.apartments, a.aptId);
-    const tenant = tenantInMonth(context.tenants, a.aptId, a.year, a.month);
+    const names = occupantsAt(context.tenants, a.aptId, a).join(", ");
+    const ambiguous = apartment && context.apartments.filter(x => x.code === apartment.code).length > 1;
     return [
-      apartment ? [apartment.code, tenant && tenantName(tenant)].filter(Boolean).join(" – ") : t("targetGone"),
+      apartment ? [apartment.code, names].filter(Boolean).join(" – ") : t("targetGone"),
+      ambiguous && findByRef(context.properties, apartment["property-id"])?.name,
       a.category === "miete" ? t("typeMiete") : t("typeNebenkosten"),
       `${monthLabel(a.month, i18n.language)} ${a.year}`,
-    ].join(" · ");
+    ].filter(Boolean).join(" · ");
   };
 }
 
@@ -255,9 +345,10 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
     }
   };
 
-  const save = (replaces?: string) => {
+  const division = ownSplit(booking, from);
+
+  const save = ({ replaces, split }: SaveChoice) => {
     if (draft.category !== "expense") {
-      const split = splitFor(booking.value, draft, context.tenants, context.tenantMieten, booking);
       return run(() => onReassign?.({
         id: booking.id, to: "rent", apartmentId: draft.aptId, year: draft.year, month: draft.month,
         paymentType: draft.category, ...split, replaces,
@@ -276,7 +367,12 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-xs">
         <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{targetText(from, context)}</span>
+        <span className="min-w-0 flex-1 truncate" title={targetText(from, context)}>
+          {targetText(from, context)}
+          {from.category === "miete" && (division
+            ? <span className="text-muted-foreground"> · {t("divided", { kalt: formatAmount(division.kaltmiete), nk: formatAmount(division.nebenkostenWarm) })}</span>
+            : <span className="text-amber-700"> · {t("notDivided")}</span>)}
+        </span>
         {!readOnly && mode === "view" && (
           <>
             {onReassign && (
@@ -319,7 +415,7 @@ export default function BookingAssignment({ booking, context, readOnly, onReassi
             </p>
           )}
           {mode === "edit" ? (
-            <SaveAssignment target={draft} context={context} bookingId={booking.id} disabled={busy || unchanged} onSave={save}>
+            <SaveAssignment target={draft} value={booking.value} booking={booking} context={context} disabled={busy} unchanged={unchanged} onSave={save}>
               <Button variant="ghost" size="sm" className="h-7 px-3 text-xs" disabled={busy} onClick={() => setMode("view")}>
                 {tCom("cancel")}
               </Button>
