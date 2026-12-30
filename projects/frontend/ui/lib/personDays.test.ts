@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { apartmentPersonDays, personPeriods, propertyPersonDays, tenantPersonDays } from "./personDays";
-import { computeAptCostSyncUpdates, costAllocation, outdatedPersonShares } from "./aptCostSync";
+import { apartmentPersonDays, formatYears, personPeriods, personRanges, propertyPersonDays, rangeOn, setPersonsFrom, tenantPersonDays, yearsWithOtherPersonDays } from "./personDays";
+import { computeAptCostSyncUpdates, costAllocation, markPersonsEdit, outdatedPersonShares } from "./aptCostSync";
 
 const change = (tenantId: string, from: string, count: number, year = Number(from.slice(0, 4))) =>
   ({ id: `${tenantId}-${from}`, "tenant-id": tenantId, "from-date": from, count, year });
@@ -43,6 +43,50 @@ describe("person-days of a tenant", () => {
     assert.equal(tenantPersonDays(gone, 2026, changes), 0);
     assert.equal(tenantPersonDays({ id: "t3" }, 2025, []), 0);
   });
+});
+
+describe("setting the number of persons from a day on", () => {
+  const state = { tenant, changes };
+  const shown = (s: { tenant: any; changes: any[] }) => personRanges(s.tenant, s.changes).map(r => [r.from, r.to, r.count]);
+
+  test("the periods of the lease, and the one in force", () => {
+    assert.deepEqual(shown(state), [["2020-03-01", "2024-12-31", 5], ["2025-01-01", "2026-05-31", 1], ["2026-06-01", "", 5]]);
+    const ranges = personRanges(tenant, changes);
+    assert.deepEqual(["2019-01-01", "2025-06-01", "2026-06-01"].map(d => rangeOn(ranges, d).count), [5, 1, 5]);
+  });
+
+  test("a later day adds a period, up to the next change", () => {
+    const after = setPersonsFrom(state, "2025-07-01", 2);
+    assert.equal(after.fromDate, "2025-07-01");
+    assert.deepEqual(shown(after).slice(1), [["2025-01-01", "2025-06-30", 1], ["2025-07-01", "2026-05-31", 2], ["2026-06-01", "", 5]]);
+    assert.deepEqual(yearsWithOtherPersonDays(state, after, 2027), [2025, 2026]);
+  });
+
+  test("the day of an existing change corrects it", () => {
+    const after = setPersonsFrom(state, "2025-01-01", 3);
+    assert.equal(after.changes.length, 2);
+    assert.deepEqual(shown(after)[1], ["2025-01-01", "2026-05-31", 3]);
+  });
+
+  test("the day of moving in, or none, corrects the first number", () => {
+    for (const from of ["2020-03-01", "2019-01-01", null]) {
+      const after = setPersonsFrom(state, from, 4);
+      assert.equal(after.fromDate, null);
+      assert.equal(after.tenant["residents-count"], 4);
+      assert.deepEqual(yearsWithOtherPersonDays(state, after, 2026), [2020, 2021, 2022, 2023, 2024]);
+    }
+    const dated = { tenant, changes: [change("t1", "2020-03-01", 2)] };
+    assert.deepEqual(shown(setPersonsFrom(dated, null, 4)), [["2020-03-01", "", 4]]);
+  });
+
+  test("after moving out nothing counts any more", () => {
+    const gone = { ...tenant, "end-date": "2025-03-31" };
+    const ranges = personRanges(gone, changes);
+    assert.deepEqual(ranges.map(r => [r.to, r.afterEnd]), [["2024-12-31", false], ["2025-03-31", false], ["2025-03-31", true]]);
+    assert.equal(rangeOn(ranges, "2026-12-01").count, 1);
+  });
+
+  test("years are shown shortened", () => assert.equal(formatYears([2026, 2020, 2021, 2022, 2024]), "2020–2022, 2024, 2026"));
 });
 
 const input = {
@@ -106,5 +150,35 @@ describe("saved shares of a closed year", () => {
     const check = (over: any) => outdatedPersonShares({ ...input, ...over }, "p1", 2025).codes;
     assert.deepEqual(check({ allAptCosts: [{ ...e1, skip: true }, { ...e1, schluessel: "Wohnfläche" }, { ...e1, "apartment-id": "b1" }] }), []);
     assert.deepEqual(check({ allAptCosts: [e1], apartments: input.apartments.map(a => ({ ...a, special: true })) }), []);
+  });
+});
+
+// Marks stay for the whole file, so this comes last.
+describe("saved shares after the number of persons was changed", () => {
+  const special = { id: "a9", "property-id": "p1", code: "S", special: true, "special-key": 20 };
+  const more = {
+    ...input,
+    apartments: [...input.apartments, special],
+    allAptCosts: [
+      ...input.allAptCosts,
+      { ...input.allAptCosts[0], id: "e-2024", year: 2024 },
+      { ...input.allAptCosts[0], id: "e-area", schluessel: "Wohnfläche" },
+      { ...input.allAptCosts[0], id: "e-special", "apartment-id": "a9", "tenant-id": null, verteiler: 100, anteil: 20 },
+      { ...input.allAptCosts[0], id: "e-special-old", "apartment-id": "a9", "tenant-id": null, verteiler: 100, anteil: 15 },
+      { ...input.allAptCosts[0], id: "e-other", "apartment-id": "b1", "tenant-id": "t5" },
+    ],
+  };
+
+  test("every apartment of the property follows, in the years affected only", () => {
+    assert.deepEqual(computeAptCostSyncUpdates(more), []);
+    const before = { tenant, changes: input.personsChanges };
+    const after  = setPersonsFrom(before, "2025-07-01", 3);
+    markPersonsEdit("a1", yearsWithOtherPersonDays(before, after));
+    const total   = 181 + 3 * 184 + 2 * 181 + 4 * 184;
+    const updates = computeAptCostSyncUpdates({ ...more, personsChanges: after.changes });
+    assert.deepEqual(updates.map(u => [u.id, u.verteiler, u.anteil, u.value, u.edited]), [
+      ["e1", total, 181 + 3 * 184, Math.round(100000 * (181 + 3 * 184) / total) / 100, true],
+      ["e2", total, 362, Math.round(100000 * 362 / total) / 100, true],
+    ]);
   });
 });

@@ -30,3 +30,8 @@
  ::persons-changes
  (fn [db _]
    (get-in db [:tenants :persons-changes] [])))
+
+(re-frame/reg-sub
+ ::persons-changes-loaded?
+ (fn [db _]
+   (some? (get-in db [:tenants :persons-changes]))))

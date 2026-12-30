@@ -51,6 +51,7 @@ export interface GuestTenant {
   householdMembers?: string;
   kaltmiete?: string;
   nebenkostenWarm?: string;
+  residentsCount?: string;
 }
 
 export interface GuestExpenseType {
@@ -121,6 +122,7 @@ function tenantToComp(ten: GuestTenant) {
     phone: ten.phone,
     birthday: ten.birthday,
     "household-members": ten.householdMembers,
+    "residents-count": ten.residentsCount,
     kaltmiete: ten.kaltmiete,
     "nebenkosten-warm": ten.nebenkostenWarm,
   };
@@ -317,13 +319,15 @@ export default function GuestDashboard({ guestUser, onGuestUserChange, onSignUp 
               firstName:        data.firstName || ten.firstName,
               lastName:         data.lastName ?? ten.lastName,
               startDate:        data.startDate || ten.startDate,
-              endDate:          data.endDate || undefined,
-              email:            data.email || undefined,
-              phone:            data.phone || undefined,
-              birthday:         data.birthday || undefined,
-              householdMembers: data.householdMembers || undefined,
-              kaltmiete:        data.kaltmiete || undefined,
-              nebenkostenWarm:  data.nebenkostenWarm || undefined,
+              endDate:          data.endDate ?? ten.endDate,
+              // Only the changed fields arrive.
+              email:            data.email ?? ten.email,
+              phone:            data.phone ?? ten.phone,
+              birthday:         data.birthday ?? ten.birthday,
+              householdMembers: data.householdMembers ?? ten.householdMembers,
+              residentsCount:   data.residentsCount ?? ten.residentsCount,
+              kaltmiete:        data.kaltmiete ?? ten.kaltmiete,
+              nebenkostenWarm:  data.nebenkostenWarm ?? ten.nebenkostenWarm,
             }
           : ten
       ),

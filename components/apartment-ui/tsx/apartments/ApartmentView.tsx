@@ -20,8 +20,9 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import ApartmentBillingPanel from "../billing/ApartmentBillingPanel";
 import PersonDaysSummary from "../billing/PersonDaysSummary";
-import { markCostSyncYear, markCostSyncYearsForDateChange, outdatedPersonShares } from "../../lib/aptCostSync";
-import { changeDate, changeInForce, changesOf, propertyPersonDays, tenantPersonDays, yearOfChange } from "../../lib/personDays";
+import HouseholdPersons from "../tenants/HouseholdPersons";
+import { markCostSyncYear, markCostSyncYearsForDateChange, markPersonsEdit, outdatedPersonShares } from "../../lib/aptCostSync";
+import { personRanges, propertyPersonDays, rangeOn, tenantPersonDays, yearsWithOtherPersonDays } from "../../lib/personDays";
 import { writeNavState } from "../../lib/navPersistence";
 import { formatDate } from "../../lib/date";
 import { downloadPdf } from "../billing/pdfGenerator";
@@ -403,7 +404,6 @@ export default function ApartmentView({
   const [mgmtTenantTab,    setMgmtTenantTab]    = useState<string | null>(null);
   const [editingTenantId,  setEditingTenantId]  = useState<string | null>(null);
   const [editForm,         setEditForm]         = useState<TenantUpdateData>({});
-  const [addChangeForm,    setAddChangeForm]    = useState<{ fromDate: string; count: string } | null>(null);
   const [onboardingMode,   setOnboardingMode]   = useState<"create" | "assign">("create");
   const [tenantSearch,     setTenantSearch]     = useState("");
   const [tenantEmail,      setTenantEmail]      = useState("");
@@ -551,6 +551,7 @@ export default function ApartmentView({
   const propertyWohnflaecheStr = propertyTotalWohnflaeche > 0 ? String(propertyTotalWohnflaeche) : "";
 
   const personDays       = propertyPersonDays({ apartments, tenants, personsChanges }, propertyId, year);
+  const personDaysLabel  = (v: number) => tCosts("personDays.days", { count: v, formatted: v.toLocaleString("de-DE") });
   const aptPersonDays    = personDays.apartments.find(a => a.id === String(apartment.id))?.personDays ?? 0;
   const aptPersonDaysStr = aptPersonDays > 0 ? String(aptPersonDays) : "";
   const propertyPersonDaysStr = personDays.total > 0 ? String(personDays.total) : "";
@@ -997,6 +998,10 @@ export default function ApartmentView({
     const nkVal       = parseFloat(addForm.nebenkostenWarm.replace(",", "."));
     const residentsVal = parseInt(addForm.residentsCount, 10);
     const depositVal  = parseFloat(addForm.deposit.replace(",", "."));
+    if (residentsVal > 0) {
+      const added = { "start-date": addForm.startDate || `${year}-01-01`, "end-date": addForm.endDate, "residents-count": residentsVal };
+      markPersonsEdit(apartment.id, yearsWithOtherPersonDays(null, { tenant: added, changes: [] }));
+    }
     onCreateTenant?.(apartment.id, {
       firstName:       addForm.firstName.trim(),
       lastName:        addForm.lastName || undefined,
@@ -1076,7 +1081,6 @@ export default function ApartmentView({
 
   const startEdit = (tenant: Tenant) => {
     setEditingTenantId(tenant.id);
-    const rc = tenant["residents-count"];
     const dep = tenant.deposit;
     setEditForm({
       firstName:      tenant["first-name"] ?? tenant.name ?? "",
@@ -1085,7 +1089,6 @@ export default function ApartmentView({
       phone:          tenant.phone ?? "",
       startDate:      tenant["start-date"] ?? "",
       endDate:        tenant["end-date"] ?? "",
-      residentsCount: rc != null && !isNaN(Number(rc)) ? Number(rc) : undefined,
       deposit:        dep != null && !isNaN(Number(dep)) ? Number(dep) : undefined,
       street:         tenant.street ?? "",
       postalCity:     tenant["postal-city"] ?? "",
@@ -1103,9 +1106,6 @@ export default function ApartmentView({
     if ((editForm.phone     ?? "") !== (orig?.phone          ?? ""))               changed.phone     = editForm.phone;
     if ((editForm.startDate ?? "") !== (orig?.["start-date"] ?? ""))               changed.startDate = editForm.startDate;
     if ((editForm.endDate   ?? "") !== (orig?.["end-date"]   ?? ""))               changed.endDate   = editForm.endDate;
-    const origRc = orig?.["residents-count"];
-    const origRcNum = origRc != null && !isNaN(Number(origRc)) ? Number(origRc) : undefined;
-    if ((editForm.residentsCount ?? undefined) !== origRcNum)                      changed.residentsCount = editForm.residentsCount;
     const origDep = orig?.deposit;
     const origDepNum = origDep != null && !isNaN(Number(origDep)) ? Number(origDep) : undefined;
     if ((editForm.deposit ?? undefined) !== origDepNum)                            changed.deposit = editForm.deposit;
@@ -1113,8 +1113,8 @@ export default function ApartmentView({
     if ((editForm.postalCity ?? "") !== (orig?.["postal-city"] ?? ""))             changed.postalCity = editForm.postalCity;
     if (Object.keys(changed).length > 0) {
       // Date corrections re-target the affected years' cost allocations
-      if (changed.startDate !== undefined) markCostSyncYearsForDateChange(orig?.["start-date"], editForm.startDate);
-      if (changed.endDate   !== undefined) markCostSyncYearsForDateChange(orig?.["end-date"], editForm.endDate);
+      if (changed.startDate !== undefined) markCostSyncYearsForDateChange(orig?.["start-date"], editForm.startDate, apartment?.id);
+      if (changed.endDate   !== undefined) markCostSyncYearsForDateChange(orig?.["end-date"], editForm.endDate, apartment?.id);
       onUpdateTenant?.(tenantId, changed);
       toast({ title: tCommon("saved"), duration: 2000 });
     }
@@ -1680,9 +1680,8 @@ export default function ApartmentView({
                       );
                     })()}
                     {(() => {
-                      const rc = mgmtTenant["residents-count"];
-                      const count = rc != null && !isNaN(Number(rc)) ? Number(rc) : null;
-                      if (count == null || count <= 0) return null;
+                      const { count } = rangeOn(personRanges(mgmtTenant, personsChanges));
+                      if (count <= 0) return null;
                       return (
                         <div className="space-y-0.5">
                           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">Personen</p>
@@ -1868,18 +1867,6 @@ export default function ApartmentView({
                               disabled={tenantsSaving}
                             />
                           </div>
-                          <div className="space-y-1 sm:col-span-2">
-                            <Label className="text-xs">Personen im Haushalt gesamt</Label>
-                            <Input type="number" inputMode="numeric" min="1" step="1"
-                              value={editForm.residentsCount ?? ""}
-                              onChange={e => {
-                                const v = parseInt(e.target.value, 10);
-                                setEditForm(f => ({ ...f, residentsCount: isNaN(v) || v <= 0 ? undefined : v }));
-                              }}
-                              disabled={tenantsSaving}
-                              className="sm:max-w-[50%]"
-                            />
-                          </div>
                         </div>
                         <div className="flex gap-2">
                           <Button size="sm" onClick={() => saveEdit(mgmtTenant.id)} disabled={tenantsSaving || isReadOnly}>
@@ -1932,123 +1919,26 @@ export default function ApartmentView({
                   )}
 
                   <div className="p-4 space-y-4">
-                  {/* Person-count history for the selected year */}
-                  {editingTenantId !== mgmtTenant.id && (() => {
-                    // This year's changes, plus later ones so an entry never seems to vanish.
-                    const tenantChanges = changesOf(mgmtTenant, personsChanges).filter(c => yearOfChange(c) >= year);
-                    const leaseStart = mgmtTenant["start-date"] ?? "";
-                    const firstDay   = leaseStart > `${year}-01-01` ? leaseStart : `${year}-01-01`;
-                    const inForce    = changeInForce(mgmtTenant, personsChanges, firstDay);
-                    const startCount = Number(inForce?.count ?? mgmtTenant["residents-count"]) || 0;
-                    // A change dated on the first day is listed below and is the starting number.
-                    const showStart  = !inForce || !tenantChanges.includes(inForce);
-                    const persons    = (count: number) => tCosts("personDays.persons", { count });
-                    const days       = (v: number) => tCosts("personDays.days", { count: v, formatted: v.toLocaleString("de-DE") });
-                    return (
-                      <div className="border-t pt-4 space-y-3">
-                        <div className="flex items-center justify-between gap-3">
-                          <p className="text-sm font-medium">{tCosts("personDays.section", { year })}</p>
-                          <span className="text-xs text-muted-foreground text-right tabular-nums">
-                            {days(tenantPersonDays(mgmtTenant, year, personsChanges))}
-                            {" · "}{tCosts("personDays.title", { year })} {days(personDays.total)}
-                          </span>
-                        </div>
-                        <div className="space-y-1">
-                          {showStart && (
-                            <div className="flex items-center justify-between text-sm px-1">
-                              <span className="text-muted-foreground">
-                                {inForce
-                                  ? tCosts("personDays.carried", { date: formatDate(firstDay), since: formatDate(changeDate(inForce)) })
-                                  : tCosts("personDays.moveIn")}
-                              </span>
-                              <span className="font-medium">{persons(startCount)}</span>
-                            </div>
-                          )}
-                          {tenantChanges.map(ch => (
-                            <div key={ch.id} className={`flex items-center justify-between text-sm px-1${yearOfChange(ch) > year ? " opacity-60" : ""}`}>
-                              <span className="text-muted-foreground">
-                                {tCosts("personDays.from", { date: formatDate(changeDate(ch)) })}
-                                {yearOfChange(ch) > year && ` (${tCosts("personDays.later", { year: yearOfChange(ch) })})`}
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium">{persons(Number(ch.count))}</span>
-                                {!isReadOnly && (
-                                  <button
-                                    className="text-muted-foreground hover:text-destructive transition-colors"
-                                    onClick={() => {
-                                      markCostSyncYear(yearOfChange(ch), "Anzahl Personen");
-                                      onDeletePersonsChange?.(ch.id);
-                                    }}
-                                    disabled={tenantsSaving}
-                                  >
-                                    <X className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        {!isReadOnly && (
-                          addChangeForm ? (
-                            <div className="flex items-end gap-2">
-                              <div className="space-y-1 flex-1">
-                                <Label className="text-xs">{tCosts("personDays.changeDate")}</Label>
-                                <Input
-                                  type="date"
-                                  value={addChangeForm.fromDate}
-                                  onChange={e => setAddChangeForm(f => f ? { ...f, fromDate: e.target.value } : f)}
-                                  disabled={tenantsSaving}
-                                />
-                              </div>
-                              <div className="space-y-1 w-24">
-                                <Label className="text-xs">{tCosts("personDays.changeCount")}</Label>
-                                <Input
-                                  type="number" inputMode="numeric" min="1" step="1"
-                                  value={addChangeForm.count}
-                                  onChange={e => setAddChangeForm(f => f ? { ...f, count: e.target.value } : f)}
-                                  disabled={tenantsSaving}
-                                />
-                              </div>
-                              <Button
-                                size="sm"
-                                disabled={tenantsSaving || !addChangeForm.fromDate || !addChangeForm.count}
-                                onClick={() => {
-                                  const count = parseInt(addChangeForm.count, 10);
-                                  if (!addChangeForm.fromDate || isNaN(count) || count <= 0) return;
-                                  // The date decides which year it belongs to, not the year on screen.
-                                  const fromYear = Number(addChangeForm.fromDate.slice(0, 4));
-                                  markCostSyncYear(fromYear, "Anzahl Personen");
-                                  onAddPersonsChange?.({
-                                    tenantId: String(mgmtTenant.id),
-                                    apartmentId: String(apartment!.id),
-                                    year: fromYear,
-                                    fromDate: addChangeForm.fromDate,
-                                    count,
-                                  });
-                                  setAddChangeForm(null);
-                                }}
-                              >
-                                <Check className="h-3.5 w-3.5 mr-1" />
-                                {tCommon("save")}
-                              </Button>
-                              <Button variant="outline" size="sm" onClick={() => setAddChangeForm(null)}>
-                                <X className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button
-                              variant="outline" size="sm"
-                              className="w-full border-dashed"
-                              onClick={() => setAddChangeForm({ fromDate: "", count: "" })}
-                            >
-                              <Plus className="h-3.5 w-3.5 mr-1.5" />
-                              {tCosts("personDays.addChange")}
-                            </Button>
-                          )
-                        )}
-                      </div>
-                    );
-                  })()}
+                  {/* Number of persons now, and for which periods */}
+                  <div className="border-t pt-4 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-medium">{tCosts("personDays.section", { year })}</p>
+                      <span className="text-xs text-muted-foreground text-right tabular-nums">
+                        {personDaysLabel(tenantPersonDays(mgmtTenant, year, personsChanges))}
+                        {" · "}{tCosts("personDays.title", { year })} {personDaysLabel(personDays.total)}
+                      </span>
+                    </div>
+                    <HouseholdPersons
+                      key={mgmtTenant.id}
+                      tenant={mgmtTenant}
+                      personsChanges={personsChanges}
+                      isSaving={tenantsSaving}
+                      isReadOnly={isReadOnly}
+                      onUpdateCount={count => onUpdateTenant?.(mgmtTenant.id, { residentsCount: count })}
+                      onAddPersonsChange={onAddPersonsChange}
+                      onDeletePersonsChange={onDeletePersonsChange}
+                    />
+                  </div>
 
                   {/* Onboarding — only for active tenant */}
                   {isActiveTenant(mgmtTenant) && editingTenantId !== mgmtTenant.id && (
@@ -2859,7 +2749,7 @@ export default function ApartmentView({
                       if (!isNaN(w)) {
                         data.wohnflaeche = w;
                         // Editing while viewing a past year targets that year's allocations
-                        if (w !== Number(apartment?.wohnflaeche)) markCostSyncYear(year, "Wohnfläche");
+                        if (w !== Number(apartment?.wohnflaeche)) markCostSyncYear(year, "Wohnfläche", apartment?.id);
                       }
                       const mr = parseFloat(aptEdit.marketRent);
                       if (!isNaN(mr)) data.marketRent = mr;

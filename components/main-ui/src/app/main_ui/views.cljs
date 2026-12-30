@@ -85,6 +85,7 @@
         tenants-loading?     @(re-frame/subscribe [::tenant-subs/loading?])
         tenants-saving?      @(re-frame/subscribe [::tenant-subs/saving?])
         persons-changes      @(re-frame/subscribe [::tenant-subs/persons-changes])
+        persons-loaded?      @(re-frame/subscribe [::tenant-subs/persons-changes-loaded?])
         on-after-assign      (fn []
                                (tenant-ui/load-tenants)
                                (re-frame/dispatch [::rent-events/load-all-tenant-mieten]))
@@ -325,6 +326,7 @@
                                                                           :end-date          (:endDate d)
                                                                           :birthday          (:birthday d)
                                                                           :household-members (:householdMembers d)
+                                                                          :residents-count   (:residentsCount d)
                         :kaltmiete         (:kaltmiete d)
                         :nebenkosten-warm  (:nebenkostenWarm d)
                         :deposit           (:deposit d)
@@ -900,6 +902,12 @@
                                         (some? (:anteil d))    (assoc :anteil (:anteil d))
                                         (some? (:value d))     (assoc :value (:value d))
                                         (some? (:skip d))      (assoc :skip (:skip d)))]))))
+           :onUpdateAptCosts  (when can-create?
+                                (fn [updates]
+                                  (re-frame/dispatch
+                                   [::cost-events/update-apartment-costs
+                                    (mapv #(select-keys % [:id :value :verteiler :anteil])
+                                          (js->clj updates :keywordize-keys true))])))
            :aptCosts           (clj->js apt-costs)
            :aptCostsLoading    apt-costs-loading?
            :rentPayments       (clj->js rent-payments)
@@ -920,6 +928,7 @@
            :aptsSaving              apts-saving?
            :tenantsSaving           tenants-saving?
            :personsChanges          (clj->js persons-changes)
+           :personsChangesLoaded    persons-loaded?
            :onAddPersonsChange      (when can-create?
                                       (fn [data]
                                         (let [d (js->clj data :keywordize-keys true)]

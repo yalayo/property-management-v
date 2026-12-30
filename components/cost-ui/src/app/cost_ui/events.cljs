@@ -118,6 +118,16 @@
                [::apt-cost-error]]}))
 
 (re-frame/reg-event-fx
+ ::update-apartment-costs
+ (fn [{:keys [db]} [_ updates]]
+   {:db       (assoc-in db [:apartment-costs :saving?] true)
+    :dispatch [:app.core-ui.events/command
+               :update-apartment-costs
+               {:updates updates}
+               [::apt-cost-mutated]
+               [::apt-cost-error]]}))
+
+(re-frame/reg-event-fx
  ::delete-apartment-cost
  (fn [{:keys [db]} [_ id]]
    {:db       (assoc-in db [:apartment-costs :saving?] true)

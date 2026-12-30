@@ -13,7 +13,8 @@ import { Checkbox } from "../ui/checkbox";
 import { cn } from "../../lib/utils";
 import { expenseTypeName } from "../../lib/expenseTypeName";
 import { countedCosts, isRefund, lineMethodFor } from "../../lib/costKey";
-import { propertyPersonDays } from "../../lib/personDays";
+import { markPersonsEdit } from "../../lib/aptCostSync";
+import { propertyPersonDays, yearsWithOtherPersonDays } from "../../lib/personDays";
 import { isRentPayment, paymentsInMonth, recordedRentMonths } from "../../lib/rentPayments";
 import AddPropertyDialog from "./AddPropertyDialog";
 
@@ -1752,6 +1753,11 @@ export default function PendingTasksWidget({
   };
 
   const handleTenantFieldSave = (tenantId: string, data: Record<string, any>) => {
+    const tenant = tenants.find(tn => String(tn.id) === tenantId);
+    if (tenant && data.residentsCount != null) {
+      const before = { tenant, changes: personsChanges };
+      markPersonsEdit(tenant["apartment-id"], yearsWithOtherPersonDays(before, { ...before, tenant: { ...tenant, "residents-count": data.residentsCount } }));
+    }
     onUpdateTenant?.(tenantId, data);
   };
 

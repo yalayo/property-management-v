@@ -2060,6 +2060,30 @@
                                 (cond-> {:tx-id tx-id}
                                   fire-result (assoc :fire [fire-result]))))))))))
 
+(defn- handle-update-apartment-costs!
+  "Several shares at once, recalculated by the client because what they are
+  split by changed (e.g. the number of persons). One transaction, so a cost is
+  never left divided partly by the old and partly by the new numbers."
+  [storage data user]
+  (with-org user
+    (fn [org-id]
+      (let [by-id (into {} (map (juxt (comp str :id) identity)) (:updates data))]
+        (js-await [entries (pull-many+ storage (vec (keys by-id)) '[*])]
+                  (let [txns (into []
+                                   (comp (filter #(= org-id (:apartment-cost/organization-id %)))
+                                         (map (fn [{eid :db/id}]
+                                                (let [{:keys [value verteiler anteil]} (by-id (str eid))]
+                                                  (cond-> {:db/id eid}
+                                                    (number? value)     (assoc :apartment-cost/value value)
+                                                    (number? verteiler) (assoc :apartment-cost/verteiler verteiler)
+                                                    (number? anteil)    (assoc :apartment-cost/anteil anteil)))))
+                                         (filter #(< 1 (count %))))
+                                   entries)]
+                    (if (empty? txns)
+                      {:error :not-found}
+                      (js-await [{:keys [tx-id]} ((:transact! storage) txns nil)]
+                                {:tx-id tx-id :updated (count txns)}))))))))
+
 (defn- handle-delete-apartment-cost! [storage data user]
   (with-org user
     (fn [org-id]
@@ -2216,20 +2240,30 @@
                  changes (pull-many+ storage eids '[*])]
                 {:residents-count-changes changes}))))
 
-(defn- handle-create-residents-count-change! [storage data user]
+(defn- handle-create-residents-count-change!
+  "A tenant has one number of persons per day: entering another one for the same
+  day corrects it."
+  [storage data user]
   (with-org user
     (fn [org-id]
       (let [{:keys [tenant-id apartment-id year from-date count]} data]
-        (js-await [{:keys [tx-id entity-ids]}
-                   ((:transact! storage)
-                    [{:db/type                         "persons-change"
-                      :persons-change/organization-id org-id
-                      :persons-change/tenant-id       tenant-id
-                      :persons-change/apartment-id    apartment-id
-                      :persons-change/year            year
-                      :persons-change/from-date       from-date
-                      :persons-change/count           count}] nil)]
-                  {:tx-id tx-id :change-id (first entity-ids)})))))
+        (js-await [eids    ((:find-by-attr storage) :persons-change/organization-id org-id)
+                   changes (pull-many+ storage (vec eids) '[*])]
+                  (let [same-day (filterv #(and (= (str tenant-id) (str (:persons-change/tenant-id %)))
+                                                (= from-date (:persons-change/from-date %)))
+                                          changes)]
+                    (js-await [{:keys [tx-id entity-ids]}
+                               ((:transact! storage)
+                                (if (seq same-day)
+                                  (mapv (fn [change] {:db/id (:db/id change) :persons-change/count count}) same-day)
+                                  [{:db/type                         "persons-change"
+                                    :persons-change/organization-id org-id
+                                    :persons-change/tenant-id       tenant-id
+                                    :persons-change/apartment-id    apartment-id
+                                    :persons-change/year            year
+                                    :persons-change/from-date       from-date
+                                    :persons-change/count           count}]) nil)]
+                              {:tx-id tx-id :change-id (or (:db/id (first same-day)) (first entity-ids))})))))))
 
 (defn- handle-delete-residents-count-change! [storage data user]
   (with-org user
@@ -4642,6 +4676,7 @@
     :get-apartment-costs             (handle-get-apartment-costs! storage data user)
     :create-apartment-cost           (handle-create-apartment-cost! storage data user)
     :update-apartment-cost           (handle-update-apartment-cost! storage data user)
+    :update-apartment-costs          (handle-update-apartment-costs! storage data user)
     :delete-apartment-cost           (handle-delete-apartment-cost! storage data user)
     :get-costs                       (handle-get-costs! storage data user)
     :create-cost                     (handle-create-cost! storage data user)

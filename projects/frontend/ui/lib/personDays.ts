@@ -7,7 +7,7 @@
  * here, so the number shown and the number calculated with cannot differ.
  */
 
-import { entityId, refId } from "./occupancy";
+import { entityId, refId, todayIso } from "./occupancy";
 
 export type PersonPeriod = { from: string; to: string; count: number; days: number };
 
@@ -24,9 +24,6 @@ const dayBefore = (iso: string): string =>
   new Date((dayNumber(iso) - 1) * 86400000).toISOString().slice(0, 10);
 
 export const changeDate = (change: any): string => String(change?.["from-date"] ?? "").slice(0, 10);
-
-/** The year a change belongs to; its date counts, not the year that was open when it was entered. */
-export const yearOfChange = (change: any): number => Number(changeDate(change).slice(0, 4));
 
 /** One tenant's dated changes, oldest first. */
 export function changesOf(tenant: any, changes: any[]): any[] {
@@ -60,6 +57,73 @@ export function personPeriods(tenant: any, year: number, changes: any[]): Person
     const to = i + 1 < starts.length ? dayBefore(starts[i + 1].from) : last;
     return { from, to, count, days: dayNumber(to) - dayNumber(from) + 1 };
   });
+}
+
+export type PersonRange = {
+  from: string;            // "" when the lease has no start date
+  to: string;              // "" when open-ended
+  count: number;
+  changeId: string | null; // null for the number at move-in
+  afterEnd: boolean;       // dated after moving out, so it never counts
+};
+
+/** All periods of the lease, oldest first, each with its number of persons. */
+export function personRanges(tenant: any, changes: any[]): PersonRange[] {
+  const start = String(tenant["start-date"] ?? "").slice(0, 10);
+  const end   = String(tenant["end-date"] ?? "").slice(0, 10);
+  const atStart = changeInForce(tenant, changes, start);
+  const starts = [{ from: start, count: Number(atStart?.count ?? tenant["residents-count"]) || 0, changeId: atStart ? String(entityId(atStart)) : null }];
+  for (const c of changesOf(tenant, changes)) {
+    const from = changeDate(c);
+    if (from <= start) continue;
+    if (starts.length > 1 && from === starts[starts.length - 1].from) starts.pop();
+    starts.push({ from, count: Number(c.count) || 0, changeId: String(entityId(c)) });
+  }
+  return starts.map((s, i) => {
+    const next = i + 1 < starts.length ? dayBefore(starts[i + 1].from) : "";
+    return { ...s, to: next && end ? (next < end ? next : end) : next || end, afterEnd: !!end && s.from > end };
+  });
+}
+
+/** The period in force on a day; before moving in the first, after moving out the last. */
+export function rangeOn(ranges: PersonRange[], day: string = todayIso()): PersonRange {
+  return ranges.filter((r, i) => i === 0 || (!r.afterEnd && r.from <= day)).pop()!;
+}
+
+export type PersonsState = { tenant: any; changes: any[] };
+
+/**
+ * What entering `count` persons from a day on means. From the day of moving in
+ * (or `null`, from the start) it corrects the first number, later it is a dated
+ * change (`fromDate`) that replaces one of the same day.
+ */
+export function setPersonsFrom({ tenant, changes }: PersonsState, from: string | null, count: number): PersonsState & { fromDate: string | null } {
+  const start   = String(tenant["start-date"] ?? "").slice(0, 10);
+  const atStart = changeInForce(tenant, changes, start);
+  const fromDate = from && from > start ? from : atStart ? changeDate(atStart) : null;
+  if (!fromDate) return { tenant: { ...tenant, "residents-count": count }, changes, fromDate };
+  const id = String(entityId(tenant));
+  const others = changes.filter(c => refId(c["tenant-id"]) !== id || changeDate(c) !== fromDate);
+  return { tenant, changes: [...others, { id: "new", "tenant-id": id, "from-date": fromDate, count }], fromDate };
+}
+
+/** The years up to the current one in which the tenant's person-days differ. */
+export function yearsWithOtherPersonDays(before: PersonsState | null, after: PersonsState | null, lastYear = new Date().getFullYear()): number[] {
+  const starts = [before, after].filter(Boolean).map(s => Number(String(s!.tenant["start-date"] ?? "").slice(0, 4)) || lastYear - 30);
+  const daysIn = (s: PersonsState | null, year: number) => s ? tenantPersonDays(s.tenant, year, s.changes) : 0;
+  const years: number[] = [];
+  for (let y = Math.max(Math.min(...starts), lastYear - 30); y <= lastYear; y++) if (daysIn(before, y) !== daysIn(after, y)) years.push(y);
+  return years;
+}
+
+/** "2020–2024, 2026" */
+export function formatYears(years: number[]): string {
+  const runs: number[][] = [];
+  for (const y of [...new Set(years)].sort((a, b) => a - b)) {
+    const run = runs[runs.length - 1];
+    if (run && run[run.length - 1] === y - 1) run.push(y); else runs.push([y]);
+  }
+  return runs.map(r => r.length > 2 ? `${r[0]}–${r[r.length - 1]}` : r.join(", ")).join(", ");
 }
 
 /** Persons × days for one tenant in the year. */

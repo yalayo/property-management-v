@@ -15,10 +15,12 @@
 // sync. Entries of PAST years stay frozen unless the mutation explicitly
 // targeted that year — components register such targeted edits via
 // markCostSyncYear(year, schluessel?) (e.g. a Personenzahl-Änderung dated in
-// 2023, or a Wohnfläche edit made while viewing 2023). Marks expire after a
-// few minutes; they only need to survive until the store reloads.
+// 2023, or a Wohnfläche edit made while viewing 2023). A new number of persons
+// marks every year whose person-days it changes. Marks expire after a few
+// minutes; they only need to survive until the store reloads.
 
 import { costFor, countedCosts, keyForMethod, lineMethodFor, methodForKey, propertyCostTotal } from "./costKey";
+import { refId } from "./occupancy";
 import { apartmentPersonDays, propertyPersonDays, tenantPersonDays, type PropertyPersonDays } from "./personDays";
 
 type Tenant = any;
@@ -28,21 +30,27 @@ const EPS = 0.005;
 // ── Explicit past-year sync targets ─────────────────────────────────────────
 
 const MARK_TTL_MS = 5 * 60 * 1000;
-const dirtyMarks: { year: number; schluessel: string | null; at: number }[] = [];
+const dirtyMarks: { year: number; schluessel: string | null; apartmentId: string | null; at: number }[] = [];
 
 /** Register that the user deliberately edited data for a (possibly past) year.
- *  Optional schluessel narrows the sync to entries using that key. */
-export function markCostSyncYear(year: number, schluessel?: string) {
+ *  Optional schluessel narrows the sync to entries using that key, apartmentId
+ *  to the property that apartment is in. */
+export function markCostSyncYear(year: number, schluessel?: string, apartmentId?: any) {
   if (!year || isNaN(year)) return;
-  dirtyMarks.push({ year, schluessel: schluessel ?? null, at: Date.now() });
+  dirtyMarks.push({ year, schluessel: schluessel ?? null, apartmentId: refId(apartmentId), at: Date.now() });
 }
 
-function isYearMarked(year: number, schluessel: string): boolean {
+/** The number of persons in an apartment changed in these years. */
+export function markPersonsEdit(apartmentId: any, years: number[]) {
+  years.forEach(year => markCostSyncYear(year, "Anzahl Personen", apartmentId));
+}
+
+function isYearMarked(year: number, schluessel: string, inProperty: (apartmentId: string) => boolean): boolean {
   const now = Date.now();
   for (let i = dirtyMarks.length - 1; i >= 0; i--) {
     if (now - dirtyMarks[i].at > MARK_TTL_MS) { dirtyMarks.splice(i, 1); continue; }
     const m = dirtyMarks[i];
-    if (m.year === year && (m.schluessel === null || m.schluessel === schluessel)) return true;
+    if (m.year === year && (m.schluessel === null || m.schluessel === schluessel) && (m.apartmentId === null || inProperty(m.apartmentId))) return true;
   }
   return false;
 }
@@ -52,13 +60,13 @@ function isYearMarked(year: number, schluessel: string): boolean {
  *  two values, affecting every tenant of the property (shared Verteiler) — so
  *  the marks carry no Schlüssel restriction. An empty date means "open-ended"
  *  and is bounded by the current year. */
-export function markCostSyncYearsForDateChange(oldDate?: string | null, newDate?: string | null) {
+export function markCostSyncYearsForDateChange(oldDate?: string | null, newDate?: string | null, apartmentId?: any) {
   const currentYear = new Date().getFullYear();
   const oy = parseYear(oldDate) ?? currentYear;
   const ny = parseYear(newDate) ?? currentYear;
   const from = Math.max(Math.min(oy, ny), currentYear - 10);
   const to   = Math.min(Math.max(oy, ny), currentYear);
-  for (let y = from; y <= to; y++) markCostSyncYear(y);
+  for (let y = from; y <= to; y++) markCostSyncYear(y, undefined, apartmentId);
 }
 
 function parseYear(dateStr?: string | null): number | null {
@@ -107,7 +115,19 @@ export type AptCostUpdate = {
   anteil: number;
   /** Change-specific key used to de-duplicate dispatches. */
   key: string;
+  year: number;
+  /** Follows from something the user just changed for that year. */
+  edited: boolean;
 };
+
+const propertyIdOf = (apt: any) => String(apt["property-id"] ?? apt.property_id);
+
+/** Whether an entry's year, key and property were just edited by the user. */
+function editedCheck(apartments: any[]) {
+  const propertyOf = new Map(apartments.map((a: any) => [String(a.id), propertyIdOf(a)]));
+  return (entry: any, apt: any, year: number) =>
+    isYearMarked(year, entry.schluessel, id => propertyOf.get(id) === propertyIdOf(apt));
+}
 
 type Split = { verteiler: number; anteil: number };
 
@@ -181,7 +201,8 @@ function entryValue(total: number, { verteiler, anteil }: Split, method: string,
 export function computeAptCostSyncUpdates(input: AptCostSyncInput): AptCostUpdate[] {
   const currentYear = new Date().getFullYear();
   // Closed years stay frozen unless the edit explicitly targeted this year
-  return staleEntries(input, (entry, _apt, year) => year >= currentYear || isYearMarked(year, entry.schluessel));
+  const edited = editedCheck(input.apartments);
+  return staleEntries(input, (entry, apt, year) => year >= currentYear || edited(entry, apt, year));
 }
 
 /** The stored entries that no longer match the live data, with their new values. */
@@ -192,6 +213,7 @@ function staleEntries(input: AptCostSyncInput, wanted: (entry: any, apt: any, ye
   const aptById = new Map(apartments.map((a: any) => [String(a.id), a]));
   const typeMethod = new Map(expenseTypes.map((e: any) => [e.key, e["distribution-method"]]));
   const split = splitDeriver(input);
+  const edited = editedCheck(apartments);
 
   for (const entry of allAptCosts) {
     const schl = entry.schluessel;
@@ -204,6 +226,8 @@ function staleEntries(input: AptCostSyncInput, wanted: (entry: any, apt: any, ye
     if (!year) continue;
 
     if (!wanted(entry, apt, year)) continue;
+    // Such an apartment pays its own fixed percentage (Verteiler 100), whoever lives there
+    if (apt.special && has(apt["special-key"]) && (schl === "Anzahl Personen" || Number(entry.verteiler) === 100)) continue;
 
     const derived = split(entry, apt, schl, year);
     if (!derived) continue;
@@ -230,6 +254,8 @@ function staleEntries(input: AptCostSyncInput, wanted: (entry: any, apt: any, ye
         verteiler: newVerteiler,
         anteil: newAnteil,
         key: `${entry.id}:${newVerteiler}:${newAnteil}:${newValue}`,
+        year,
+        edited: edited(entry, apt, year),
       });
     }
   }

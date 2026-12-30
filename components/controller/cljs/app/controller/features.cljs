@@ -105,6 +105,7 @@
    :delete-rent-payment            "section-apartments"
    :create-apartment-cost          "section-apartments"
    :update-apartment-cost          "section-apartments"
+   :update-apartment-costs         "section-apartments"
    :delete-apartment-cost          "section-apartments"
    ;; section-tenants
    :create-tenant                  "section-tenants"
@@ -215,7 +216,7 @@
   Reads the whole dashboard relies on are not listed and stay open."
   (merge
    (zipmap [:create-cost :update-cost :delete-cost
-            :create-apartment-cost :update-apartment-cost :delete-apartment-cost
+            :create-apartment-cost :update-apartment-cost :update-apartment-costs :delete-apartment-cost
             :create-rent-payment :update-rent-payment :delete-rent-payment :reassign-booking
             :create-garage-payment :delete-garage-payment
             :create-residents-count-change :delete-residents-count-change

@@ -4,6 +4,8 @@ import { Home, Users, FileText, BarChart2, LogOut, Menu, Building, Building2, La
 import OtherFinancesView from "../components/finances/OtherFinancesView";
 import Accounting from "../components/accounting/Accounting";
 import { computeAptCostSyncUpdates, costAllocation as costAllocationFor, type AptCostUpdate } from "../lib/aptCostSync";
+import { formatYears } from "../lib/personDays";
+import { useToast } from "../hooks/use-toast";
 import { useTranslation } from "react-i18next";
 import i18n from "../lib/i18n";
 import { Button } from "../components/ui/button";
@@ -189,6 +191,8 @@ function SidebarContent({
 export default function Dashboard(props) {
   const { t } = useTranslation("nav");
   const { t: td } = useTranslation("dashboard");
+  const { t: tCosts } = useTranslation("costs");
+  const { toast } = useToast();
   // Captured once, at mount — the snapshot we restore from, independent of
   // whatever the write effect below does afterwards.
   const [initialNav] = useState<Record<string, any>>(() => readNavState());
@@ -434,11 +438,13 @@ export default function Dashboard(props) {
   // Verteiler/Anteil of saved apartment-cost entries. Whenever those inputs
   // change, stale entries are recomputed and persisted. Each dispatched update
   // is remembered by its target values so it fires only once; once the reload
-  // returns matching data the diff is empty and the loop settles.
+  // returns matching data the diff is empty and the loop settles. Only what is
+  // still open is remembered, so changing a value back and forth works.
   const aptCostSyncDispatched = React.useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (props.isReadOnly || !props.onUpdateAptCost) return;
-    if (!(props.allAptCosts?.length > 0)) return;
+    if (props.isReadOnly || !props.onUpdateAptCosts) return;
+    // Without the dated changes the person-days would be wrong.
+    if (!(props.allAptCosts?.length > 0) || !props.personsChangesLoaded) return;
     const updates = computeAptCostSyncUpdates({
       properties:     props.properties ?? [],
       apartments:     props.apartments ?? [],
@@ -448,12 +454,19 @@ export default function Dashboard(props) {
       allCosts:       props.allCosts ?? [],
       expenseTypes:   props.expenseTypes ?? [],
     });
-    for (const u of updates) {
-      if (aptCostSyncDispatched.current.has(u.key)) continue;
-      aptCostSyncDispatched.current.add(u.key);
-      props.onUpdateAptCost({ id: u.id, value: u.value, verteiler: u.verteiler, anteil: u.anteil });
+    const open = updates.filter(u => !aptCostSyncDispatched.current.has(u.key));
+    aptCostSyncDispatched.current = new Set(updates.map(u => u.key));
+    if (open.length === 0) return;
+    updateShares(open);
+    const edited = open.filter(u => u.edited);
+    if (edited.length > 0) {
+      toast({
+        title: tCosts("sharesRecalculated.title"),
+        description: tCosts("sharesRecalculated.detail", { count: edited.length, years: formatYears(edited.map(u => u.year)) }),
+        duration: 5000,
+      });
     }
-  }, [props.properties, props.apartments, props.tenants, props.personsChanges,
+  }, [props.properties, props.apartments, props.tenants, props.personsChanges, props.personsChangesLoaded,
       props.allAptCosts, props.allCosts, props.expenseTypes, props.isReadOnly]);
 
   // A property cost is saved together with what its amount and key mean for the
@@ -470,7 +483,7 @@ export default function Dashboard(props) {
        props.allAptCosts, props.allCosts, props.expenseTypes]);
 
   const updateShares = (updates: AptCostUpdate[]) =>
-    updates.forEach(u => props.onUpdateAptCost?.({ id: u.id, value: u.value, verteiler: u.verteiler, anteil: u.anteil }));
+    props.onUpdateAptCosts?.(updates.map(({ id, value, verteiler, anteil }) => ({ id, value, verteiler, anteil })));
 
   const addCost = (data: any) => props.onAddCost?.({ ...data, ...costAllocation.commandFields(data) });
   const recordExpense = (data: any) => props.onRecordExpense?.({
