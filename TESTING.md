@@ -17,10 +17,11 @@ npm run load-test   # what a day of 100 users costs on D1, see load-test/README.
 SQLite, all migrations) and the in-memory storage and compares every answer. It
 needs Node 22 and is skipped, with a message, on older versions.
 
-Frontend safety checks (no JS unit-test runner is set up yet):
+Frontend:
 
 ```bash
 cd projects/frontend
+npm test                         # unit tests of the pure functions in ui/lib
 npx shadow-cljs compile home     # compiles all CLJS incl. re-frame events/views
 npx tsc --noEmit -p tsconfig.json # (tsconfig include path is currently stale; see below)
 ```

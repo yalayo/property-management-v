@@ -82,7 +82,9 @@ running and didn't error.
 ## Data in the browser
 
 Lists are loaded once, kept in `localStorage` and calculated on in the browser
-(`ui/lib`), so changing screens, months or years sends no request.
+(`ui/lib`), so changing screens, months or years sends no request. This is the
+short version for frontend work; [DATA-FLOW.md](../../DATA-FLOW.md) covers the
+whole path to the database and how to add lists and commands.
 
 - **Reading:** dispatch `:app.core-ui.events/query` as often as you like. The
   cache (`ui/lib/queryCache.ts`) answers from what it has and bundles the rest

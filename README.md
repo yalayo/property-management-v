@@ -8,15 +8,16 @@ This is the current, accurate description of how the app actually runs today: a
 [Polylith](https://polylith.gitbook.io/) Clojure/ClojureScript monorepo, compiled with
 `shadow-cljs`, deployed to **Cloudflare Workers** (backend) + **Cloudflare Pages** (frontends),
 with **D1** (SQLite) as the only database — no PostgreSQL, no Node server, in any environment.
-See [CLAUDE.md](CLAUDE.md) for the component/base/project layout and [TESTING.md](TESTING.md)
-for the test layers. (Everything from "Deployment Instructions" onward below describes an
+See [CLAUDE.md](CLAUDE.md) for the component/base/project layout, [TESTING.md](TESTING.md)
+for the test layers and [DATA-FLOW.md](DATA-FLOW.md) for how data gets from D1 to the browser and
+back within Cloudflare's free plan. (Everything from "Deployment Instructions" onward below describes an
 earlier, pre-Polylith iteration of this project — Express + PostgreSQL + Vite — and no longer
 reflects how the app is built, run, or deployed. It's left in place rather than deleted as part
 of this change; ask if you'd like it cleaned up separately.)
 
 ### Prerequisites
 
-- Node.js + npm
+- Node.js 22 or newer + npm (the load test and the storage comparison test need `node:sqlite`)
 - [Clojure CLI](https://clojure.org/guides/install_clojure) (`clj`)
 - `projects/cloudflare/.dev.vars` must exist locally with at least `JWT_SECRET` set — it's
   gitignored on purpose; ask a teammate for a dev value or generate your own, it only needs to
@@ -73,8 +74,8 @@ cd projects/cloudflare && npm test
 ```
 
 This compiles and runs every unit/integration/fugato test across every component and base that
-project depends on (see `TESTING.md`). Frontend/backoffice UI code has no automated test runner
-yet — verify those by hand in the browser.
+project depends on (see `TESTING.md`). `cd projects/frontend && npm test` covers the pure functions
+in `ui/lib`. The screens themselves have no automated tests — verify those by hand in the browser.
 
 ### Polylith workspace commands
 
