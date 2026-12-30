@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "shadow-cljs watch server -A:dev",
     "release": "shadow-cljs release server -A:dev",
-    "test": "shadow-cljs compile test && node out/test/node-tests.js"
+    "test": "shadow-cljs compile test && node out/test/node-tests.js",
+    "load-test": "shadow-cljs --force-spawn -A:load-test compile server load-test && node load-test/bundle.mjs && node out/load-test/main.js"
   },
   "workspaces": [
     "../../bases/worker"

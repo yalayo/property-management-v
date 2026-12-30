@@ -42,7 +42,7 @@
                    {:id         (count (:facts s))
                     :entity-id  entity-id
                     :attribute  (core/attr->sql attr)
-                    :value      (core/encode-value value)
+                    :value      value
                     :tx-id      tx-id
                     :added      added
                     :excised-at nil}))))
@@ -51,46 +51,32 @@
   (->> (:facts @state)
        (filter #(and (= (:entity-id %) entity-id) (nil? (:excised-at %))))
        (group-by :attribute)
-       (map (fn [[attr rows]] [attr (first (sort-by :tx-id > rows))]))
+       (map (fn [[attr rows]] [attr (last (sort-by :tx-id rows))]))
        (filter (fn [[_ row]] (= 1 (:added row))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Patterns — mirrors eav.cljs, all return Promise.resolve
 ;; ---------------------------------------------------------------------------
 
-(defn transact!+ [state tx-data tx-meta]
-  (core/check-tx-data! tx-data)
-  (let [tx-id      (begin-tx! state tx-meta)
-        entity-ids (volatile! #{})]
-    (doseq [datum tx-data]
-      (cond
-        (map? datum)
-        (let [eid   (or (:db/id datum) (str (random-uuid)))
-              etype (or (some-> (:db/type datum) name) "unknown")
-              attrs (dissoc datum :db/id :db/type)]
-          (vswap! entity-ids conj eid)
-          (when-not (get-in @state [:entities eid])
-            (swap! state assoc-in [:entities eid]
-                   {:entity-id eid :entity-type etype :created-tx tx-id :retracted-tx nil}))
-          (doseq [[attr val] attrs]
-            (assert-fact! state eid attr val tx-id 1)))
-
-        (and (vector? datum) (= :db/add (first datum)))
-        (let [[_ eid attr val] datum]
-          (vswap! entity-ids conj eid)
-          (assert-fact! state eid attr val tx-id 1))
-
-        (and (vector? datum) (= :db/retract (first datum)))
-        (let [[_ eid attr val] datum]
-          (assert-fact! state eid attr val tx-id 0))))
-
-    (js/Promise.resolve {:tx-id tx-id :entity-ids (vec @entity-ids)})))
-
 (defn- pull-entity-sync [state entity-id]
   (into {:db/id entity-id}
         (map (fn [[attr {:keys [value]}]]
                [(keyword attr) (core/decode-value value)])
              (current-facts-for state entity-id))))
+
+(defn transact!+ [state tx-data tx-meta]
+  (core/check-tx-data! tx-data)
+  (let [current (into {} (map (juxt identity #(pull-entity-sync state %))) (core/known-ids tx-data))
+        {:keys [facts changes]} (core/plan-tx current tx-data)
+        tx-id   (begin-tx! state tx-meta)]
+    (doseq [{:keys [id type]} changes]
+      (swap! state update-in [:entities id]
+             #(assoc (or % {:entity-id id :entity-type (or type "unknown") :created-tx tx-id}) :retracted-tx nil)))
+    (doseq [{:keys [id attr value added]} facts]
+      (assert-fact! state id attr value tx-id added))
+    (js/Promise.resolve {:tx-id      tx-id
+                         :entity-ids (mapv :id changes)
+                         :changes    (mapv #(dissoc % :changed) changes)})))
 
 (defn pull-entity+ [state entity-id]
   (js/Promise.resolve (pull-entity-sync state entity-id)))
@@ -125,26 +111,30 @@
      (into {:db/id entity-id}
            (map (fn [[attr {:keys [value]}]] [(keyword attr) (core/decode-value value)]) facts)))))
 
-(defn find-by-type+ [state entity-type]
+(defn entities-by-type+ [state entity-type]
   (js/Promise.resolve
    (->> (:entities @state)
         vals
         (filter #(and (= (:entity-type %) entity-type)
                       (nil? (:retracted-tx %))))
-        (mapv :entity-id))))
+        (mapv #(pull-entity-sync state (:entity-id %))))))
 
-(defn find-by-attr+ [state attr value]
-  (let [attr-sql   (core/attr->sql attr)
-        enc-value  (core/encode-value value)]
+(defn find-by-type+ [state entity-type]
+  (.then (entities-by-type+ state entity-type) #(mapv :db/id %)))
+
+(defn entities-where+ [state attrs]
+  (let [wanted (mapv (fn [[attr value]] [attr (core/encode-value value)]) attrs)
+        [attr] (map (comp core/attr->sql first) attrs)]
     (js/Promise.resolve
-     (->> (:facts @state)
-          (filter #(and (= (:attribute %) attr-sql) (nil? (:excised-at %))))
-          (group-by :entity-id)
-          (filter (fn [[_ rows]]
-                    (let [latest (first (sort-by :tx-id > rows))]
-                      (and (= (:value latest) enc-value)
-                           (= 1 (:added latest))))))
-          (mapv first)))))
+     (into []
+           (comp (filter #(and (= attr (:attribute %)) (nil? (:excised-at %))))
+                 (map :entity-id)
+                 (distinct)
+                 (map #(pull-entity-sync state %))
+                 (filter (fn [entity]
+                           (every? (fn [[a json]] (and (contains? entity a) (= json (core/encode-value (get entity a)))))
+                                   wanted))))
+           (:facts @state)))))
 
 (defn history+ [state entity-id]
   (let [txns (:transactions @state)]
@@ -195,15 +185,17 @@
                   (let [meta (:tx-meta (get transactions tx-id))]
                     (and since tx-id (> tx-id since)
                          (or (nil? (:org-id meta)) (= org-id (:org-id meta)) (:superadmin meta)))))
-        kind    (fn [fact] (namespace (keyword (:attribute fact))))]
+        found   (keep (fn [{:keys [entity-id attribute tx-id excised-at]}]
+                        (let [removed-in (get-in entities [entity-id :retracted-tx])
+                              tx         (if removed-in removed-in tx-id)]
+                          (when (and (seen? tx) (or removed-in (nil? excised-at)))
+                            {:id entity-id :kind (namespace (keyword attribute)) :tx tx :removed? (some? removed-in)})))
+                      facts)]
     (js/Promise.resolve
      {:version next-tx-id
-      :changed (reduce (fn [acc fact]
-                         (reduce (fn [acc tx-id] (update acc (kind fact) (fnil max 0) tx-id))
-                                 acc
-                                 (filter seen? [(:tx-id fact)
-                                                (get-in entities [(:entity-id fact) :retracted-tx])])))
-                       {} facts)})))
+      :changed (->> (filter :kind found)
+                    (group-by (juxt :id :kind))
+                    (mapv (fn [[_ same]] (apply max-key :tx same))))})))
 
 (defn excise!+ [state entity-id tx-id]
   (swap! state
@@ -216,8 +208,14 @@
                                    (assoc f :excised-at (.toISOString (js/Date.)))
                                    f))
                                facts)))
-               (assoc-in [:entities entity-id :retracted-tx] tx-id))))
-  (js/Promise.resolve {:success true}))
+               (cond-> (get-in s [:entities entity-id])
+                 (assoc-in [:entities entity-id :retracted-tx] tx-id)))))
+  (js/Promise.resolve
+   {:success true
+    :kind    (some (fn [{:keys [attribute] :as fact}]
+                     (when (and (= entity-id (:entity-id fact)) (= "organization-id" (name (keyword attribute))))
+                       (namespace (keyword attribute))))
+                   (:facts @state))}))
 
 (defn register-attrs!+ [state attrs tx-id]
   (doseq [{:keys [ident] :as attr} attrs]

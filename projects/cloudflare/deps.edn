@@ -26,6 +26,7 @@
  :paths ["src" "resources"]
  :aliases {:dev {:extra-deps {thheller/shadow-cljs {:mvn/version "3.2.1"}
                               binaryage/devtools {:mvn/version "1.0.7"}}}
+           :load-test {:extra-paths ["load-test/src" "../../components/core-ui/src"]}
            :test {:extra-paths ["../../bases/worker/test"
                                 ;; app.worker.process is covered by that same worker/test dir
                                 "../../components/letter/test"
@@ -33,7 +34,11 @@
                                 "../../components/process-graph/test"
                                 "../../components/billing-graph/test"
                                 "../../components/weg-graph/test"
-                                "../../components/fire-engine/test"]
+                                "../../components/fire-engine/test"
+                                "../../components/storage/test"
+                                ;; the lists the frontend keeps have to match the controller's
+                                "../../components/core-ui/src"
+                                "../../components/core-ui/test"]
                   :extra-deps {org.clojure/test.check {:mvn/version "1.1.1"}
                                polylith-kaocha/kaocha-wrapper
                                {:git/url "https://github.com/imrekoszo/polylith-kaocha"

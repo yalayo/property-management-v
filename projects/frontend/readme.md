@@ -86,12 +86,17 @@ Lists are loaded once, kept in `localStorage` and calculated on in the browser
 
 - **Reading:** dispatch `:app.core-ui.events/query` as often as you like. The
   cache (`ui/lib/queryCache.ts`) answers from what it has and bundles the rest
-  into one `POST /api/query-batch`. The server returns a list in full only if
-  something it was built from has changed, otherwise `:not-modified`. This is
-  checked after a page load, after a write, when the tab is opened again, and
-  after 5 minutes.
+  into one `POST /api/query-batch`. The server returns only the entries that
+  changed, or `:not-modified`. This is checked after a page load, when the tab
+  is opened again, and after 5 minutes.
 - **Writing:** use `:app.core-ui.events/command`. Everything except `get-*` and
-  `list-*` commands counts as a write and triggers the check.
+  `list-*` commands counts as a write. Its answer says what it changed
+  (`:changes`), and `app.core-ui.list-patch` applies that to the kept lists, so
+  nothing is read again after saving. Only what is not a plain list (e.g. the
+  accounting onboarding) is loaded again if it is concerned.
+- **Adding a list:** add it to the table in
+  `components/controller/cljs/app/controller/lists.cljs`. A handler of its own
+  works too, but such a result is read again in full after every change.
 - **Changing the shape of a query's result:** raise `result-format` in
   `components/controller/cljs/app/controller/revalidation.cljs`, otherwise
   browsers keep showing the old shape until the data itself changes.

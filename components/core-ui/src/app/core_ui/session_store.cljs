@@ -4,6 +4,7 @@
   through here so that `clear!` can remove it."
   (:require [cljs.reader :as reader]
             [cognitect.transit :as transit]
+            [app.core-ui.list-patch :as list-patch]
             ["/lib/queryCache" :refer [QueryCache]]
             ["/lib/userData" :refer [SESSION_KEY browserStorage clearUserData]]))
 
@@ -48,11 +49,12 @@
 (defonce query-cache
   (let [writer (transit/writer :json)
         json   (transit/reader :json)]
-    (QueryCache. #js {:store         (browserStorage)
-                      :encode        #(transit/write writer %)
-                      :decode        #(transit/read json %)
-                      :isError       #(some? (:error %))
-                      :isNotModified #(true? (:not-modified %))})))
+    (QueryCache. (js/Object.assign #js {:store         (browserStorage)
+                                        :encode        #(transit/write writer %)
+                                        :decode        #(transit/read json %)
+                                        :isError       #(some? (:error %))
+                                        :isNotModified #(true? (:not-modified %))}
+                                   list-patch/cache-options))))
 
 ;; Counts the sessions of this page. A request remembers it, so that an answer
 ;; arriving after logout is not written into the next session.

@@ -12,6 +12,10 @@
                                          "lib-fints"
                                          {:target :file
                                           :file   "test-shims/lib-fints.js"}}}}
+          ;; See load-test/README.md.
+          :load-test {:target    :node-script
+                      :main      app.load-test.main/-main
+                      :output-to "out/load-test/main.js"}
           :server {:target :esm
                    :output-dir "out"
                    :modules {:main {:exports {default app.cloudflare.core/handler

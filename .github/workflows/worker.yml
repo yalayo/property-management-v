@@ -93,6 +93,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      # What the old Worker saved after the migration, see the script.
+      - name: Refresh entity states
+        run: |
+          cd ./projects/cloudflare
+          npx wrangler d1 execute main-db --remote --env=production --yes --file=scripts/refresh-entity-state.sql
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       - name: List secrets for production
         run: |
           cd ./projects/cloudflare

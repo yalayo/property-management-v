@@ -51,7 +51,9 @@ CREATE TABLE entities (
   entity_id    TEXT PRIMARY KEY,
   entity_type  TEXT NOT NULL,
   created_tx   INTEGER NOT NULL,
-  retracted_tx INTEGER
+  retracted_tx INTEGER,
+  state        TEXT,     -- JSON object of the current facts, e.g. {"tenant/name": "Ada"}
+  org_key      TEXT      -- "tenant/organization-id=<id>" if it belongs to an organization
 );
 
 CREATE TABLE facts (
@@ -74,6 +76,17 @@ CREATE TABLE db_schema (
   created_tx   INTEGER NOT NULL
 );
 ```
+
+**Why `entities.state` exists.** D1 bills every row a query looks at, and the free
+plan allows 5 million a day. Rebuilding an entity from its facts costs several rows
+per attribute; its state is one row, and a list of an organization one row per
+entry (index on `org_key, created_tx`). The facts stay the source: `transact!` and
+`excise!` change both in one batch, so **never write to `facts` directly**. State can
+be derived from the facts again at any time, see
+`projects/cloudflare/scripts/refresh-entity-state.sql` and migration `0007`.
+
+How many rows an ordinary day costs is measured by the
+[load test](../../projects/cloudflare/load-test/README.md).
 
 **Views**
 
@@ -124,10 +137,12 @@ WHERE f.excised_at IS NULL;
 
 - `:db/id` is required on map datums if the entity already exists. Omit it only when creating a new entity; a UUID will be generated.
 - `:db/type` sets the entity type used by `find-by-type`. Defaults to `"unknown"`.
-- `[:db/add ...]` does **not** create an entity record — `find-by-type` will not find entities added only via this form.
+- `[:db/add ...]` on an unknown id creates an entity of type `"unknown"`.
+- A field of a map that already has the given value is not written again. `[:db/add ...]` always is.
 - `tx-meta` is an optional map attached to the transaction for audit purposes.
 
-Returns `Promise<{:tx-id n, :entity-ids [...]}>`.
+Returns `Promise<{:tx-id n, :entity-ids [...], :changes [{:id :type :new? :set {attr value} :unset #{attr}}]}>`.
+`:changes` has the values as they will be read back.
 
 #### `transact-schema!`
 
@@ -160,7 +175,7 @@ Returns `Promise<{:tx-id n}>`.
 
 GDPR right-to-forget. Permanently marks all facts for the entity as excised and sets `retracted-tx`. Unlike retraction, excision removes the values from `history` and `as-of` results. **Irreversible.**
 
-Returns `Promise<{:success true}>`.
+Returns `Promise<{:success true, :kind k}>`; `k` is the attribute namespace (e.g. `"tenant"`) of an entity that belonged to an organization.
 
 ---
 
@@ -196,7 +211,7 @@ Pull an entity with a selective pattern.
 (storage/pull-many eids pattern)   ; => Promise<[entity-map ...]>
 ```
 
-Pull multiple entities with the same pattern. Implemented as parallel `pull` calls.
+Pull multiple entities with the same pattern, 100 per query.
 
 #### `lookup`
 
@@ -209,6 +224,20 @@ Get the current value of a single attribute. Returns `nil` if the attribute is a
 ---
 
 ### Query
+
+#### `entities-where`
+
+```clojure
+(storage/entities-where [[attr value] ...])   ; => Promise<[entity-map ...]>
+```
+
+The entities, complete, for which all of the attributes currently have these values. Prefer this and `entities-by-type` over finding ids and pulling them: it is a single query. It starts from an id or the organization if there is one, so name one of them; a value like a year alone is looked up across all organizations.
+
+#### `entities-by-type`
+
+```clojure
+(storage/entities-by-type entity-type)   ; => Promise<[entity-map ...]>
+```
 
 #### `find-by-type`
 
@@ -232,7 +261,7 @@ AVET index lookup. Returns entities where `attr` currently equals `value`.
 (storage/q {:where [[?e :attr val] ...]})   ; => Promise<#{eid ...}>
 ```
 
-Intersects `find-by-attr` across all literal-value clauses. Returns entity IDs matching **all** clauses.
+The ids of `entities-where` for all literal-value clauses.
 
 ```clojure
 (storage/q {:where [[?e :user/role "admin"]
@@ -240,6 +269,19 @@ Intersects `find-by-attr` across all literal-value clauses. Returns entity IDs m
 ```
 
 **Limitations:** only supports literal-value clauses. Clauses with a symbol in the value position (e.g. `[?e :user/name ?name]`) are skipped. No joins, no variable bindings between clauses.
+
+---
+
+### Changes
+
+#### `changes-since`
+
+```clojure
+(storage/changes-since {:org-id org-id :since tx-id})
+;; => Promise<{:version tx-id :changed [{:id :kind :tx :removed?} ...]}>
+```
+
+The entities an organization may see differently since a transaction. `tx-meta`'s `:org-id` says whose transaction it was. Without it, or with `:superadmin true`, it counts for every organization, whose clients then all ask again; so pass `:org-id` wherever it is known.
 
 ---
 

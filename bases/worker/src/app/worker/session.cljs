@@ -19,10 +19,8 @@
         cache)))
 
 (defn- load-account+ [storage user-id]
-  (js-await [account        ((:pull storage) user-id '[*])
-             membership-ids ((:find-by-attr storage) :membership/account-id user-id)
-             membership     (when-let [eid (first membership-ids)]
-                              ((:pull storage) eid '[*]))]
+  (js-await [account      ((:pull storage) user-id '[*])
+             [membership] ((:entities-where storage) [[:membership/account-id user-id]])]
             (when (:account/email account)
               {:email               (:account/email account)
                :password-changed-at (:account/password-changed-at account)

@@ -3,13 +3,16 @@ import { DATA_PREFIX, keysOf } from "./userData";
 /**
  * Keeps query results in memory and in localStorage, and decides when the
  * server has to be asked again. Results come with a version; sending it back
- * lets the server answer "not modified" (see app.controller.revalidation).
+ * lets the server answer "not modified" or with only what changed (see
+ * app.controller.revalidation). What the user saves is applied to the kept
+ * results directly: the answer to the save says what it changed.
  *
  * A kept result is
  *  - current:    confirmed since the last check; used without a request
  *  - unverified: shown at once and checked in the background (page load,
  *                returning to the tab, after MAX_UNCHECKED_MS)
- *  - outdated:   the user has saved something since; the answer is awaited
+ *  - outdated:   the user has saved something since that could not be applied;
+ *                the answer is awaited
  *
  * Every check covers all lists in use, in one request.
  */
@@ -32,8 +35,15 @@ type Options = {
   decode: (text: string) => any;
   isError: (result: any) => boolean;
   isNotModified: (result: any) => boolean;
+  /** Whether the answer holds only what changed; `applyDelta` turns it into the whole result. */
+  isDelta?: (result: any) => boolean;
+  applyDelta?: (kept: any, delta: any) => any;
+  /** The result after the user's own changes: the same object if not concerned, null if it must be loaded. */
+  applyChanges?: (kept: any, version: any, changes: any) => any;
   now?: () => number;
 };
+
+const newId = (now: number) => `${now}-${Math.random().toString(36).slice(2)}`;
 
 export class QueryCache {
   private owner: string | null = null;
@@ -41,6 +51,7 @@ export class QueryCache {
   private writeTick = 0;
   private ownerTick = 1;
   private writesRunning = 0;
+  private writesOverlapped = false;
   private entries = new Map<string, Entry>();
   private queries = new Map<string, any>();
   private subscriptions = new Map<string, Subscription>();
@@ -69,6 +80,7 @@ export class QueryCache {
     this.ownerTick = this.tick;
     this.writeTick = 0;
     this.writesRunning = 0;
+    this.writesOverlapped = false;
     for (const m of [this.entries, this.queries, this.subscriptions, this.pending, this.inFlight]) m.clear();
   }
 
@@ -108,7 +120,8 @@ export class QueryCache {
     requests.forEach(({ key, tick, version: sent }, i) => {
       if (tick < this.ownerTick) return;
       if (this.inFlight.get(key) === tick) this.inFlight.delete(key);
-      const result = results[i], version = versions[i] ?? null;
+      const version = versions[i] ?? null;
+      let result = results[i];
       const entry = this.entries.get(key);
       // Read before the user's latest save finished, so it may lack that change.
       if (tick < this.writeTick) return this.retry(key);
@@ -122,8 +135,20 @@ export class QueryCache {
         changed = true;
         return deliveries.push(...this.settle(key, false).map((subscriber) => ({ subscriber, result: entry.result })));
       }
+      let fetchedAt = now;
+      if (this.o.isDelta?.(result)) {
+        if (!entry || entry.version !== sent) return this.retry(key);
+        const patched = this.o.applyDelta!(entry.result, result);
+        if (patched === entry.result) {
+          Object.assign(entry, { version, tick, checkedAt: now });
+          changed = true;
+          return deliveries.push(...this.settle(key, false).map((subscriber) => ({ subscriber, result: patched })));
+        }
+        result = patched;
+        fetchedAt = entry.fetchedAt;
+      }
       if (version != null) {
-        const fresh = { id: `${now}-${Math.random().toString(36).slice(2)}`, result, version, fetchedAt: now, checkedAt: now, tick };
+        const fresh = { id: newId(now), result, version, fetchedAt, checkedAt: now, tick };
         this.entries.set(key, fresh);
         this.save(key, fresh);
         changed = true;
@@ -145,15 +170,50 @@ export class QueryCache {
   }
 
   writeStarted() {
+    this.writesOverlapped ||= this.writesRunning > 0;
     this.writesRunning += 1;
   }
 
-  /** Any list may differ now, not only the ones the caller reloads. */
-  writeFinished() {
+  /**
+   * `changes` is what the server says was written. Without it, any list may
+   * differ now, not only the ones the caller reloads, so all are checked.
+   */
+  writeFinished(changes?: any): Delivery[] {
     this.writesRunning = Math.max(0, this.writesRunning - 1);
+    const overlapped = this.writesOverlapped;
+    if (this.writesRunning === 0) this.writesOverlapped = false;
+    const { tick: lastTick, writeTick: lastWriteTick } = this;
     this.tick += 1;
     this.writeTick = this.tick;
-    this.queueAll();
+    if (changes == null || !this.o.applyChanges) {
+      this.queueAll();
+      return [];
+    }
+    // One more, so that lists which still had to be checked do not count as current.
+    this.tick += 1;
+    const deliveries: Delivery[] = [];
+    let changed = false;
+    for (const [key, entry] of this.entries) {
+      if (entry.tick < lastWriteTick) continue;
+      const result = this.o.applyChanges(entry.result, entry.version, changes);
+      if (result == null) {
+        this.retry(key);
+        continue;
+      }
+      const isNew = result !== entry.result;
+      // Keeps its old version: the next check also brings what others saved meanwhile.
+      const kept = { ...entry, result, id: isNew ? newId(this.o.now()) : entry.id, tick: entry.tick >= lastTick ? this.tick : this.writeTick };
+      this.entries.set(key, kept);
+      if (isNew) {
+        this.save(key, kept);
+        changed = true;
+        deliveries.push(...this.settle(key, true).map((subscriber) => ({ subscriber, result })));
+      }
+    }
+    if (changed) this.saveIndex();
+    // Answers to saves running at the same time may arrive in another order than they were carried out.
+    if (overlapped && this.writesRunning === 0) this.recheck();
+    return deliveries;
   }
 
   /** Has everything in use checked, unless that happened less than `minAgeMs` ago. */

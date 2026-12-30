@@ -47,14 +47,7 @@
 ;; ── Reading ─────────────────────────────────────────────────────────────────
 
 (defn- of-org+ [storage org-id kind]
-  (js-await [eids     ((:find-by-attr storage) (keyword kind "organization-id") org-id)
-             entities ((:pull-many storage) (vec eids) '[*])]
-            (vec entities)))
-
-(defn all+ [storage org-id]
-  (js-await [statements   (of-org+ storage org-id "bank-statement")
-             transactions (of-org+ storage org-id "bank-transaction")]
-            {:bank-statements statements :bank-transactions transactions}))
+  ((:entities-where storage) [[(keyword kind "organization-id") org-id]]))
 
 (defn- booked-for+
   "Ids of the payments and costs booked for a transaction."
@@ -164,8 +157,7 @@
 (defn- same-file+ [storage org-id file-hash]
   (if (nil? file-hash)
     (js/Promise.resolve nil)
-    (js-await [eids  ((:find-by-attr storage) :bank-statement/file-hash file-hash)
-               found ((:pull-many storage) (vec eids) '[*])]
+    (js-await [found ((:entities-where storage) [[:bank-statement/file-hash file-hash]])]
               (first (filter #(= org-id (:bank-statement/organization-id %)) found)))))
 
 (defn- in-use+

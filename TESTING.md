@@ -9,8 +9,13 @@ against the in-memory storage, and model-based **system tests** with
 
 ```bash
 cd projects/cloudflare
-npm test        # = shadow-cljs compile test && node out/test/node-tests.js
+npm test            # = shadow-cljs compile test && node out/test/node-tests.js
+npm run load-test   # what a day of 100 users costs on D1, see load-test/README.md
 ```
+
+`app.storage.backends-test` runs random writes against the real SQL (Node's own
+SQLite, all migrations) and the in-memory storage and compares every answer. It
+needs Node 22 and is skipped, with a message, on older versions.
 
 Frontend safety checks (no JS unit-test runner is set up yet):
 

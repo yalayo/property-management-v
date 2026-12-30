@@ -5,7 +5,7 @@
 (def public-commands core/public-commands)
 (def internal-commands core/internal-commands)
 
-(defn with-audit-meta [storage user] (core/with-audit-meta storage user))
+(defn with-audit-meta [storage user] (core/with-audit-meta storage user nil))
 
 (defmethod ig/init-key ::controller [_ {:keys [core storage]}]
   (fn [ctx]

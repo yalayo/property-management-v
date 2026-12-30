@@ -1,6 +1,5 @@
 (ns app.storage.interface
-  (:require [clojure.set :as set]
-            [integrant.core :as ig]
+  (:require [integrant.core :as ig]
             [app.storage.eav :as eav]
             [app.storage.mem :as mem]))
 
@@ -24,20 +23,12 @@
     (vector? pattern)     (select-keys entity (conj (set pattern) :db/id))
     :else                 entity))
 
-;; Simplified q: intersect AVET lookups for all literal-value :where clauses.
 ;; Clause form: [?e :attr val] — symbol in position 3 means "any value", skipped.
-(defn- q-impl [find-by-attr+ {:keys [where]}]
-  (let [value-clauses (filter (fn [[_ _ v]] (not (symbol? v))) where)]
-    (if (empty? value-clauses)
+(defn- q-impl [entities-where+ {:keys [where]}]
+  (let [attrs (into [] (comp (remove (fn [[_ _ v]] (symbol? v))) (map (fn [[_ attr v]] [attr v]))) where)]
+    (if (empty? attrs)
       (js/Promise.resolve #{})
-      (-> (js/Promise.all
-           (into-array
-            (map (fn [[_ attr val]] (find-by-attr+ attr val)) value-clauses)))
-          (.then (fn [results]
-                   (let [sets (map set (array-seq results))]
-                     (if (= 1 (count sets))
-                       (first sets)
-                       (apply set/intersection sets)))))))))
+      (.then (entities-where+ attrs) #(into #{} (map :db/id) %)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Integrant — ::d1  (live Cloudflare D1 binding)
@@ -71,8 +62,10 @@
            :as-of         (fn [eid tx-id]  (eav/as-of+        db prefix eid tx-id))
            :history       (fn [eid]        (eav/history+       db prefix eid))
            :find-by-type  (fn [etype]      (eav/find-by-type+  db prefix etype))
-           :find-by-attr  (fn [attr val]   (eav/find-by-attr+  db prefix attr val))
-           :q             (fn [query]      (q-impl (partial eav/find-by-attr+ db prefix) query))
+           :entities-by-type (fn [etype] (eav/entities-by-type+ db prefix etype))
+           :entities-where   (fn [attrs] (eav/entities-where+ db prefix attrs))
+           :find-by-attr  (fn [attr val]   (.then (eav/entities-where+ db prefix [[attr val]]) #(mapv :db/id %)))
+           :q             (fn [query]      (q-impl (partial eav/entities-where+ db prefix) query))
            :recent-transactions (fn [opts] (eav/recent-transactions+ db prefix opts))
            :changes-since (fn [opts] (eav/changes-since+ db prefix opts))
            :excise!       (fn [eid tx-meta]
@@ -125,8 +118,10 @@
              :as-of         (fn [eid tx-id]  (mem/as-of+        state eid tx-id))
              :history       (fn [eid]        (mem/history+       state eid))
              :find-by-type  (fn [etype]      (mem/find-by-type+  state etype))
-             :find-by-attr  (fn [attr val]   (mem/find-by-attr+  state attr val))
-             :q             (fn [query]      (q-impl (partial mem/find-by-attr+ state) query))
+             :entities-by-type (fn [etype] (mem/entities-by-type+ state etype))
+             :entities-where   (fn [attrs] (mem/entities-where+ state attrs))
+             :find-by-attr  (fn [attr val]   (.then (mem/entities-where+ state [[attr val]]) #(mapv :db/id %)))
+             :q             (fn [query]      (q-impl (partial mem/entities-where+ state) query))
              :recent-transactions (fn [opts] (mem/recent-transactions+ state opts))
              :changes-since (fn [opts] (mem/changes-since+ state opts))
              :excise!       (fn [eid tx-meta]
@@ -165,8 +160,11 @@
 ;;   (storage/history      eid)           => Promise<[datom ...]>
 ;;   (storage/find-by-type entity-type)   => Promise<[eid ...]>
 ;;   (storage/find-by-attr attr value)    => Promise<[eid ...]>
+;;   (storage/entities-by-type entity-type)    => Promise<[entity-map ...]>
+;;   (storage/entities-where [[attr value] ...]) => Promise<[entity-map ...]>
 ;;   (storage/q            query)         => Promise<#{eid ...}>
-;;   (storage/changes-since {:org-id :since}) => Promise<{:version tx-id :changed {kind tx-id}}>
+;;   (storage/changes-since {:org-id :since})
+;;     => Promise<{:version tx-id :changed [{:id :kind :tx :removed?} ...]}>
 ;; ---------------------------------------------------------------------------
 
 (defn transact!
@@ -186,6 +184,8 @@
 (defn history    [eid]          ((:history        @impl) eid))
 (defn find-by-type [etype]      ((:find-by-type   @impl) etype))
 (defn find-by-attr [attr val]   ((:find-by-attr   @impl) attr val))
+(defn entities-by-type [etype]  ((:entities-by-type @impl) etype))
+(defn entities-where [attrs]    ((:entities-where @impl) attrs))
 (defn q          [query]        ((:q              @impl) query))
 (defn recent-transactions [opts] ((:recent-transactions @impl) opts))
 (defn changes-since [opts] ((:changes-since @impl) opts))

@@ -110,7 +110,8 @@
                                                                 :at      (.toISOString (js/Date.))}})]
                      ((:transact! storage)
                       [{:db/id apartment-id :apartment/nk-readiness status-by-year}]
-                      {:effect "billing/readiness-changed" :property-id property-id}))))))))
+                      {:effect "billing/readiness-changed" :property-id property-id
+                       :org-id (:apartment/organization-id apartment)}))))))))
 
 (def ^:private weg-wirtschaftsplan-process-id-re
   "Matches app.controller.core/weg-wirtschaftsplan-process-id's
@@ -137,7 +138,8 @@
                                                                 :at      (.toISOString (js/Date.))}})]
                      ((:transact! storage)
                       [{:db/id prop-id :property/weg-wirtschaftsplan-readiness status-by-year}]
-                      {:effect "weg/wirtschaftsplan-readiness-changed" :property-id property-id}))))))))
+                      {:effect "weg/wirtschaftsplan-readiness-changed" :property-id property-id
+                       :org-id (:property/organization-id property)}))))))))
 
 (defmethod handle-effect! "weg/beschluss-ergebnis-changed"
   [storage {:keys [process-id status]}]
@@ -147,9 +149,12 @@
   (let [beschluss-id (when process-id (second (re-find #"^weg-beschluss:(.+)$" process-id)))]
     (if (nil? beschluss-id)
       (js/Promise.resolve nil)
-      ((:transact! storage)
-       [{:db/id beschluss-id :beschluss/status status}]
-       {:effect "weg/beschluss-ergebnis-changed"}))))
+      (-> ((:pull storage) beschluss-id '*)
+          (.then (fn [beschluss]
+                   ((:transact! storage)
+                    [{:db/id beschluss-id :beschluss/status status}]
+                    {:effect "weg/beschluss-ergebnis-changed"
+                     :org-id (:beschluss/organization-id beschluss)})))))))
 
 (defmethod handle-effect! :default
   [_storage effect]

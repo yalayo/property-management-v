@@ -16,133 +16,153 @@
       (.then (fn [^js r] (.. r -meta -last_row_id)))))
 
 ;; ---------------------------------------------------------------------------
-;; PATTERN B / C — prepared statement builders (used inside transact!+)
+;; An entity's current state
+;;
+;; D1 bills every row a query looks at, so what an entity is now is not read
+;; from its facts but from entities.state, a JSON object with all of them (see
+;; migration 0007). Every write below changes facts and state together.
 ;; ---------------------------------------------------------------------------
 
-(defn- assert-fact-stmt [^js db prefix entity-id attr value tx-id]
-  (-> (.prepare db (str "INSERT INTO " (tbl prefix "facts") " (entity_id, attribute, value, tx_id, added)
-                    VALUES (?, ?, json(?), ?, 1)"))
-      (.bind entity-id (core/attr->sql attr) (core/encode-value value) tx-id)))
+;; SQLite accepts at most 100 bound parameters in D1.
+(def ^:private max-in-params 100)
 
-(defn- retract-fact-stmt [^js db prefix entity-id attr value tx-id]
-  (-> (.prepare db (str "INSERT INTO " (tbl prefix "facts") " (entity_id, attribute, value, tx_id, added)
-                    VALUES (?, ?, json(?), ?, 0)"))
-      (.bind entity-id (core/attr->sql attr) (core/encode-value value) tx-id)))
+(defn- all+ [^js db sql params]
+  (let [stmt (.prepare db sql)]
+    (.then (.all (.apply (.-bind stmt) stmt (into-array params)))
+           (fn [^js r] (vec (array-seq (.-results r)))))))
 
-(defn- upsert-entity-stmt [^js db prefix entity-id entity-type tx-id]
-  (-> (.prepare db (str "INSERT INTO " (tbl prefix "entities") " (entity_id, entity_type, created_tx)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(entity_id) DO NOTHING"))
-      (.bind entity-id (or entity-type "unknown") tx-id)))
+(defn- json-path [attr]
+  (str "$." (.stringify js/JSON (core/attr->sql attr))))
+
+(defn- sql-string [s] (str "'" (str/replace s "'" "''") "'"))
+
+(defn- placeholders [n] (str/join "," (repeat n "?")))
+
+(defn- row->entity [^js row]
+  (into {:db/id (.-entity_id row)}
+        (some-> (.-state row) core/decode-value)))
+
+(defn pull-entities+
+  "{entity-id -> entity-map} with an entry (even if just {:db/id eid}) for
+  every requested id."
+  [^js db prefix entity-ids]
+  (let [ids (vec (distinct entity-ids))]
+    (-> (js/Promise.all
+         (into-array (map (fn [chunk]
+                            (all+ db (str "SELECT entity_id, state FROM " (tbl prefix "entities")
+                                          " WHERE entity_id IN (" (placeholders (count chunk)) ")")
+                                  chunk))
+                          (partition-all max-in-params ids))))
+        (.then (fn [chunks]
+                 (into (into {} (map (fn [eid] [eid {:db/id eid}])) ids)
+                       (comp cat (map row->entity) (map (juxt :db/id identity)))
+                       (array-seq chunks)))))))
+
+(defn pull-entity+ [^js db prefix entity-id]
+  (.then (all+ db (str "SELECT entity_id, state FROM " (tbl prefix "entities") " WHERE entity_id = ?") [entity-id])
+         (fn [rows] (if-let [row (first rows)] (row->entity row) {:db/id entity-id}))))
 
 ;; ---------------------------------------------------------------------------
-;; transact!+ — orchestrates A + B/C into one atomic write
+;; transact!+ — one atomic write
 ;;
 ;; tx-data accepts three datum forms (same as Datahike):
 ;;   {:db/id "eid" :db/type "user" :user/name "Alice"}  — map assertion
 ;;   [:db/add    "eid" :attr val]                        — explicit assert
 ;;   [:db/retract "eid" :attr val]                       — retraction
 ;;
-;; Returns Promise<{:tx-id n, :entity-ids [...]}>
+;; Returns Promise<{:tx-id n, :entity-ids [...], :changes [...]}>, see
+;; app.storage.core/plan-tx for :changes.
 ;; ---------------------------------------------------------------------------
+
+;; What D1 takes as one parameter is limited to 2 MB.
+(def ^:private max-param-chars 500000)
+
+(defn- fact-stmts
+  "All facts travel as JSON in one statement: a statement per fact would also
+  be billed for looking up the next id each time."
+  [^js db prefix tx-id facts]
+  (let [rows   (map (fn [{:keys [id attr value added]}]
+                      (str "[" (.stringify js/JSON id) "," (.stringify js/JSON (core/attr->sql attr)) "," value "," added "]"))
+                    facts)
+        chunks (:done (reduce (fn [{:keys [done size]} row]
+                                (if (and (seq done) (< (+ size (count row)) max-param-chars))
+                                  {:done (conj (pop done) (conj (peek done) row)) :size (+ size (count row))}
+                                  {:done (conj done [row]) :size (count row)}))
+                              {:done [] :size 0} rows))]
+    (map (fn [chunk]
+           (-> (.prepare db (str "INSERT INTO " (tbl prefix "facts") " (entity_id, attribute, value, tx_id, added)
+                             SELECT value ->> 0, value ->> 1, value -> 2, ?, value ->> 3 FROM json_each(?) ORDER BY key"))
+               (.bind tx-id (str "[" (str/join "," chunk) "]"))))
+         chunks)))
+
+(defn- org-key [attrs]
+  (some (fn [[attr value]]
+          (when (and (= "organization-id" (name attr)) (string? value))
+            (str (core/attr->sql attr) "=" value)))
+        attrs))
+
+(defn- new-entity-stmt [^js db prefix tx-id {:keys [id type set]}]
+  (let [state (.stringify js/JSON (reduce (fn [o [attr value]]
+                                            (doto o (aset (core/attr->sql attr) (.parse js/JSON (core/encode-value value)))))
+                                          #js {} set))]
+    ;; The id may be that of a deleted entity, or be created twice at once.
+    (-> (.prepare db (str "INSERT INTO " (tbl prefix "entities") " (entity_id, entity_type, created_tx, org_key, state)
+                      VALUES (?1, ?2, ?3, ?4, ?5)
+                      ON CONFLICT(entity_id) DO UPDATE SET
+                        state        = CASE WHEN retracted_tx IS NULL AND coalesce(state, '{}') <> '{}'
+                                            THEN json_patch(state, excluded.state) ELSE excluded.state END,
+                        org_key      = CASE WHEN retracted_tx IS NULL
+                                            THEN coalesce(excluded.org_key, org_key) ELSE excluded.org_key END,
+                        retracted_tx = NULL"))
+        (.bind id (or type "unknown") tx-id (org-key set) state))))
+
+(defn- changed-entity-stmts [^js db prefix {:keys [id set unset]}]
+  (let [table  (tbl prefix "entities")
+        update (fn [assignment params]
+                 (let [stmt (.prepare db (str "UPDATE " table " SET " assignment "
+                                                    WHERE entity_id = ? AND retracted_tx IS NULL"))]
+                   (.apply (.-bind stmt) stmt (into-array (conj (vec params) id)))))]
+    (concat
+     (map (fn [attrs]
+            (update (str "state = json_set(coalesce(state, '{}'), "
+                         (str/join ", " (map (fn [[attr _]] (str (sql-string (json-path attr)) ", json(?)")) attrs)) ")")
+                    (map (comp core/encode-value val) attrs)))
+          (partition-all 90 set))
+     (when (seq unset)
+       [(update (str "state = json_remove(coalesce(state, '{}'), "
+                     (str/join ", " (map (comp sql-string json-path) unset)) ")") [])])
+     (cond
+       (org-key set)                                [(update "org_key = ?" [(org-key set)])]
+       (some #(= "organization-id" (name %)) unset) [(update "org_key = NULL" [])]))))
 
 (defn transact!+ [^js db prefix tx-data tx-meta]
   (core/check-tx-data! tx-data)
-  (-> (begin-tx+ db prefix tx-meta)
+  (-> (pull-entities+ db prefix (core/known-ids tx-data))
       (.then
-       (fn [tx-id]
-         (let [stmts      (volatile! [])
-               entity-ids (volatile! #{})]
-           (doseq [datum tx-data]
-             (cond
-               (map? datum)
-               (let [eid   (or (:db/id datum) (str (random-uuid)))
-                     etype (or (some-> (:db/type datum) name) "unknown")
-                     attrs (dissoc datum :db/id :db/type)]
-                 (vswap! entity-ids conj eid)
-                 (vswap! stmts conj (upsert-entity-stmt db prefix eid etype tx-id))
-                 (doseq [[attr val] attrs]
-                   (vswap! stmts conj (assert-fact-stmt db prefix eid attr val tx-id))))
-
-               (and (vector? datum) (= :db/add (first datum)))
-               (let [[_ eid attr val] datum]
-                 (vswap! entity-ids conj eid)
-                 (vswap! stmts conj (assert-fact-stmt db prefix eid attr val tx-id)))
-
-               (and (vector? datum) (= :db/retract (first datum)))
-               (let [[_ eid attr val] datum]
-                 (vswap! stmts conj (retract-fact-stmt db prefix eid attr val tx-id)))))
-
-           (if (seq @stmts)
-             (-> (.batch db (into-array @stmts))
-                 (.then (fn [_] {:tx-id tx-id :entity-ids (vec @entity-ids)})))
-             (js/Promise.resolve {:tx-id tx-id :entity-ids []})))))))
+       (fn [current]
+         (let [{:keys [facts changes]} (core/plan-tx current tx-data)
+               answer (fn [tx-id] {:tx-id tx-id :entity-ids (mapv :id changes) :changes (mapv #(dissoc % :changed) changes)})]
+           (-> (begin-tx+ db prefix tx-meta)
+               (.then
+                (fn [tx-id]
+                  (let [stmts (concat (fact-stmts db prefix tx-id facts)
+                                      (mapcat (fn [{:keys [new? changed] :as change}]
+                                                (if new?
+                                                  [(new-entity-stmt db prefix tx-id change)]
+                                                  (changed-entity-stmts db prefix (update change :set select-keys changed))))
+                                              changes))]
+                    (if (seq stmts)
+                      (.then (.batch db (into-array stmts)) (fn [_] (answer tx-id)))
+                      (answer tx-id)))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; PATTERN D — current value of one attribute on one entity
 ;; ---------------------------------------------------------------------------
 
 (defn lookup+ [^js db prefix entity-id attr]
-  (-> (.prepare db (str "SELECT value FROM " (tbl prefix "facts") "
-                    WHERE entity_id = ?
-                      AND attribute = ?
-                      AND excised_at IS NULL
-                    ORDER BY tx_id DESC
-                    LIMIT 1"))
-      (.bind entity-id (core/attr->sql attr))
-      .all
-      (.then (fn [^js r]
-               (when-let [^js row (first (array-seq (.-results r)))]
-                 (core/decode-value (.-value row)))))))
-
-;; Pull all current facts for one entity via the current_facts view
-(defn pull-entity+ [^js db prefix entity-id]
-  (-> (.prepare db (str "SELECT attribute, value FROM " (tbl prefix "current_facts") " WHERE entity_id = ?"))
-      (.bind entity-id)
-      .all
-      (.then (fn [^js r]
-               (into {:db/id entity-id}
-                     (map (fn [^js row]
-                            [(keyword (.-attribute row))
-                             (core/decode-value (.-value row))])
-                          (array-seq (.-results r))))))))
-
-;; ---------------------------------------------------------------------------
-;; Batched pull — current facts for many entities in as few queries as
-;; possible (chunked to stay under SQLite's bound-parameter limit), instead
-;; of the N individual single-entity queries a caller looping over
-;; pull-entity+ used to issue. Returns {entity-id -> entity-map}, with an
-;; entry (even if just {:db/id eid}) for every requested id, matching
-;; pull-entity+'s shape for entities with no current facts.
-;; ---------------------------------------------------------------------------
-
-(def ^:private max-in-params 100)
-
-(defn- pull-entities-chunk+ [^js db prefix ids]
-  (let [placeholders (str/join "," (repeat (count ids) "?"))
-        stmt (.prepare db (str "SELECT entity_id, attribute, value FROM " (tbl prefix "current_facts")
-                                " WHERE entity_id IN (" placeholders ")"))]
-    (-> (.apply (.-bind stmt) stmt (into-array ids))
-        .all
-        (.then (fn [^js r] (array-seq (.-results r)))))))
-
-(defn pull-entities+ [^js db prefix entity-ids]
-  (let [ids (vec (distinct entity-ids))]
-    (if (empty? ids)
-      (js/Promise.resolve {})
-      (-> (js/Promise.all
-           (into-array (map #(pull-entities-chunk+ db prefix %) (partition-all max-in-params ids))))
-          (.then (fn [chunk-results]
-                   (let [rows   (apply concat (array-seq chunk-results))
-                         by-eid (group-by (fn [^js row] (.-entity_id row)) rows)]
-                     (into {}
-                           (map (fn [eid]
-                                  [eid (into {:db/id eid}
-                                             (map (fn [^js row]
-                                                    [(keyword (.-attribute row))
-                                                     (core/decode-value (.-value row))])
-                                                  (get by-eid eid)))]))
-                           ids))))))))
+  (.then (all+ db (str "SELECT state -> ? AS value FROM " (tbl prefix "entities") " WHERE entity_id = ?")
+               [(json-path attr) entity-id])
+         (fn [rows] (some-> ^js (first rows) .-value core/decode-value))))
 
 ;; ---------------------------------------------------------------------------
 ;; PATTERN E — time-travel: entity state as of a given tx-id
@@ -172,42 +192,52 @@
 ;; PATTERN F — all entities of a given type
 ;; ---------------------------------------------------------------------------
 
+(defn entities-by-type+ [^js db prefix entity-type]
+  (.then (all+ db (str "SELECT entity_id, state FROM " (tbl prefix "entities") "
+                        WHERE entity_type = ? AND retracted_tx IS NULL") [entity-type])
+         #(mapv row->entity %)))
+
 (defn find-by-type+ [^js db prefix entity-type]
-  (-> (.prepare db (str "SELECT entity_id FROM " (tbl prefix "entities") "
-                    WHERE entity_type = ?
-                      AND retracted_tx IS NULL"))
-      (.bind entity-type)
-      .all
-      (.then (fn [^js r]
-               (mapv (fn [^js row] (.-entity_id row))
-                     (array-seq (.-results r)))))))
+  (.then (entities-by-type+ db prefix entity-type) #(mapv :db/id %)))
 
 ;; ---------------------------------------------------------------------------
-;; PATTERN G — AVET lookup: entities where attribute currently equals value
+;; PATTERN G — entities whose attributes currently have the given values,
+;; oldest first
 ;; ---------------------------------------------------------------------------
 
-(defn find-by-attr+ [^js db prefix attr value]
-  (let [attr-sql (core/attr->sql attr)
-        val-sql  (core/encode-value value)]
-    (-> (.prepare db (str "SELECT f.entity_id
-                      FROM " (tbl prefix "facts") " f
-                      JOIN " (tbl prefix "entities") " e ON e.entity_id = f.entity_id
-                      WHERE f.attribute  = ?
-                        AND f.value      = json(?)
-                        AND f.excised_at IS NULL
-                        AND f.added      = 1
-                        AND f.tx_id = (
-                          SELECT MAX(tx_id) FROM " (tbl prefix "facts") " f2
-                          WHERE f2.entity_id = f.entity_id
-                            AND f2.attribute = f.attribute
-                            AND f2.excised_at IS NULL
-                        )
-                      ORDER BY e.created_tx ASC"))
-        (.bind attr-sql val-sql)
-        .all
-        (.then (fn [^js r]
-                 (let [rows (array-seq (.-results r))]
-                   (mapv (fn [^js row] (.-entity_id row)) rows)))))))
+(defn- selectivity
+  "The lookup starts from one attribute and checks the others on what it finds.
+  An id leads to few entities, an organization to all of its own, and a value
+  like a year to those of every organization."
+  [[attr _]]
+  (cond
+    (= "organization-id" (name attr))     1
+    (str/ends-with? (name attr) "-id")    0
+    :else                                 2))
+
+(defn entities-where+
+  "`attrs`: [[attr value] ...], all of which have to match."
+  [^js db prefix attrs]
+  (let [[[attr value] & others] (sort-by selectivity attrs)
+        entities (tbl prefix "entities")
+        checks   (apply str (repeat (count others) " AND e.state -> ? = json(?)"))
+        params   (mapcat (fn [[a v]] [(json-path a) (core/encode-value v)]) others)]
+    (.then (if (and (= "organization-id" (name attr)) (string? value))
+             (all+ db (str "SELECT e.entity_id, e.state FROM " entities " e
+                            WHERE e.org_key = ? AND e.retracted_tx IS NULL" checks "
+                            ORDER BY e.created_tx")
+                   (cons (org-key {attr value}) params))
+             (all+ db (str "SELECT DISTINCT e.entity_id, e.state, e.created_tx
+                            FROM " (tbl prefix "facts") " f
+                            CROSS JOIN " entities " e ON e.entity_id = f.entity_id
+                            WHERE f.attribute  = ?
+                              AND f.value      = json(?)
+                              AND f.excised_at IS NULL
+                              AND f.added      = 1
+                              AND e.state -> ? = f.value" checks "
+                            ORDER BY e.created_tx")
+                   (list* (core/attr->sql attr) (core/encode-value value) (json-path attr) params)))
+           #(mapv row->entity %))))
 
 ;; ---------------------------------------------------------------------------
 ;; History — full timeline via the fact_history view
@@ -240,6 +270,10 @@
 ;; the accounts table is needed to show "who".
 ;; ---------------------------------------------------------------------------
 
+;; Written exactly as in migration 0007, or SQLite does not use its indexes.
+(def ^:private tx-org "CASE WHEN json_valid(tx_meta) THEN json_extract(tx_meta, '$.org-id') END")
+(def ^:private tx-for-everyone "CASE WHEN json_valid(tx_meta) THEN json_extract(tx_meta, '$.superadmin') END = 1")
+
 (defn- facts-for-tx-ids+ [^js db prefix tx-ids]
   (if (empty? tx-ids)
     (js/Promise.resolve [])
@@ -260,13 +294,14 @@
                          (array-seq (.-results r)))))))))
 
 (defn recent-transactions+ [^js db prefix {:keys [org-id limit before-tx-id]}]
-  (let [limit (or limit 50)]
-    (-> (.prepare db (str "SELECT tx_id, tx_time, tx_meta FROM " (tbl prefix "transactions") "
-                      WHERE (? IS NULL OR json_extract(tx_meta, '$.org-id') = ?)
-                        AND (? IS NULL OR tx_id < ?)
-                      ORDER BY tx_id DESC
-                      LIMIT ?"))
-        (.bind org-id org-id before-tx-id before-tx-id limit)
+  (let [limit  (or limit 50)
+        where  (cond-> []
+                 org-id       (conj [(str tx-org " = ?") org-id])
+                 before-tx-id (conj ["tx_id < ?" before-tx-id]))
+        stmt   (.prepare db (str "SELECT tx_id, tx_time, tx_meta FROM " (tbl prefix "transactions")
+                                 (when (seq where) (str " WHERE " (str/join " AND " (map first where))))
+                                 " ORDER BY tx_id DESC LIMIT ?"))]
+    (-> (.apply (.-bind stmt) stmt (into-array (conj (mapv second where) limit)))
         .all
         (.then (fn [^js r]
                  (mapv (fn [^js row]
@@ -283,11 +318,10 @@
                                       txns))))))))))
 
 ;; ---------------------------------------------------------------------------
-;; Changes since a transaction — which kinds of entities (attribute
-;; namespaces) an org may see differently now. Writes without an org (e.g. the
-;; HMRC callback) and superadmin writes can concern any org, so they count for
-;; everyone. An excision keeps its facts' old tx-ids; the entity's
-;; retracted_tx is what dates it.
+;; Changes since a transaction — which entities an org may see differently now.
+;; Writes without an org (e.g. the HMRC callback) and superadmin commands can
+;; concern any org, so they count for everyone. An excision keeps its facts'
+;; old tx-ids; the entity's retracted_tx is what dates it.
 ;;
 ;; :version lags a few seconds behind: a transaction gets its id before its
 ;; facts are written, so the newest ones may not be visible in full yet.
@@ -296,47 +330,61 @@
 ;; ---------------------------------------------------------------------------
 
 (defn changes-since+ [^js db prefix {:keys [org-id since]}]
-  (let [version-stmt (.prepare db (str "SELECT tx_id FROM " (tbl prefix "transactions") "
+  (let [transactions (tbl prefix "transactions")
+        facts        (tbl prefix "facts")
+        kind         "substr(f.attribute, 1, instr(f.attribute, '/') - 1)"
+        version-stmt (.prepare db (str "SELECT tx_id FROM " transactions "
                                         WHERE tx_time < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 seconds')
                                         ORDER BY tx_id DESC LIMIT 1"))
         changed-stmt (when since
                        (-> (.prepare db (str "WITH tx AS (
-                                                SELECT tx_id FROM (
-                                                  SELECT tx_id, CASE WHEN json_valid(tx_meta) THEN tx_meta END AS meta
-                                                  FROM " (tbl prefix "transactions") " WHERE tx_id > ?)
-                                                WHERE json_extract(meta, '$.org-id') IS NULL
-                                                   OR json_extract(meta, '$.org-id') = ?
-                                                   OR json_extract(meta, '$.superadmin') = 1)
-                                              SELECT kind, MAX(tx_id) AS tx_id FROM (
-                                                SELECT substr(f.attribute, 1, instr(f.attribute, '/') - 1) AS kind, f.tx_id
-                                                FROM tx CROSS JOIN " (tbl prefix "facts") " f ON f.tx_id = tx.tx_id
-                                                UNION ALL
-                                                SELECT substr(f.attribute, 1, instr(f.attribute, '/') - 1), tx.tx_id
-                                                FROM tx
-                                                CROSS JOIN " (tbl prefix "entities") " e ON e.retracted_tx = tx.tx_id
-                                                CROSS JOIN " (tbl prefix "facts") " f ON f.entity_id = e.entity_id AND f.excised_at IS NOT NULL)
-                                              GROUP BY kind"))
+                                                SELECT tx_id FROM " transactions " WHERE " tx-org " = ?2 AND tx_id > ?1
+                                                UNION
+                                                SELECT tx_id FROM " transactions " WHERE " tx-org " IS NULL AND tx_id > ?1
+                                                UNION
+                                                SELECT tx_id FROM " transactions " WHERE " tx-for-everyone " AND tx_id > ?1)
+                                              SELECT f.entity_id AS id, " kind " AS kind, MAX(f.tx_id) AS tx_id, 0 AS removed
+                                              FROM tx CROSS JOIN " facts " f ON f.tx_id = tx.tx_id
+                                              WHERE f.excised_at IS NULL
+                                              GROUP BY f.entity_id, kind
+                                              UNION ALL
+                                              SELECT e.entity_id,
+                                                     (SELECT " kind " FROM " facts " f
+                                                      WHERE f.entity_id = e.entity_id AND f.excised_at IS NOT NULL LIMIT 1),
+                                                     tx.tx_id, 1
+                                              FROM tx CROSS JOIN " (tbl prefix "entities") " e ON e.retracted_tx = tx.tx_id"))
                            (.bind since org-id)))]
     (-> (.batch db (into-array (cond-> [version-stmt] changed-stmt (conj changed-stmt))))
         (.then (fn [^js results]
                  (let [rows (fn [i] (some-> (aget results i) .-results array-seq))]
                    {:version (or (some-> ^js (first (rows 0)) .-tx_id) 0)
-                    :changed (into {} (map (fn [^js row] [(.-kind row) (.-tx_id row)]))
+                    :changed (into []
+                                   (comp (map (fn [^js row]
+                                                {:id (.-id row) :kind (.-kind row) :tx (.-tx_id row) :removed? (= 1 (.-removed row))}))
+                                         (filter (comp seq :kind)))
                                    (when changed-stmt (rows 1)))}))))))
 
 ;; ---------------------------------------------------------------------------
 ;; PATTERN H — GDPR excision (right to forget)
 ;; ---------------------------------------------------------------------------
 
-(defn excise!+ [^js db prefix entity-id tx-id]
-  (.batch db
-    (into-array
-     [(-> (.prepare db (str "UPDATE " (tbl prefix "facts") "
-                        SET excised_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                        WHERE entity_id = ?"))
-          (.bind entity-id))
-      (-> (.prepare db (str "UPDATE " (tbl prefix "entities") " SET retracted_tx = ? WHERE entity_id = ?"))
-          (.bind tx-id entity-id))])))
+(defn excise!+
+  "Resolves to {:success true :kind k}, k being the attribute namespace of an
+  entity that belonged to an organization."
+  [^js db prefix entity-id tx-id]
+  (-> (.batch db
+        (into-array
+         [(-> (.prepare db (str "UPDATE " (tbl prefix "facts") "
+                            SET excised_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                            WHERE entity_id = ? AND excised_at IS NULL"))
+              (.bind entity-id))
+          (-> (.prepare db (str "UPDATE " (tbl prefix "entities") " SET retracted_tx = ?, state = NULL
+                            WHERE entity_id = ? RETURNING org_key"))
+              (.bind tx-id entity-id))]))
+      (.then (fn [^js results]
+               (let [^js row (some-> (aget results 1) .-results (aget 0))]
+                 {:success true
+                  :kind    (some-> row .-org_key (str/split #"/" 2) first)})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Schema registration — insert attribute definitions into db_schema
@@ -508,6 +556,19 @@
                                                            :facts        facts
                                                            :transactions transactions}))))))))))))))))))
 
+(defn- rebuild-state!+
+  "Derives entities.state and org_key from the facts, as migration 0007 does."
+  [^js db prefix entity-ids]
+  (let [table (tbl prefix "entities")]
+    (batch-rows!+ db
+                  (str "UPDATE " table " SET (state, org_key) = (
+                          SELECT CASE WHEN " table ".retracted_tx IS NULL THEN json_group_object(c.attribute, json(c.value)) END,
+                                 MAX(CASE WHEN c.attribute LIKE '%/organization-id' AND json_type(c.value) = 'text'
+                                          THEN c.attribute || '=' || (c.value ->> '$') END)
+                          FROM " (tbl prefix "current_facts") " c WHERE c.entity_id = " table ".entity_id)
+                        WHERE entity_id = ?")
+                  (map (fn [id] {:id id}) entity-ids) [:id])))
+
 (defn restore-org!+ [^js db prefix {:keys [entities facts transactions]}]
   (let [tx-sql   (str "INSERT OR REPLACE INTO " (tbl prefix "transactions") " (tx_id,tx_meta,tx_time) VALUES (?,?,?)")
         ent-sql  (str "INSERT OR REPLACE INTO " (tbl prefix "entities") " (entity_id,entity_type,created_tx,retracted_tx) VALUES (?,?,?,?)")
@@ -515,4 +576,5 @@
     (-> (batch-rows!+ db tx-sql   transactions [:tx_id :tx_meta :tx_time])
         (.then (fn [_] (batch-rows!+ db ent-sql  entities     [:entity_id :entity_type :created_tx :retracted_tx])))
         (.then (fn [_] (batch-rows!+ db fact-sql facts        [:id :entity_id :attribute :value :tx_id :added :excised_at])))
+        (.then (fn [_] (rebuild-state!+ db prefix (keep :entity_id entities))))
         (.then (fn [_] {:ok true})))))

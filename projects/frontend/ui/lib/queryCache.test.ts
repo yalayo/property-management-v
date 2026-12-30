@@ -190,3 +190,120 @@ test("logging out removes everything about the user and keeps harmless settings"
   assert.deepEqual(keysOf(store!).sort(), ["i18n-locale", "pm-has-visited", "pm-nav-mode"]);
   clearUserData(null);
 });
+
+// Lists of names. Changes: { list, add?, drop?, reload? }; a delta: { delta: { add } }.
+function patching(store = new FakeStorage()) {
+  const clock = { now: 1_000_000 };
+  const make = () => {
+    const c = new QueryCache({
+      store, now: () => clock.now, encode: JSON.stringify, decode: JSON.parse,
+      isError: (r) => !!r?.error, isNotModified: (r) => !!r?.notModified,
+      isDelta: (r) => !!r?.delta,
+      applyDelta: (kept, { delta }) => (kept.includes(delta.add) ? kept : [...kept, delta.add]),
+      applyChanges: (kept, _version, ch) => {
+        if (!kept[0].startsWith(ch.list)) return kept;
+        return ch.reload ? null : [...kept.filter((x: string) => x !== ch.drop), ...(ch.add ? [ch.add] : [])];
+      },
+    });
+    c.open("anna");
+    return c;
+  };
+  return { clock, make, cache: make() };
+}
+const deliveries = (ds: any[]) => ds.map((d) => [d.subscriber.id, d.result]);
+
+test("what was saved appears in the kept list without asking the server", () => {
+  const { cache, make } = patching();
+  load(cache, { tenant: ["tenant"], cost: ["cost"] });
+  cache.writeStarted();
+  assert.deepEqual(deliveries(cache.writeFinished({ list: "tenant", add: "Ada" })), [["tenant", ["tenant", "Ada"]]]);
+  assert.deepEqual(ask(cache, "tenant"), ["tenant", "Ada"]);
+  assert.deepEqual(ask(cache, "cost"), ["cost"]);
+  assert.equal(cache.hasWork(), false);
+  const reloaded = make();
+  assert.deepEqual(ask(reloaded, "tenant"), ["tenant", "Ada"], "also after a page reload");
+  assert.equal(reloaded.take()[0].version, 1, "with the version from before, so nothing others saved is missed");
+});
+
+test("only a list the change can't be applied to is loaded again", () => {
+  const { cache } = patching();
+  load(cache, { tenant: ["tenant"], cost: ["cost"] });
+  cache.writeStarted();
+  cache.writeFinished({ list: "tenant", reload: true });
+  assert.equal(ask(cache, "tenant"), undefined);
+  assert.deepEqual(ask(cache, "cost"), ["cost"]);
+  const requests = cache.take();
+  assert.deepEqual(keysIn(requests), ["tenant"]);
+  assert.deepEqual(answer(cache, requests, { tenant: ["tenant", "Ada"] }, 2), [["tenant", ["tenant", "Ada"]]]);
+});
+
+test("a check that was running while saving is repeated", () => {
+  const { cache } = patching();
+  load(cache, { tenant: ["tenant"], cost: ["cost"] });
+  cache.recheck();
+  const before = cache.take();
+  cache.writeStarted();
+  cache.writeFinished({ list: "tenant", add: "Ada" });
+  assert.deepEqual(answer(cache, before, { tenant: ["tenant"] }, 2), []);
+  assert.deepEqual(ask(cache, "tenant"), ["tenant", "Ada"]);
+  assert.deepEqual(keysIn(cache.take()), ["cost", "tenant"]);
+});
+
+test("a list that still had to be checked stays so after saving", () => {
+  const { cache, make } = patching();
+  load(cache, { tenant: ["tenant"] });
+  const c = make();
+  c.writeStarted();
+  c.writeFinished({ list: "tenant", add: "Ada" });
+  assert.deepEqual(ask(c, "tenant"), ["tenant", "Ada"]);
+  assert.deepEqual(keysIn(c.take()), ["tenant"]);
+});
+
+test("saves running at the same time are followed by one check", () => {
+  const { cache } = patching();
+  load(cache, { tenant: ["tenant"] });
+  cache.writeStarted(); cache.writeStarted();
+  cache.writeFinished({ list: "tenant", add: "b" });
+  assert.deepEqual(cache.take(), []);
+  cache.writeFinished({ list: "tenant", add: "a" });
+  assert.deepEqual(ask(cache, "tenant"), ["tenant", "b", "a"]);
+  assert.deepEqual(keysIn(cache.take()), ["tenant"]);
+  cache.writeStarted(); cache.writeFinished({ list: "tenant" });
+  assert.equal(cache.hasWork(), false);
+});
+
+test("a save without a known outcome has everything checked", () => {
+  const { cache } = patching();
+  load(cache, { tenant: ["tenant"], cost: ["cost"] });
+  cache.writeStarted();
+  assert.deepEqual(cache.writeFinished(), []);
+  assert.deepEqual(keysIn(cache.take()), ["cost", "tenant"]);
+});
+
+test("the server may send only what changed", () => {
+  const { cache, make, clock } = patching();
+  load(cache, { tenant: ["tenant"], cost: ["cost"] });
+  clock.now += MAX_AGE_MS / 2;
+  cache.recheck();
+  const requests = cache.take();
+  assert.deepEqual(answer(cache, requests, { tenant: { delta: { add: "Bo" } }, cost: { delta: { add: "cost" } } }, 2),
+    [["tenant", ["tenant", "Bo"]]], "nothing is delivered for what is known already");
+  const again = make();
+  assert.deepEqual(ask(again, "tenant"), ["tenant", "Bo"]);
+  ask(again, "cost");
+  assert.deepEqual(again.take().map((r) => r.version), [2, 2]);
+  clock.now += MAX_AGE_MS / 2;
+  assert.equal(ask(make(), "tenant"), undefined, "loaded in full once a day all the same");
+});
+
+test("a delta for a list that is no longer the same is not applied", () => {
+  const { cache } = patching();
+  load(cache, { tenant: ["tenant"] });
+  cache.recheck();
+  const first = cache.take();
+  cache.recheck();
+  const second = cache.take();
+  answer(cache, second, { tenant: ["tenant", "Cem"] }, 3);
+  assert.deepEqual(answer(cache, first, { tenant: { delta: { add: "Bo" } } }, 2), []);
+  assert.deepEqual(ask(cache, "tenant"), ["tenant", "Cem"]);
+});

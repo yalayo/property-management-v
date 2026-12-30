@@ -2,7 +2,9 @@
   (:require ["jsonwebtoken" :as jwt]
             [app.worker.async :refer [js-await]]
             [app.controller.bank-statements :as bank-statements]
+            [app.controller.changes :as changes]
             [app.controller.features :as features]
+            [app.controller.lists :as lists]
             [app.controller.passwords :as passwords]
             [app.controller.revalidation :as revalidation]
             [app.process-graph.interface :as process-graph]
@@ -35,8 +37,6 @@
   (cond-> {:actor-email (:email user)
            :actor-id    (:user-id user)
            :org-id      (:org-id user)}
-    ;; Superadmin commands write into other orgs; see storage's :changes-since.
-    (:superadmin user)      (assoc :superadmin true)
     (:impersonated-by user) (assoc :impersonated-by (:impersonated-by user))))
 
 (defn- as-meta-map
@@ -55,9 +55,15 @@
   "Wraps storage's :transact!/:excise! so every write — across every entity
   in the app — carries who performed it, merged with any tx-meta the handler
   itself supplies. tx-meta is passed through as a plain Clojure map; the
-  storage layer's own `encode-value` is what JSON-stringifies it exactly once."
-  [storage user]
-  (let [base (audit-base-meta user)]
+  storage layer's own `encode-value` is what JSON-stringifies it exactly once.
+
+  Superadmin commands write into other orgs, so their writes are marked as
+  concerning everyone (see storage's :changes-since). What a superadmin does
+  in their own org is not: it would make every client ask again."
+  [storage user command]
+  (let [base (cond-> (audit-base-meta user)
+               (and (:superadmin user) (some-> command name (str/starts-with? "admin-")))
+               (assoc :superadmin true))]
     (-> storage
         (update :transact! (fn [t!] (fn [entities caller-meta] (t! entities (merge (as-meta-map caller-meta) base)))))
         (update :excise!   (fn [e!] (fn [eid caller-meta]      (e! eid      (merge (as-meta-map caller-meta) base))))))))
@@ -81,9 +87,8 @@
     :create-bank-account  :register-bank-statement  :sync-push})
 
 (defn- fetch-account [storage email]
-  (js-await [eids ((:find-by-attr storage) :account/email email)]
-            (when-let [eid (first eids)]
-              ((:pull storage) eid '*))))
+  (js-await [[account] ((:entities-where storage) [[:account/email email]])]
+            account))
 
 (defn- normalize-email [email]
   (some-> email str str/trim str/lower-case not-empty))
@@ -114,9 +119,8 @@
     {:error :user-already-exists}))
 
 (defn- fetch-membership [storage account-id]
-  (js-await [eids ((:find-by-attr storage) :membership/account-id account-id)]
-            (when-let [eid (first eids)]
-              ((:pull storage) eid '*))))
+  (js-await [[membership] ((:entities-where storage) [[:membership/account-id account-id]])]
+            membership))
 
 (defn- generate-mailbox-id
   "Random local-part for an org's inbound email address (<id>@busqandote.com).
@@ -336,16 +340,11 @@
               (if (or (nil? property-id)
                       (not= (:org-id user) (:apartment/organization-id apartment)))
                 (js/Promise.resolve nil)
-                (js-await [property       ((:pull storage) property-id '*)
-                           tenant-eids    ((:find-by-attr storage) :tenant/apartment-id apartment-id)
-                           tenants-raw    (pull-many+ storage (vec tenant-eids) '[*])
-                           prop-cost-eids ((:q storage) {:where [['?e :cost/property-id property-id]
-                                                                  ['?e :cost/year year]]})
-                           prop-costs     (pull-many+ storage (vec prop-cost-eids) '[*])
-                           apt-cost-eids  ((:q storage) {:where [['?e :apartment-cost/apartment-id apartment-id]
-                                                                  ['?e :apartment-cost/year year]]})
-                           apt-costs      (pull-many+ storage (vec apt-cost-eids) '[*])
-                           payment-eids   ((:q storage) {:where [['?e :rent-payment/apartment-id apartment-id]
+                (js-await [property     ((:pull storage) property-id '*)
+                           tenants-raw  ((:entities-where storage) [[:tenant/apartment-id apartment-id]])
+                           prop-costs   ((:entities-where storage) [[:cost/property-id property-id] [:cost/year year]])
+                           apt-costs    ((:entities-where storage) [[:apartment-cost/apartment-id apartment-id] [:apartment-cost/year year]])
+                           payment-eids ((:q storage) {:where [['?e :rent-payment/apartment-id apartment-id]
                                                                   ['?e :rent-payment/year year]]})]
                           (let [tenants             (remove :tenant/archived tenants-raw)
                                 active-tenant-count (count (filter #(tenant-active-in-year? % year) tenants))
@@ -386,8 +385,7 @@
   [storage user apartment-id year]
   (-> (if (:superadmin user)
         (js/Promise.resolve true)
-        (js-await [_        (ensure-features-seeded! storage)
-                   blocked? (fire-feature-blocked? storage (:user-id user))]
+        (js-await [blocked? (fire-feature-blocked? storage (:user-id user))]
                   (not blocked?)))
       (.then (fn [enabled?]
                (when enabled?
@@ -420,15 +418,11 @@
   [storage org-id feature-key market]
   (if (not (features/market-allowed? feature-key market))
     (js/Promise.resolve true)
-    (js-await [feature-eids ((:find-by-attr storage) :feature/key feature-key)]
-              (if-let [feid (first feature-eids)]
-                (js-await [feature ((:pull storage) feid '[*])
-                           ov-eids ((:q storage) {:where [['?e :feature-override/organization-id org-id]
-                                                          ['?e :feature-override/feature-key      feature-key]]})]
-                          (if-let [oeid (first ov-eids)]
-                            (js-await [override ((:pull storage) oeid '[*])]
-                                      (features/feature-blocked? feature override))
-                            (features/feature-blocked? feature nil)))
+    (js-await [[feature] ((:entities-where storage) [[:feature/key feature-key]])]
+              (if feature
+                (js-await [[override] ((:entities-where storage) [[:feature-override/organization-id org-id]
+                                                                  [:feature-override/feature-key feature-key]])]
+                          (features/feature-blocked? feature override))
                 false))))
 
 ;; ---------------------------------------------------------------------------
@@ -457,17 +451,13 @@
   (js-await [property   ((:pull storage) property-id '[*])
              _          (when-not (contains? #{nil org-id} (:property/organization-id property))
                           (throw (js/Error. "property belongs to another organization")))
-             apt-eids   ((:q storage) {:where [['?e :apartment/property-id property-id]]})
-             apartments (pull-many+ storage (vec apt-eids) '[*])
-             owner-eids ((:q storage) {:where [['?e :owner/organization-id org-id]]})
-             owners     (pull-many+ storage (vec owner-eids) '[*])
+             apartments ((:entities-where storage) [[:apartment/property-id property-id]])
+             owners     ((:entities-where storage) [[:owner/organization-id org-id]])
              wp-eids    ((:q storage) {:where [['?e :wirtschaftsplan/property-id property-id]
                                                ['?e :wirtschaftsplan/year year]]})
-             hg-eids    ((:q storage) {:where [['?e :hausgeld-payment/organization-id org-id]
-                                               ['?e :hausgeld-payment/year           year]]})
-             hg-payments (pull-many+ storage (vec hg-eids) '[*])]
+             hg-payments ((:entities-where storage) [[:hausgeld-payment/organization-id org-id] [:hausgeld-payment/year year]])]
             (js-await [wirtschaftsplan (when-let [wp-eid (first wp-eids)] ((:pull storage) wp-eid '*))]
-                      (let [apartment-ids    (set apt-eids)
+                      (let [apartment-ids    (set (map :db/id apartments))
                             relevant-owners  (filter #(contains? apartment-ids (:owner/apartment-id %)) owners)
                             owner-ids        (set (map :db/id relevant-owners))
                             relevant-payments (filter #(contains? owner-ids (:hausgeld-payment/owner-id %)) hg-payments)
@@ -553,13 +543,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Property handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-properties! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids       ((:find-by-attr storage) :property/organization-id org-id)
-                 properties (pull-many+ storage eids '[*])]
-                {:properties properties}))))
 
 (defn- handle-create-property! [core storage data user]
   (with-org user
@@ -739,22 +722,6 @@
 ;; Apartment handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-apartments! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids       ((:find-by-attr storage) :apartment/organization-id org-id)
-                 apartments (pull-many+ storage eids '[*])]
-                {:apartments apartments}))))
-
-(defn- handle-get-apartments-by-property! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [property-id (:property-id data)]
-        (js-await [eids       ((:q storage) {:where [['?e :apartment/property-id property-id]
-                                                      ['?e :apartment/organization-id org-id]]})
-                   apartments (pull-many+ storage (vec eids) '[*])]
-                  {:apartments apartments})))))
-
 (defn- handle-create-apartment! [core storage data user]
   (with-org user
     (fn [org-id]
@@ -826,13 +793,6 @@
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
 
-(defn- handle-get-onboardings! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids        ((:find-by-attr storage) :onboarding/organization-id org-id)
-                 onboardings (pull-many+ storage eids '[*])]
-                {:onboardings onboardings}))))
-
 (defn- handle-get-onboarding! [storage data user]
   (with-org user
     (fn [org-id]
@@ -863,25 +823,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Tenant handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-tenants! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :tenant/organization-id org-id)
-                 tenants (pull-many+ storage eids '[*])]
-                ;; Archived tenants (see handle-update-tenant!) are kept in storage for
-                ;; history but excluded here so every screen/calculation built on this
-                ;; bulk list (billing, onboarding tasks, reports, ...) ignores them.
-                {:tenants (remove :tenant/archived tenants)}))))
-
-(defn- handle-get-tenants-by-apartment! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [apartment-id (:apartment-id data)]
-        (js-await [eids    ((:q storage) {:where [['?e :tenant/apartment-id apartment-id]
-                                                   ['?e :tenant/organization-id org-id]]})
-                   tenants (pull-many+ storage (vec eids) '[*])]
-                  {:tenants (remove :tenant/archived tenants)})))))
 
 (defn- handle-create-tenant! [core storage data user]
   (with-org user
@@ -941,9 +882,7 @@
                                                 (cond-> {:tx-id tx-id :tenant-id tenant-id}
                                                   fire-result (assoc :fire [fire-result])))))))]
                           (if (and apartment-id (seq start-date))
-                            (js-await [apt-eids ((:q storage) {:where [['?e :tenant/apartment-id apartment-id]
-                                                                         ['?e :tenant/organization-id org-id]]})
-                                       apt-tenants (pull-many+ storage (vec apt-eids) '[*])]
+                            (js-await [apt-tenants ((:entities-where storage) [[:tenant/apartment-id apartment-id] [:tenant/organization-id org-id]])]
                                       (if (some #(dates-overlap? start-date end-date
                                                                   (:tenant/start-date %)
                                                                   (:tenant/end-date %))
@@ -1010,9 +949,7 @@
                           (if (and apartment-id (or (some? start-date) (some? end-date)))
                             (let [eff-start (if (some? start-date) start-date (:tenant/start-date entity))
                                   eff-end   (if (some? end-date)   end-date   (:tenant/end-date entity))]
-                              (js-await [other-eids ((:q storage) {:where [['?e :tenant/apartment-id apartment-id]
-                                                                            ['?e :tenant/organization-id org-id]]})
-                                         others      (pull-many+ storage (vec other-eids) '[*])]
+                              (js-await [others ((:entities-where storage) [[:tenant/apartment-id apartment-id] [:tenant/organization-id org-id]])]
                                         (if (some #(and (not= (:db/id %) eid)
                                                         (not (:tenant/archived %))
                                                         (dates-overlap? eff-start eff-end
@@ -1040,30 +977,13 @@
 ;; drives cost-allocation and vote weighting in later WEG phases.
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-owners! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids   ((:find-by-attr storage) :owner/organization-id org-id)
-                 owners (pull-many+ storage eids '[*])]
-                {:owners owners}))))
-
-(defn- handle-get-owners-by-apartment! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [apartment-id (:apartment-id data)]
-        (js-await [eids   ((:q storage) {:where [['?e :owner/apartment-id apartment-id]
-                                                  ['?e :owner/organization-id org-id]]})
-                   owners (pull-many+ storage (vec eids) '[*])]
-                  {:owners owners})))))
-
 (defn- handle-get-owners-by-property! [storage data user]
   (with-org user
     (fn [org-id]
       (let [property-id (:property-id data)]
         (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id property-id]
                                                     ['?e :apartment/organization-id org-id]]})
-                   owner-eids ((:q storage) {:where [['?e :owner/organization-id org-id]]})
-                   owners (pull-many+ storage (vec owner-eids) '[*])]
+                   owners ((:entities-where storage) [[:owner/organization-id org-id]])]
                   {:owners (filterv #(contains? (set apt-eids) (:owner/apartment-id %)) owners)})))))
 
 (defn- handle-create-owner! [core storage data user]
@@ -1146,8 +1066,7 @@
                                                 ['?e :wirtschaftsplan/organization-id org-id]]})]
                   (if-let [eid (first eids)]
                     (js-await [wirtschaftsplan ((:pull storage) eid '*)
-                               line-eids ((:q storage) {:where [['?e :wirtschaftsplan-line/wirtschaftsplan-id eid]]})
-                               lines (pull-many+ storage (vec line-eids) '[*])]
+                               lines           ((:entities-where storage) [[:wirtschaftsplan-line/wirtschaftsplan-id eid]])]
                               {:wirtschaftsplan wirtschaftsplan :lines lines})
                     {:wirtschaftsplan nil :lines []}))))))
 
@@ -1260,15 +1179,6 @@
 ;; optional (§23 Abs. 3 WEG — Umlaufbeschluss, passed without a meeting).
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-versammlungen! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [property-id (:property-id data)]
-        (js-await [eids ((:q storage) {:where [['?e :eigentuemerversammlung/property-id property-id]
-                                                ['?e :eigentuemerversammlung/organization-id org-id]]})
-                   versammlungen (pull-many+ storage (vec eids) '[*])]
-                  {:versammlungen versammlungen})))))
-
 (defn- handle-create-versammlung! [core storage data user]
   (with-org user
     (fn [org-id]
@@ -1317,15 +1227,6 @@
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
-
-(defn- handle-get-beschluesse! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [property-id (:property-id data)]
-        (js-await [eids ((:q storage) {:where [['?e :beschluss/property-id property-id]
-                                                ['?e :beschluss/organization-id org-id]]})
-                   beschluesse (pull-many+ storage (vec eids) '[*])]
-                  {:beschluesse beschluesse})))))
 
 (defn- handle-create-beschluss! [core storage data user]
   (with-org user
@@ -1415,19 +1316,15 @@
   (with-org user
     (fn [org-id]
       (if-let [owner-id (:owner-id data)]
-        (js-await [eids     ((:q storage) {:where [['?e :hausgeld-payment/owner-id        owner-id]
-                                                    ['?e :hausgeld-payment/organization-id org-id]]})
-                   payments (pull-many+ storage (vec eids) '[*])]
+        (js-await [payments ((:entities-where storage) [[:hausgeld-payment/owner-id owner-id] [:hausgeld-payment/organization-id org-id]])]
                   {:hausgeld-payments payments})
         (if-let [property-id (:property-id data)]
           ;; Jahresabrechnung (Phase 5) needs every owner's payments for a
           ;; property/year at once, not one owner at a time — resolve the
           ;; property's owners first, then filter the org's payments by them.
           (js-await [apt-eids     ((:q storage) {:where [['?e :apartment/property-id property-id]]})
-                     owner-eids   ((:q storage) {:where [['?e :owner/organization-id org-id]]})
-                     owners       (pull-many+ storage (vec owner-eids) '[*])
-                     pay-eids     ((:q storage) {:where [['?e :hausgeld-payment/organization-id org-id]]})
-                     all-payments (pull-many+ storage (vec pay-eids) '[*])]
+                     owners       ((:entities-where storage) [[:owner/organization-id org-id]])
+                     all-payments ((:entities-where storage) [[:hausgeld-payment/organization-id org-id]])]
                     (let [apartment-ids (set apt-eids)
                           owner-ids     (set (map :db/id (filter #(contains? apartment-ids (:owner/apartment-id %)) owners)))]
                       {:hausgeld-payments (filterv #(contains? owner-ids (:hausgeld-payment/owner-id %)) all-payments)}))
@@ -1568,15 +1465,6 @@
 ;; Cost handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-costs! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [property-id (:property-id data)]
-        (js-await [eids  ((:q storage) {:where [['?e :cost/property-id    property-id]
-                                                  ['?e :cost/organization-id org-id]]})
-                   costs (pull-many+ storage (vec eids) '[*])]
-                  {:costs costs})))))
-
 (def ^:private cost-keys
   "How a property cost can be split between the apartments. Stored on the cost
   as :cost/schluessel; without it the expense type's method applies."
@@ -1586,10 +1474,7 @@
   "The apartments' stored shares of a property's cost line in one year."
   [storage org-id {:keys [property-id line year]}]
   (js-await [apt-eids ((:q storage) {:where [['?e :apartment/property-id property-id]]})
-             ac-eids  ((:q storage) {:where [['?e :apartment-cost/line            line]
-                                             ['?e :apartment-cost/year            year]
-                                             ['?e :apartment-cost/organization-id org-id]]})
-             entries  (pull-many+ storage (vec ac-eids) '[*])]
+             entries  ((:entities-where storage) [[:apartment-cost/line line] [:apartment-cost/year year] [:apartment-cost/organization-id org-id]])]
             (let [apt-ids (into #{} (map str) apt-eids)]
               (filterv #(contains? apt-ids (str (:apartment-cost/apartment-id %))) entries))))
 
@@ -1630,8 +1515,7 @@
 (defn- costs-at!
   "The costs recorded for one property, line and year, oldest first."
   [storage org-id {:keys [property-id] :as place}]
-  (js-await [eids  ((:find-by-attr storage) :cost/property-id property-id)
-             costs (pull-many+ storage (vec eids) '[*])]
+  (js-await [costs ((:entities-where storage) [[:cost/property-id property-id]])]
             (filterv #(and (= org-id (:cost/organization-id %)) (= place (cost-place %))) costs)))
 
 (defn- counted-total
@@ -1685,10 +1569,7 @@
   "The key of the latest earlier cost for the same property and line, so that a
   new year keeps being split the same way."
   [storage org-id property-id line year]
-  (js-await [eids  ((:q storage) {:where [['?e :cost/property-id     property-id]
-                                          ['?e :cost/line            line]
-                                          ['?e :cost/organization-id org-id]]})
-             costs (pull-many+ storage (vec eids) '[*])]
+  (js-await [costs ((:entities-where storage) [[:cost/property-id property-id] [:cost/line line] [:cost/organization-id org-id]])]
             (->> costs
                  (filter #(and (< (:cost/year %) year) (not (refund? %))))
                  (sort-by :cost/year)
@@ -1777,15 +1658,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Rent-payment handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-rent-payments! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [apartment-id (:apartment-id data)]
-        (js-await [eids  ((:q storage) {:where [['?e :rent-payment/apartment-id    apartment-id]
-                                                  ['?e :rent-payment/organization-id org-id]]})
-                   rents (pull-many+ storage (vec eids) '[*])]
-                  {:rent-payments rents})))))
 
 (defn- same-month-payment!
   "Whether `eid` is a payment of exactly this apartment and month, which a new
@@ -2009,15 +1881,6 @@
 ;; Apartment-cost handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-apartment-costs! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [apartment-id (:apartment-id data)]
-        (js-await [eids  ((:q storage) {:where [['?e :apartment-cost/apartment-id    apartment-id]
-                                                  ['?e :apartment-cost/organization-id org-id]]})
-                   costs (pull-many+ storage (vec eids) '[*])]
-                  {:costs costs})))))
-
 (defn- handle-create-apartment-cost! [storage data user]
   (with-org user
     (fn [org-id]
@@ -2098,22 +1961,6 @@
 ;; Expense-type handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-expense-types! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [org-eids      ((:find-by-attr storage) :expense-type/organization-id org-id)
-                 sys-eids      ((:find-by-attr storage) :expense-type/organization-id "system")
-                 expense-types (pull-many+ storage (vec (distinct (concat sys-eids org-eids))) '[*])]
-                ;; System types (org-id "system") are shared defaults, some DE-only
-                ;; (Nebenkosten) and some UK-only (HMRC property-expense categories,
-                ;; see :expense-type/market); an org's OWN custom types have no
-                ;; market restriction since an org only ever operates in one market.
-                {:expense-types (filterv (fn [et]
-                                           (or (not= (:expense-type/organization-id et) "system")
-                                               (nil? (:expense-type/market et))
-                                               (= (:expense-type/market et) (:market user))))
-                                         expense-types)}))))
-
 (defn- handle-create-expense-type!
   "Only the German name is required; it is shown wherever another is missing."
   [storage data user]
@@ -2151,7 +1998,8 @@
                                    (not (str/blank? (:name-de data)))
                                    (assoc :expense-type/name-de (:name-de data))
                                    (:distribution-method data) (assoc :expense-type/distribution-method (:distribution-method data))
-                                   (:hmrc-category data)       (assoc :expense-type/hmrc-category       (:hmrc-category data)))] nil)]
+                                   (:hmrc-category data)       (assoc :expense-type/hmrc-category       (:hmrc-category data)))]
+                                (when (= "system" (:expense-type/organization-id entity)) {:superadmin true}))]
                               {:tx-id tx-id})))))))
 
 (defn- handle-delete-expense-type! [storage data user]
@@ -2170,30 +2018,12 @@
 ;; Un-marking retracts the row rather than flipping a boolean.
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-mandatory-expense-configs! [storage data user]
-  (with-org user
-    (fn [org-id]
-      (let [property-id (:property-id data)]
-        (js-await [eids    ((:q storage) {:where [['?e :mandatory-expense-config/property-id    property-id]
-                                                     ['?e :mandatory-expense-config/organization-id org-id]]})
-                   configs (pull-many+ storage (vec eids) '[*])]
-                  {:mandatory-expense-configs configs})))))
-
-(defn- handle-get-all-mandatory-expense-configs! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :mandatory-expense-config/organization-id org-id)
-                 configs (pull-many+ storage eids '[*])]
-                {:mandatory-expense-configs configs}))))
-
 (defn- handle-set-mandatory-expense-configs! [storage data user]
   (with-org user
     (fn [org-id]
       (let [{:keys [property-id expense-type-keys]} data
             wanted (set expense-type-keys)]
-        (js-await [eids     ((:q storage) {:where [['?e :mandatory-expense-config/property-id    property-id]
-                                                      ['?e :mandatory-expense-config/organization-id org-id]]})
-                   existing (pull-many+ storage (vec eids) '[*])]
+        (js-await [existing ((:entities-where storage) [[:mandatory-expense-config/property-id property-id] [:mandatory-expense-config/organization-id org-id]])]
                   (let [existing-by-key (into {} (map (fn [c] [(:mandatory-expense-config/expense-type-key c) c]) existing))
                         to-create       (remove existing-by-key wanted)
                         to-remove       (remove (fn [[k _]] (contains? wanted k)) existing-by-key)
@@ -2208,37 +2038,9 @@
                                   (into-array (map (fn [[_ c]] ((:excise! storage) (:db/id c) nil)) to-remove)))]
                               {:ok true})))))))
 
-(defn- handle-get-all-costs! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids  ((:find-by-attr storage) :cost/organization-id org-id)
-                 costs (pull-many+ storage eids '[*])]
-                {:costs costs}))))
-
-(defn- handle-get-all-apartment-costs! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids  ((:find-by-attr storage) :apartment-cost/organization-id org-id)
-                 costs (pull-many+ storage eids '[*])]
-                {:costs costs}))))
-
-(defn- handle-get-all-rent-payments! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids  ((:find-by-attr storage) :rent-payment/organization-id org-id)
-                 rents (pull-many+ storage eids '[*])]
-                {:rent-payments rents}))))
-
 ;; ---------------------------------------------------------------------------
 ;; Residents-count-change handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-all-residents-count-changes! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :persons-change/organization-id org-id)
-                 changes (pull-many+ storage eids '[*])]
-                {:residents-count-changes changes}))))
 
 (defn- handle-create-residents-count-change!
   "A tenant has one number of persons per day: entering another one for the same
@@ -2247,8 +2049,7 @@
   (with-org user
     (fn [org-id]
       (let [{:keys [tenant-id apartment-id year from-date count]} data]
-        (js-await [eids    ((:find-by-attr storage) :persons-change/organization-id org-id)
-                   changes (pull-many+ storage (vec eids) '[*])]
+        (js-await [changes ((:entities-where storage) [[:persons-change/organization-id org-id]])]
                   (let [same-day (filterv #(and (= (str tenant-id) (str (:persons-change/tenant-id %)))
                                                 (= from-date (:persons-change/from-date %)))
                                           changes)]
@@ -2290,16 +2091,8 @@
 (defn- fetch-accounting-onboarding
   "Returns the org's accounting-onboarding entity or nil."
   [storage org-id]
-  (js-await [eids ((:find-by-attr storage) :accounting-onboarding/organization-id org-id)]
-            (when-let [eid (first eids)]
-              ((:pull storage) eid '*))))
-
-(defn- handle-get-all-journal-entries! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :journal-entry/organization-id org-id)
-                 entries (pull-many+ storage eids '[*])]
-                {:journal-entries entries}))))
+  (js-await [[onboarding] ((:entities-where storage) [[:accounting-onboarding/organization-id org-id]])]
+            onboarding))
 
 (defn- handle-create-journal-entry! [storage data user]
   (with-org user
@@ -2312,8 +2105,7 @@
             (if (and onboarding (< date (:accounting-onboarding/date onboarding)))
               ;; GoB: keine Buchungen vor dem Eröffnungsbilanzstichtag
               {:error :before-opening-date}
-              (js-await [eids    ((:find-by-attr storage) :journal-entry/organization-id org-id)
-                         entries (pull-many+ storage eids '[:journal-entry/number])]
+              (js-await [entries ((:entities-where storage) [[:journal-entry/organization-id org-id]])]
                     (let [number (next-journal-number entries)]
                       (js-await [{:keys [tx-id entity-ids]}
                                  ((:transact! storage)
@@ -2347,8 +2139,7 @@
                     {:error :is-storno}
 
                     :else
-                    (js-await [eids    ((:find-by-attr storage) :journal-entry/organization-id org-id)
-                               entries (pull-many+ storage eids '[:journal-entry/number])]
+                    (js-await [entries ((:entities-where storage) [[:journal-entry/organization-id org-id]])]
                               (let [number (next-journal-number entries)]
                                 (js-await [{:keys [tx-id entity-ids]}
                                            ((:transact! storage)
@@ -2381,8 +2172,7 @@
   (with-org user
     (fn [org-id]
       (js-await [onboarding (fetch-accounting-onboarding storage org-id)
-                 ob-eids    ((:find-by-attr storage) :opening-balance/organization-id org-id)
-                 balances   (pull-many+ storage ob-eids '[*])]
+                 balances   ((:entities-where storage) [[:opening-balance/organization-id org-id]])]
                 {:onboarding       onboarding
                  :opening-balances balances}))))
 
@@ -2427,13 +2217,6 @@
 ;; Nebenkosten-Settlement handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-all-nebenkosten-settlements! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids       ((:find-by-attr storage) :nk-settlement/organization-id org-id)
-                 settlements (pull-many+ storage eids '[*])]
-                {:nebenkosten-settlements settlements}))))
-
 (defn- handle-create-nebenkosten-settlement! [storage data user]
   (with-org user
     (fn [org-id]
@@ -2467,13 +2250,6 @@
 ;; Der Betrag wird beim Vermerken festgeschrieben und im Folgejahr als offener
 ;; Posten angezeigt (abzüglich erfasster Zahlungen). Upsert je Whg/Mieter/Jahr.
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-all-nk-outstandings! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids        ((:find-by-attr storage) :nk-outstanding/organization-id org-id)
-                 outstandings (pull-many+ storage eids '[*])]
-                {:nk-outstandings outstandings}))))
 
 (defn- handle-upsert-nk-outstanding! [storage data user]
   (with-org user
@@ -2524,8 +2300,7 @@
 (defn- handle-get-all-nk-explanation-views! [storage user]
   (with-org user
     (fn [org-id]
-      (js-await [eids  ((:find-by-attr storage) :nk-explanation-view/organization-id org-id)
-                 views (pull-many+ storage eids '[*])
+      (js-await [views ((:entities-where storage) [[:nk-explanation-view/organization-id org-id]])
                  ;; Looked up on read, so a renamed account shows its current name.
                  accounts (js/Promise.all
                            (into-array (map #(fetch-account storage %)
@@ -2560,13 +2335,6 @@
 ;; Tax-income / tax-expense handlers (Anlage V supplemental)
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-all-tax-incomes! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :tax-income/organization-id org-id)
-                 incomes (pull-many+ storage eids '[*])]
-                {:tax-incomes incomes}))))
-
 (defn- handle-create-tax-income! [storage data user]
   (with-org user
     (fn [org-id]
@@ -2592,13 +2360,6 @@
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
-
-(defn- handle-get-all-tax-expenses! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids     ((:find-by-attr storage) :tax-expense/organization-id org-id)
-                 expenses (pull-many+ storage eids '[*])]
-                {:tax-expenses expenses}))))
 
 (defn- handle-create-tax-expense! [storage data user]
   (with-org user
@@ -2633,13 +2394,6 @@
 ;; this component, is allowed to call out to HMRC and hold the env secrets —
 ;; components must never depend on bases, so none of that lives here).
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-all-uk-rental-incomes! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :uk-rental-income/organization-id org-id)
-                 incomes (pull-many+ storage eids '[*])]
-                {:uk-rental-incomes incomes}))))
 
 (defn- handle-create-uk-rental-income! [storage data user]
   (with-org user
@@ -2684,13 +2438,6 @@
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
-
-(defn- handle-get-all-uk-rental-expenses! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids     ((:find-by-attr storage) :uk-rental-expense/organization-id org-id)
-                 expenses (pull-many+ storage eids '[*])]
-                {:uk-rental-expenses expenses}))))
 
 (defn- handle-create-uk-rental-expense! [storage data user]
   (with-org user
@@ -2760,31 +2507,10 @@
         (js-await [_ ((:transact! storage) [{:db/id org-id :organization/hmrc-nino nino}] nil)]
                   {:ok true})))))
 
-(defn- handle-get-uk-obligations! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids        ((:find-by-attr storage) :uk-mtd-obligation/organization-id org-id)
-                 obligations (pull-many+ storage eids '[*])]
-                {:uk-mtd-obligations obligations}))))
-
-(defn- handle-get-uk-mtd-submissions! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids        ((:find-by-attr storage) :uk-mtd-submission/organization-id org-id)
-                 submissions (pull-many+ storage eids '[*])]
-                {:uk-mtd-submissions submissions}))))
-
 
 ;; ---------------------------------------------------------------------------
 ;; Tenant-Miete handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-all-tenant-mieten! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids   ((:find-by-attr storage) :tenant-miete/organization-id org-id)
-                 mieten (pull-many+ storage eids '[*])]
-                {:tenant-mieten mieten}))))
 
 (defn- handle-upsert-tenant-miete! [storage data user]
   (with-org user
@@ -2814,13 +2540,6 @@
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
-
-(defn- handle-get-all-garages! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids   ((:find-by-attr storage) :garage/organization-id org-id)
-                 garages (pull-many+ storage eids '[*])]
-                {:garages garages}))))
 
 (defn- handle-create-garage! [core storage data user]
   (with-org user
@@ -2908,13 +2627,6 @@
 ;; mirrors rent-payment but keyed by garage-id.
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-all-garage-payments! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids     ((:find-by-attr storage) :garage-payment/organization-id org-id)
-                 payments (pull-many+ storage eids '[*])]
-                {:garage-payments payments}))))
-
 (defn- handle-create-garage-payment! [storage data user]
   (with-org user
     (fn [org-id]
@@ -2953,13 +2665,6 @@
 ;; below rather than through :update-tenant.
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-all-contract-templates! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids      ((:find-by-attr storage) :contract-template/organization-id org-id)
-                 templates (pull-many+ storage eids '[*])]
-                {:contract-templates templates}))))
-
 (defn- handle-create-contract-template! [storage data user]
   (with-org user
     (fn [org-id]
@@ -2994,13 +2699,6 @@
                     {:error :not-found}
                     (js-await [_ ((:excise! storage) eid nil)]
                               {:ok true})))))))
-
-(defn- handle-get-all-contract-template-paragraphs! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids       ((:find-by-attr storage) :contract-template-paragraph/organization-id org-id)
-                 paragraphs (pull-many+ storage eids '[*])]
-                {:contract-template-paragraphs paragraphs}))))
 
 (defn- handle-create-contract-template-paragraph! [storage data user]
   (with-org user
@@ -3089,8 +2787,7 @@
 
 (defn- handle-get-survey-questions! [storage data]
   (let [market (:market data)]
-    (js-await [eids      ((:find-by-type storage) "survey-question")
-               questions (pull-many+ storage eids '[*])]
+    (js-await [questions ((:entities-by-type storage) "survey-question")]
               ;; A question with no :question/market is shown to every market;
               ;; omitting the param (market = nil) returns everything, which is
               ;; also what the super-admin panel wants when listing all of them.
@@ -3199,10 +2896,8 @@
 (defn- handle-admin-list-app-feedback! [storage user]
   (admin-guard user
     (fn []
-      (js-await [eids     ((:find-by-type storage) "app-feedback")
-                 items     (pull-many+ storage eids '[*])
-                 org-eids  ((:find-by-type storage) "organization")
-                 orgs      (pull-many+ storage org-eids '[*])]
+      (js-await [items ((:entities-by-type storage) "app-feedback")
+                 orgs  ((:entities-by-type storage) "organization")]
                 (let [org-id->name (into {} (map (fn [o] [(:db/id o) (:organization/name o)]) orgs))
                       normalized   (->> items
                                         (mapv (fn [f] (assoc (normalize-app-feedback f)
@@ -3213,13 +2908,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Property Tax Config handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-property-tax-configs! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids    ((:find-by-attr storage) :property-tax-config/organization-id org-id)
-                 configs (pull-many+ storage eids '[*])]
-                {:property-tax-configs configs}))))
 
 (defn- handle-upsert-property-tax-config! [storage data user]
   (with-org user
@@ -3272,9 +2960,9 @@
   (with-org user
     (fn [org-id]
       (let [property-id (:property-id data)]
-        (js-await [eids    ((:q storage) {:where (cond-> [['?e :property-recurring-expense/organization-id org-id]]
-                                                   property-id (conj ['?e :property-recurring-expense/property-id property-id]))})
-                   configs (pull-many+ storage (vec eids) '[*])]
+        (js-await [configs ((:entities-where storage)
+                            (cond-> [[:property-recurring-expense/organization-id org-id]]
+                              property-id (conj [:property-recurring-expense/property-id property-id])))]
                   {:property-recurring-expenses (mapv normalize-recurring-expense configs)})))))
 
 (defn- handle-create-property-recurring-expense! [storage data user]
@@ -3323,10 +3011,10 @@
   (with-org user
     (fn [org-id]
       (let [{:keys [property-id year]} data]
-        (js-await [eids    ((:q storage) {:where (cond-> [['?e :property-cashflow-entry/organization-id org-id]]
-                                                   property-id (conj ['?e :property-cashflow-entry/property-id property-id])
-                                                   year        (conj ['?e :property-cashflow-entry/year year]))})
-                   entries (pull-many+ storage (vec eids) '[*])]
+        (js-await [entries ((:entities-where storage)
+                            (cond-> [[:property-cashflow-entry/organization-id org-id]]
+                              property-id (conj [:property-cashflow-entry/property-id property-id])
+                              year        (conj [:property-cashflow-entry/year year])))]
                   {:property-cashflow-entries (mapv normalize-cashflow-entry entries)})))))
 
 (defn- handle-create-property-cashflow-entry! [storage data user]
@@ -3363,13 +3051,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Property Loan handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-property-loans! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids  ((:find-by-attr storage) :property-loan/organization-id org-id)
-                 loans (pull-many+ storage eids '[*])]
-                {:property-loans loans}))))
 
 (defn- handle-create-property-loan! [storage data user]
   (with-org user
@@ -3415,13 +3096,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Property Maintenance (Erhaltungsaufwand) handlers
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-property-maintenances! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids         ((:find-by-attr storage) :property-maintenance/organization-id org-id)
-                 maintenances (pull-many+ storage eids '[*])]
-                {:property-maintenances maintenances}))))
 
 (defn- handle-create-property-maintenance! [storage data user]
   (with-org user
@@ -3493,8 +3167,7 @@
 (defn- handle-list-org-users! [storage user]
   (org-admin-guard user
     (fn [org-id]
-      (js-await [membership-eids ((:find-by-attr storage) :membership/organization-id org-id)
-                 memberships     (pull-many+ storage membership-eids '[*])]
+      (js-await [memberships ((:entities-where storage) [[:membership/organization-id org-id]])]
                 (if (empty? memberships)
                   {:users []}
                   (let [account-eids (mapv :membership/account-id memberships)]
@@ -3683,8 +3356,7 @@
 (defn- handle-admin-list-leads! [storage user]
   (admin-guard user
     (fn []
-      (js-await [eids  ((:find-by-type storage) "lead")
-                 leads (pull-many+ storage eids '[*])]
+      (js-await [leads ((:entities-by-type storage) "lead")]
                 {:leads (->> leads
                              (remove #(= "deleted" (:lead/status %)))
                              (mapv normalize-lead))}))))
@@ -3692,8 +3364,7 @@
 (defn- handle-admin-list-satisfaction-votes! [storage user]
   (admin-guard user
     (fn []
-      (js-await [eids  ((:find-by-type storage) "satisfaction-vote")
-                 votes (pull-many+ storage eids '[*])]
+      (js-await [votes ((:entities-by-type storage) "satisfaction-vote")]
                 (let [normalized  (->> votes (mapv normalize-satisfaction-vote)
                                        (sort-by :created-at) reverse vec)
                       total       (count normalized)
@@ -3885,10 +3556,8 @@
 (defn- handle-admin-list-users! [storage user]
   (admin-guard user
     (fn []
-      (js-await [account-eids ((:find-by-type storage) "account")
-                 accounts     (pull-many+ storage account-eids '[*])
-                 mem-eids     ((:find-by-type storage) "membership")
-                 memberships  (pull-many+ storage mem-eids '[*])]
+      (js-await [accounts    ((:entities-by-type storage) "account")
+                 memberships ((:entities-by-type storage) "membership")]
                 (let [acct->org-id (into {} (map (fn [m] [(:membership/account-id m) (:membership/organization-id m)]) memberships))
                       org-ids      (vec (distinct (remove nil? (vals acct->org-id))))]
                   (js-await [orgs (pull-many+ storage org-ids '[*])]
@@ -3996,12 +3665,10 @@
 ;; Feature flags — global catalog + per-organization overrides
 ;; ---------------------------------------------------------------------------
 
-(defn- ensure-features-seeded!
-  "Idempotently inserts any canonical features not yet present in the catalog.
-  Writes only when something is missing (normally just the very first call)."
+(defn- seed-features!+
+  "Idempotently inserts any canonical features not yet present in the catalog."
   [storage]
-  (js-await [eids     ((:find-by-type storage) "feature")
-             existing (pull-many+ storage eids '[:feature/key])]
+  (js-await [existing ((:entities-by-type storage) "feature")]
             (let [have    (set (map :feature/key existing))
                   missing (remove #(have (:key %)) features/canonical-features)
                   now     (.now js/Date)]
@@ -4021,14 +3688,24 @@
                           :feature/created-at  now})
                        missing) nil)))))
 
+;; Storages whose catalog is known to be complete, by a function that stays the
+;; same when a storage map is wrapped.
+(defonce ^:private seeded (js/WeakSet.))
+
+(defn- ensure-features-seeded!
+  "Looks at the catalog only once per storage and isolate."
+  [storage]
+  (let [k (:changes-since storage)]
+    (if (.has seeded k)
+      (js/Promise.resolve nil)
+      (.then (seed-features!+ storage) (fn [_] (.add seeded k) nil)))))
+
 (defn- all-features [storage]
-  (js-await [eids ((:find-by-type storage) "feature")
-             fs   (pull-many+ storage eids '[*])]
+  (js-await [fs ((:entities-by-type storage) "feature")]
             (vec (sort-by (juxt :feature/category :feature/name) fs))))
 
 (defn- org-feature-overrides [storage org-id]
-  (js-await [eids ((:find-by-attr storage) :feature-override/organization-id org-id)
-             ovs  (pull-many+ storage eids '[*])]
+  (js-await [ovs ((:entities-where storage) [[:feature-override/organization-id org-id]])]
             (vec ovs)))
 
 (defn- handle-admin-list-features! [storage user]
@@ -4076,6 +3753,7 @@
   (admin-guard user
     (fn []
       (js-await [_ ((:excise! storage) (:id data) nil)]
+                (.delete seeded (:changes-since storage))
                 {:ok true}))))
 
 (defn- handle-admin-list-org-features! [storage data user]
@@ -4191,21 +3869,15 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- user-feature-overrides [storage user-id]
-  (js-await [eids ((:find-by-attr storage) :feature-user-override/user-id user-id)
-             ovs  (pull-many+ storage eids '[*])]
+  (js-await [ovs ((:entities-where storage) [[:feature-user-override/user-id user-id]])]
             (vec ovs)))
 
 (defn- fire-feature-blocked? [storage user-id]
-  (js-await [feature-eids ((:find-by-attr storage) :feature/key "fire-architecture")]
-            (if-let [feid (first feature-eids)]
-              (js-await [feature ((:pull storage) feid '[*])
-                         ov-eids ((:q storage) {:where [['?e :feature-user-override/user-id      user-id]
-                                                        ['?e :feature-user-override/feature-key "fire-architecture"]]})]
-                        (if-let [oeid (first ov-eids)]
-                          (js-await [override ((:pull storage) oeid '[*])]
-                                    (features/user-feature-blocked? feature override))
-                          (features/user-feature-blocked? feature nil)))
-              (js/Promise.resolve (features/user-feature-blocked? nil nil)))))
+  (js-await [[feature]  ((:entities-where storage) [[:feature/key "fire-architecture"]])
+             [override] (when feature
+                          ((:entities-where storage) [[:feature-user-override/user-id user-id]
+                                                      [:feature-user-override/feature-key "fire-architecture"]]))]
+            (features/user-feature-blocked? feature override)))
 
 (defn- fire-feature-guard
   "Guards a handler behind the per-user 'fire-architecture' flag. Superadmins
@@ -4279,7 +3951,8 @@
   (admin-guard user
     (fn []
       (let [{:keys [user-id email feature-key enabled]} data]
-        (js-await [user-id' (if user-id (js/Promise.resolve user-id) (resolve-user-id-by-email storage email))]
+        (js-await [_        (ensure-features-seeded! storage)
+                   user-id' (if user-id (js/Promise.resolve user-id) (resolve-user-id-by-email storage email))]
                   (if (nil? user-id')
                     {:error :not-found}
                     (js-await [ov-eids ((:q storage) {:where [['?e :feature-user-override/user-id      user-id']
@@ -4481,13 +4154,6 @@
 ;; Bank-account handlers
 ;; ---------------------------------------------------------------------------
 
-(defn- handle-get-bank-accounts! [storage user]
-  (with-org user
-    (fn [org-id]
-      (js-await [eids     ((:q storage) {:where [['?e :bank-account/organization-id org-id]]})
-                 accounts (pull-many+ storage (vec eids) '[*])]
-                {:bank-accounts accounts}))))
-
 (defn- handle-create-bank-account! [storage data user]
   (with-org user
     (fn [org-id]
@@ -4534,9 +4200,6 @@
 ;; ---------------------------------------------------------------------------
 ;; Bank-statement handlers, see app.controller.bank-statements
 ;; ---------------------------------------------------------------------------
-
-(defn- handle-get-bank-statements! [storage user]
-  (with-org user #(bank-statements/all+ storage %)))
 
 (defn- handle-register-bank-statement! [storage data user]
   (with-org user #(bank-statements/register!+ storage % data)))
@@ -4614,33 +4277,34 @@
                   (not active?)                                {:error :trial-expired}
                   :else                                        {:ok true})))))
 
-(defn- run-command! [core storage command data env user]
-  (let [storage (with-audit-meta storage user)]
-    (case command
+(defn- handle-list-query! [storage lists changed user]
+  (with-org user
+    (fn [_]
+      (if changed
+        (lists/changes+ storage lists user changed)
+        (lists/read+ storage lists user)))))
+
+(defn- run-command! [{:keys [core storage command data env user changed]}]
+  (let [storage (with-audit-meta storage user command)
+        lists   (lists/of-query command data)]
+    (case (if lists :list-query command)
+      :list-query                      (handle-list-query! storage lists changed user)
       :user-sign-up                    (handle-sign-up! core storage data env)
       :user-sign-in                    (handle-sign-in! core storage data env)
-      :get-properties                  (handle-get-properties! storage user)
     :create-property                 (handle-create-property! core storage data user)
     :update-property                 (handle-update-property! core storage data user)
     :delete-property                 (handle-delete-property! storage data user)
     :sync-push                       (handle-sync-push! storage data user)
     :sync-pull                       (handle-sync-pull! storage data user)
-    :get-apartments                  (handle-get-apartments! storage user)
-    :get-apartments-by-property      (handle-get-apartments-by-property! storage data user)
     :create-apartment                (handle-create-apartment! core storage data user)
     :update-apartment                (handle-update-apartment! core storage data user)
     :delete-apartment                (handle-delete-apartment! storage data user)
-    :get-onboardings                 (handle-get-onboardings! storage user)
     :get-onboarding                  (handle-get-onboarding! storage data user)
     :start-onboarding                (handle-start-onboarding! core storage data user)
-    :get-tenants                     (handle-get-tenants! storage user)
-    :get-tenants-by-apartment        (handle-get-tenants-by-apartment! storage data user)
     :create-tenant                   (handle-create-tenant! core storage data user)
     :update-tenant                   (handle-update-tenant! core storage data user)
     :delete-tenant                   (handle-delete-tenant! storage data user)
     :assign-tenant-to-apartment      (handle-assign-tenant-to-apartment! storage data user)
-    :get-owners                       (handle-get-owners! storage user)
-    :get-owners-by-apartment          (handle-get-owners-by-apartment! storage data user)
     :get-owners-by-property           (handle-get-owners-by-property! storage data user)
     :create-owner                     (handle-create-owner! core storage data user)
     :update-owner                     (handle-update-owner! core storage data user)
@@ -4652,11 +4316,9 @@
     :create-wirtschaftsplan-line      (handle-create-wirtschaftsplan-line! core storage data user)
     :update-wirtschaftsplan-line      (handle-update-wirtschaftsplan-line! core storage data user)
     :delete-wirtschaftsplan-line      (handle-delete-wirtschaftsplan-line! storage data user)
-    :get-versammlungen                (handle-get-versammlungen! storage data user)
     :create-versammlung               (handle-create-versammlung! core storage data user)
     :update-versammlung               (handle-update-versammlung! core storage data user)
     :delete-versammlung               (handle-delete-versammlung! storage data user)
-    :get-beschluesse                  (handle-get-beschluesse! storage data user)
     :create-beschluss                 (handle-create-beschluss! core storage data user)
     :update-beschluss                 (handle-update-beschluss! core storage data user)
     :delete-beschluss                 (handle-delete-beschluss! storage data user)
@@ -4668,74 +4330,52 @@
     :create-jahresabrechnung            (handle-create-jahresabrechnung! core storage data user)
     :update-jahresabrechnung            (handle-update-jahresabrechnung! core storage data user)
     :delete-jahresabrechnung            (handle-delete-jahresabrechnung! storage data user)
-    :get-rent-payments               (handle-get-rent-payments! storage data user)
     :create-rent-payment             (handle-create-rent-payment! storage data user)
     :update-rent-payment             (handle-update-rent-payment! storage data user)
     :delete-rent-payment             (handle-delete-rent-payment! storage data user)
     :reassign-booking                (handle-reassign-booking! storage data user)
-    :get-apartment-costs             (handle-get-apartment-costs! storage data user)
     :create-apartment-cost           (handle-create-apartment-cost! storage data user)
     :update-apartment-cost           (handle-update-apartment-cost! storage data user)
     :update-apartment-costs          (handle-update-apartment-costs! storage data user)
     :delete-apartment-cost           (handle-delete-apartment-cost! storage data user)
-    :get-costs                       (handle-get-costs! storage data user)
     :create-cost                     (handle-create-cost! storage data user)
     :update-cost                     (handle-update-cost! storage data user)
     :delete-cost                     (handle-delete-cost! storage data user)
-    :get-expense-types               (handle-get-expense-types! storage user)
     :create-expense-type             (handle-create-expense-type! storage data user)
     :update-expense-type             (handle-update-expense-type! storage data user)
     :delete-expense-type             (handle-delete-expense-type! storage data user)
-    :get-mandatory-expense-configs    (handle-get-mandatory-expense-configs! storage data user)
-    :get-all-mandatory-expense-configs (handle-get-all-mandatory-expense-configs! storage user)
     :set-mandatory-expense-configs    (handle-set-mandatory-expense-configs! storage data user)
-    :get-all-costs                   (handle-get-all-costs! storage user)
-    :get-all-apartment-costs         (handle-get-all-apartment-costs! storage user)
-    :get-all-rent-payments           (handle-get-all-rent-payments! storage user)
-    :get-all-residents-count-changes  (handle-get-all-residents-count-changes! storage user)
     :create-residents-count-change   (handle-create-residents-count-change! storage data user)
     :delete-residents-count-change   (handle-delete-residents-count-change! storage data user)
-    :get-all-nebenkosten-settlements (handle-get-all-nebenkosten-settlements! storage user)
     :create-nebenkosten-settlement   (handle-create-nebenkosten-settlement! storage data user)
     :delete-nebenkosten-settlement   (handle-delete-nebenkosten-settlement! storage data user)
-    :get-all-nk-outstandings         (handle-get-all-nk-outstandings! storage user)
     :upsert-nk-outstanding           (handle-upsert-nk-outstanding! storage data user)
     :delete-nk-outstanding           (handle-delete-nk-outstanding! storage data user)
     :get-all-nk-explanation-views    (handle-get-all-nk-explanation-views! storage user)
     :record-nk-explanation-view      (handle-record-nk-explanation-view! storage data user)
-    :get-all-tax-incomes             (handle-get-all-tax-incomes! storage user)
     :create-tax-income               (handle-create-tax-income! storage data user)
     :delete-tax-income               (handle-delete-tax-income! storage data user)
-    :get-all-tax-expenses            (handle-get-all-tax-expenses! storage user)
     :create-tax-expense              (handle-create-tax-expense! storage data user)
     :delete-tax-expense              (handle-delete-tax-expense! storage data user)
-    :get-all-uk-rental-incomes       (handle-get-all-uk-rental-incomes! storage user)
     :create-uk-rental-income         (handle-create-uk-rental-income! storage data user)
     :update-uk-rental-income         (handle-update-uk-rental-income! storage data user)
     :delete-uk-rental-income         (handle-delete-uk-rental-income! storage data user)
-    :get-all-uk-rental-expenses      (handle-get-all-uk-rental-expenses! storage user)
     :create-uk-rental-expense        (handle-create-uk-rental-expense! storage data user)
     :update-uk-rental-expense        (handle-update-uk-rental-expense! storage data user)
     :delete-uk-rental-expense        (handle-delete-uk-rental-expense! storage data user)
     :get-hmrc-connection             (handle-get-hmrc-connection! storage user)
     :set-hmrc-nino                   (handle-set-hmrc-nino! storage data user)
-    :get-uk-obligations              (handle-get-uk-obligations! storage user)
-    :get-uk-mtd-submissions          (handle-get-uk-mtd-submissions! storage user)
-    :get-all-journal-entries         (handle-get-all-journal-entries! storage user)
     :create-journal-entry            (handle-create-journal-entry! storage data user)
     :storno-journal-entry            (handle-storno-journal-entry! storage data user)
     :get-accounting-onboarding       (handle-get-accounting-onboarding! storage user)
     :complete-accounting-onboarding  (handle-complete-accounting-onboarding! storage data user)
-    :get-all-tenant-mieten           (handle-get-all-tenant-mieten! storage user)
     :upsert-tenant-miete             (handle-upsert-tenant-miete! storage data user)
     :delete-tenant-miete             (handle-delete-tenant-miete! storage data user)
-    :get-all-garages                 (handle-get-all-garages! storage user)
     :create-garage                   (handle-create-garage! core storage data user)
     :update-garage                   (handle-update-garage! core storage data user)
     :delete-garage                   (handle-delete-garage! storage data user)
     :assign-tenant-to-garage         (handle-assign-tenant-to-garage! storage data user)
     :unassign-tenant-from-garage     (handle-unassign-tenant-from-garage! storage data user)
-    :get-all-garage-payments         (handle-get-all-garage-payments! storage user)
     :create-garage-payment           (handle-create-garage-payment! storage data user)
     :delete-garage-payment           (handle-delete-garage-payment! storage data user)
     :activate-plan                   (handle-activate-plan! storage data user env)
@@ -4785,7 +4425,6 @@
     :admin-list-satisfaction-votes   (handle-admin-list-satisfaction-votes! storage user)
     :create-app-feedback             (handle-create-app-feedback! storage data user)
     :admin-list-app-feedback         (handle-admin-list-app-feedback! storage user)
-    :get-property-tax-configs        (handle-get-property-tax-configs! storage user)
     :upsert-property-tax-config      (handle-upsert-property-tax-config! storage data user)
     :get-property-recurring-expenses    (handle-get-property-recurring-expenses! storage data user)
     :create-property-recurring-expense  (handle-create-property-recurring-expense! storage data user)
@@ -4794,19 +4433,15 @@
     :get-property-cashflow-entries      (handle-get-property-cashflow-entries! storage data user)
     :create-property-cashflow-entry     (handle-create-property-cashflow-entry! storage data user)
     :delete-property-cashflow-entry     (handle-delete-property-cashflow-entry! storage data user)
-    :get-property-loans              (handle-get-property-loans! storage user)
     :create-property-loan            (handle-create-property-loan! storage data user)
     :update-property-loan            (handle-update-property-loan! storage data user)
     :delete-property-loan            (handle-delete-property-loan! storage data user)
-    :get-property-maintenances       (handle-get-property-maintenances! storage user)
     :create-property-maintenance     (handle-create-property-maintenance! storage data user)
     :update-property-maintenance     (handle-update-property-maintenance! storage data user)
     :delete-property-maintenance     (handle-delete-property-maintenance! storage data user)
-    :get-bank-accounts               (handle-get-bank-accounts! storage user)
     :create-bank-account             (handle-create-bank-account! storage data user)
     :update-bank-account             (handle-update-bank-account! storage data user)
     :delete-bank-account             (handle-delete-bank-account! storage data user)
-    :get-bank-statements             (handle-get-bank-statements! storage user)
     :register-bank-statement         (handle-register-bank-statement! storage data user)
     :update-bank-statement           (handle-update-bank-statement! storage data user)
     :delete-bank-statement           (handle-delete-bank-statement! storage data user)
@@ -4821,11 +4456,9 @@
     :admin-send-lead-email           (handle-admin-send-lead-email! storage data user env)
     :find-lead-by-unique-id          (handle-find-lead-by-unique-id! storage data)
     :link-lead-to-account            (handle-link-lead-to-account! storage data user)
-    :get-all-contract-templates           (handle-get-all-contract-templates! storage user)
     :create-contract-template             (handle-create-contract-template! storage data user)
     :update-contract-template             (handle-update-contract-template! storage data user)
     :delete-contract-template             (handle-delete-contract-template! storage data user)
-    :get-all-contract-template-paragraphs (handle-get-all-contract-template-paragraphs! storage user)
     :create-contract-template-paragraph   (handle-create-contract-template-paragraph! storage data user)
     :update-contract-template-paragraph   (handle-update-contract-template-paragraph! storage data user)
     :delete-contract-template-paragraph   (handle-delete-contract-template-paragraph! storage data user)
@@ -4848,7 +4481,7 @@
                   {:error :feature-disabled :feature feature-key}
                   (f))))))
 
-(defn- dispatch-command [{:keys [core storage command data env user]}]
+(defn- dispatch-command [{:keys [storage command user] :as ctx}]
   (cond
     (not (features/sections-allowed? (features/command->sections command) user))
     {:error :forbidden}
@@ -4857,48 +4490,63 @@
     ;; JWT says blocked — re-check DB to handle stale JWT (e.g. trial resumed after last login)
     (js-await [live? (trial-access-live? storage user)]
               (if live?
-                (feature-gate storage command user
-                              #(run-command! core storage command data env user))
+                (feature-gate storage command user #(run-command! ctx))
                 {:error :trial-expired}))
 
     :else
-    (feature-gate storage command user
-                  #(run-command! core storage command data env user))))
+    (feature-gate storage command user #(run-command! ctx))))
+
+(defn- answer-query!
+  [{:keys [storage user] :as ctx} {:keys [command data known]} {:keys [version changed]}]
+  (let [changes (revalidation/changes-to user known changed)
+        lists   (lists/of-query command data)]
+    (cond
+      (nil? command)
+      {:result {:error :unknown-entity}}
+
+      (and changes (empty? changes))
+      {:result  {:not-modified true}
+       :version (assoc known :tx version)}
+
+      :else
+      (let [reads  (revalidation/new-reads)
+            delta? (and (:deltas? (:data ctx)) (revalidation/delta? lists changes))]
+        ;; Also goes through the gates for a delta: `known` is what the client says.
+        (js-await [result (dispatch-command
+                           (cond-> (assoc ctx :command command :data data
+                                          :storage (revalidation/recording storage reads))
+                             delta? (assoc :changed changes)))]
+                  {:result  result
+                   :version (if (:delta result)
+                              (assoc known :tx version)
+                              (revalidation/result-version
+                               {:command command :user user :reads reads :version version :result result
+                                :lists   (some-> lists lists/described)}))})))))
 
 (defn- query-batch! [{:keys [storage data user] :as ctx}]
   (let [queries (:queries data)
         since   (revalidation/oldest-tx user queries)]
-    (js-await [{:keys [version changed]} ((:changes-since storage) {:org-id (:org-id user) :since since})
-               answers (js/Promise.all
-                        (into-array
-                         (map (fn [{:keys [command data known]}]
-                                (cond
-                                  (nil? command)
-                                  {:result {:error :unknown-entity}}
-
-                                  (revalidation/current? user known changed)
-                                  {:result  {:not-modified true}
-                                   :version (assoc known :tx version)}
-
-                                  :else
-                                  (let [reads (revalidation/new-reads)]
-                                    (js-await [result (dispatch-command
-                                                       (assoc ctx :command command :data data
-                                                              :storage (revalidation/recording storage reads)))]
-                                              {:result  result
-                                               :version (revalidation/result-version
-                                                         {:command command :user user :reads reads
-                                                          :version version :result result})}))))
-                              queries)))]
+    (js-await [state   ((:changes-since storage) {:org-id (:org-id user) :since since})
+               answers (js/Promise.all (into-array (map #(answer-query! ctx % state) queries)))]
               (let [answers (array-seq answers)]
                 {:results  (mapv :result answers)
                  :versions (mapv :version answers)}))))
 
+(defn- with-changes! [{:keys [storage] :as ctx}]
+  (let [log (changes/new-log)]
+    (js-await [result (dispatch-command (assoc ctx :storage (changes/recording storage log)))]
+              (let [described (when-not (:error result) (changes/described log ctx))]
+                (cond-> result
+                  (and (map? result) described) (assoc :changes described))))))
+
 (defn dispatch
   "`:query-batch` runs several reads, {:queries [{:command :data :known}]},
   and answers {:results [..] :versions [..]}; see app.controller.revalidation
-  for what :known / :versions do."
-  [{:keys [command] :as ctx}]
-  (if (= command :query-batch)
-    (query-batch! ctx)
-    (dispatch-command ctx)))
+  for what :known / :versions do. Only with :deltas? a list may be answered with
+  what changed: pages opened before that existed don't understand it. With :with-changes? a command's answer also
+  tells what it wrote, see app.controller.changes."
+  [{:keys [command with-changes?] :as ctx}]
+  (cond
+    (= command :query-batch) (query-batch! ctx)
+    with-changes?            (with-changes! ctx)
+    :else                    (dispatch-command ctx)))

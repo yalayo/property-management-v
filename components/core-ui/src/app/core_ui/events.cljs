@@ -140,25 +140,28 @@
 
 ;; ── Requests ─────────────────────────────────────────────────────────────────
 
-(declare schedule-flush!)
+(declare schedule-flush! dispatches)
 
 (re-frame/reg-fx ::write-started
   (fn [_] (.writeStarted session-store/query-cache)))
 
 (re-frame/reg-fx ::write-finished
-  (fn [_]
-    (.writeFinished session-store/query-cache)
-    (schedule-flush!)))
+  (fn [changes]
+    (let [cache      session-store/query-cache
+          deliveries (.writeFinished cache changes)]
+      (run! re-frame/dispatch (dispatches deliveries))
+      (when (.hasWork cache) (schedule-flush!)))))
 
 (re-frame/reg-event-fx ::answered
   (fn [_ [_ {:keys [generation write? handler]} response]]
     (when (= generation (session-store/current-generation))
-      {:fx [(when write? [::write-finished nil])
+      {:fx [(when write? [::write-finished (:changes response)])
             (when handler [:dispatch (conj (vec handler) response)])]})))
 
 (defn- api-request
   "Effects for an authenticated request. `write?` marks one that may change
-  the user's data, so that the kept lists are checked afterwards."
+  the user's data: the kept lists take over the :changes in its answer or, if
+  there are none, are checked afterwards."
   [db {:keys [method path params timeout write? on-success on-failure response-format]
        :or   {method :post response-format (ajax-edn/edn-response-format)}}]
   (let [answered (fn [handler]
@@ -386,7 +389,8 @@
       (when (pos? (alength requests))
         {:http-xhrio {:method          :post
                       :uri             (str (api-url) "/api/query-batch")
-                      :params          {:queries (mapv (fn [^js r]
+                      :params          {:deltas? true
+                                         :queries (mapv (fn [^js r]
                                                          (cond-> (.-query r)
                                                            (.-version r) (assoc :if-changed-since (.-version r))))
                                                        requests)}
@@ -397,15 +401,17 @@
                       :on-success      [::query-batch-success generation requests]
                       :on-failure      [::query-batch-failure generation requests]}}))))
 
+(defn- dispatches [deliveries]
+  (keep (fn [^js d]
+          (let [^js to (.-subscriber d)]
+            (if-let [error (.-error d)]
+              (when-let [on-failure (.-onFailure to)]
+                (conj (vec on-failure) error))
+              (conj (vec (.-onSuccess to)) ((.-narrow to) (.-result d))))))
+        deliveries))
+
 (defn- deliver [deliveries]
-  {:fx (->> deliveries
-            (keep (fn [^js d]
-                    (let [^js to (.-subscriber d)]
-                      (if-let [error (.-error d)]
-                        (when-let [on-failure (.-onFailure to)]
-                          [:dispatch (conj (vec on-failure) error)])
-                        [:dispatch (conj (vec (.-onSuccess to)) ((.-narrow to) (.-result d)))]))))
-            vec)})
+  {:fx (mapv (fn [event] [:dispatch event]) (dispatches deliveries))})
 
 (re-frame/reg-event-fx ::query-batch-success
   ;; An entity's own error (e.g. feature-gated) reaches its on-failure in the

@@ -1,6 +1,6 @@
 (ns app.controller.revalidation-test
   "Integration tests for :query-batch — a client keeps results with their
-  version and is told whether they are still current."
+  version and is told whether they are still current, or what changed."
   (:require [clojure.test :refer [deftest is testing async]]
             [integrant.core :as ig]
             [app.core.system :as core-system]
@@ -30,7 +30,8 @@
   ([storage user commands] (batch! storage user commands nil))
   ([storage user commands versions]
    (dispatch! storage :query-batch
-              {:queries (map-indexed (fn [i c] {:command c :data {} :known (get versions i)}) commands)}
+              {:deltas? true
+               :queries (map-indexed (fn [i c] {:command c :data {} :known (get versions i)}) commands)}
               user)))
 
 (defn- unchanged [answer] (mapv #(boolean (:not-modified %)) (:results answer)))
@@ -57,15 +58,17 @@
                      (.then (dispatch! storage :update-tenant {:id "ten-1" :first-name "Grace"} org-user)
                             (fn [_] (batch! storage org-user lists versions)))))
             (.then (fn [{:keys [results versions] :as answer}]
-                     (testing "only the list that was written to is sent"
+                     (testing "only what was written is sent"
                        (is (= [false true true] (unchanged answer)))
-                       (is (= ["Grace"] (map :tenant/first-name (:tenants (first results))))))
+                       (is (= {:delta {:put     {:tenants [{:db/id "ten-1" :tenant/organization-id "org-1" :tenant/first-name "Grace"}]}
+                                       :removed []}}
+                              (first results))))
                      (.then (dispatch! storage :delete-cost {:id "cost-1"} org-user)
                             (fn [_] (batch! storage org-user lists versions)))))
             (.then (fn [{:keys [results] :as answer}]
                      (testing "a deletion counts as a change"
                        (is (= [true false true] (unchanged answer)))
-                       (is (empty? (:costs (second results))))))))))))
+                       (is (= {:delta {:put {:costs []} :removed ["cost-1"]}} (second results)))))))))))
 
 (deftest an-empty-list-is-kept-too-and-notices-its-first-entry
   (async done
@@ -82,7 +85,20 @@
                             (fn [_] (batch! storage other-user [:get-tenants] versions)))))
             (.then (fn [answer]
                      (is (= [false] (unchanged answer)))
-                     (is (= 1 (count (:tenants (first (:results answer)))))))))))))
+                     (is (= 1 (count (get-in answer [:results 0 :delta :put :tenants])))))))))))
+
+(deftest a-page-that-does-not-know-deltas-gets-the-whole-list
+  (async done
+    (let [storage (fresh-storage)]
+      (run-async done
+        (-> (batch! storage org-user [:get-tenants])
+            (.then (fn [{:keys [versions]}]
+                     (.then (dispatch! storage :update-tenant {:id "ten-1" :first-name "Grace"} org-user)
+                            (fn [_] (dispatch! storage :query-batch
+                                               {:queries [{:command :get-tenants :data {} :known (first versions)}]} org-user)))))
+            (.then (fn [answer]
+                     (is (= ["Grace"] (map :tenant/first-name (get-in answer [:results 0 :tenants]))))
+                     (is (nil? (get-in answer [:results 0 :delta]))))))))))
 
 (deftest whose-write-counts
   (async done
@@ -92,7 +108,9 @@
                         (.then (fn [{:keys [versions]}]
                                  (.then (write) (fn [_] (batch! storage org-user [:get-tenants] versions)))))
                         (.then (comp first unchanged))))
-          write   (fn [meta] #(storage-iface/transact! [{:db/id "ten-x" :db/type "tenant" :tenant/organization-id "org-1"}] meta))]
+          n       (atom 0)
+          write   (fn [meta] #(storage-iface/transact! [{:db/id "ten-x" :db/type "tenant" :tenant/organization-id "org-1"
+                                                         :tenant/phone (str (swap! n inc))}] meta))]
       (run-async done
         (-> (after (write {:org-id "org-2"}))
             (.then (fn [same?] (is (true? same?) "another organization's write does not")
@@ -145,3 +163,33 @@
             (.then (fn [{:keys [results versions]}]
                      (is (= [nil] versions))
                      (is (= :unauthorized (:error (first results)))))))))))
+
+(deftest a-delta-holds-only-what-the-user-may-see-in-that-list
+  (async done
+    (let [storage (fresh-storage)
+          delta   (fn [answer] (update (get-in answer [:results 0 :delta]) :removed set))]
+      (run-async done
+        (-> (batch! storage org-user [:get-tenants :get-expense-types])
+            (.then (fn [{:keys [versions]}]
+                     (.then (storage-iface/transact!
+                             [{:db/id "je-1" :db/type "journal-entry" :journal-entry/organization-id "org-1"}
+                              {:db/id "ten-1" :tenant/archived true}
+                              {:db/id "ten-2" :db/type "tenant" :tenant/organization-id "org-1" :tenant/first-name "Bo"}
+                              {:db/id "ten-3" :db/type "tenant" :tenant/organization-id "org-2" :tenant/first-name "Secret"}
+                              {:db/id "et-de" :db/type "expense-type" :expense-type/organization-id "system" :expense-type/market "DE"}
+                              {:db/id "et-uk" :db/type "expense-type" :expense-type/organization-id "system" :expense-type/market "UK"}] {})
+                            (fn [_] (batch! storage org-user [:get-tenants :get-expense-types] versions)))))
+            (.then (fn [answer]
+                     (is (= ["Bo"] (map :tenant/first-name (get-in (delta answer) [:put :tenants]))))
+                     (is (= #{"ten-1" "ten-3"} (:removed (delta answer))))
+                     (is (= ["et-de"] (map :db/id (get-in answer [:results 1 :delta :put :expense-types]))))
+                     (is (not (re-find #"Secret" (pr-str answer))))
+                     (testing "a made-up version does not get around the access rules"
+                       (let [restricted (assoc org-user :role "member" :sections "costs")]
+                         (-> (batch! storage restricted [:get-all-costs])
+                             (.then (fn [{:keys [versions]}]
+                                      (batch! storage restricted [:get-all-journal-entries]
+                                              [(-> (first versions) (assoc :tx 0) (update :kinds conj "journal-entry"))])))
+                             (.then (fn [answer]
+                                      (is (= [{:error :forbidden}] (:results answer)))
+                                      (is (= [nil] (:versions answer)))))))))))))))

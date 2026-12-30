@@ -102,7 +102,8 @@
                   (js-await [allowed? (command-allowed?+ request env command data)]
                             (if-not allowed?
                               (ratelimit/too-many-requests)
-                              (js-await [result (controller {:command command :data data :user user :env env})]
+                              (js-await [result (controller {:command command :data data :user user :env env
+                                                                   :with-changes? true})]
                                         (do
                                           (when (and (= command :observe) (not (:error result)))
                                             (when (seq (:effects result))
@@ -274,7 +275,10 @@
 
   A client that keeps a result sends its version back as the query's
   :if-changed-since; if nothing it was built from has changed, the result is
-  just {:not-modified true}. No version means: do not keep this result."
+  just {:not-modified true}, and if it is a list and the body has
+  :deltas? true, {:delta {:put {key
+  [entities]} :removed [ids]}} with the entries that changed. No version
+  means: do not keep this result."
   [_core _storage controller]
   (fn [{:keys [request user env]}]
     (js-await [body (cf/request->edn request)]
@@ -283,7 +287,8 @@
                   (cf/response-edn {:error :no-queries} {:status 400})
                   (js-await [answer (controller
                                      {:command :query-batch
-                                      :data    {:queries (mapv (fn [q]
+                                      :data    {:deltas? (true? (:deltas? body))
+                                                :queries (mapv (fn [q]
                                                                  {:command (resolve-query-command q)
                                                                   :data    (dissoc q :entity :if-changed-since)
                                                                   :known   (:if-changed-since q)})
